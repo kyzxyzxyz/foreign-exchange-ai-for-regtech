@@ -2469,3 +2469,21 @@ README "8. 알려진 제약"의 "Vision OCR은 이미지(JPG/PNG)만 지원하�
 패턴의 하드코딩이 다른 곳에 더 없는지 전수 확인했고(문서/독스트링
 설명 문구 제외), 없는 것을 확인했습니다. 프리뷰 재기동으로 화면
 반영과 서버 에러 없음을 확인했고, `pytest` 41건 재통과시켰습니다.
+
+**RAG 배지도 LLM/OCR과 같은 패턴으로 통일**: 사용자가 사이드바에서 LLM/
+OCR은 "모델명 (Ollama)"로 뜨는데 RAG만 그냥 "PDF"라고만 뜬다고
+지적했습니다. `rag/retriever.py`를 확인해보니 `RAG_MODE`(mock/pdf)는
+색인하는 원문이 샘플 텍스트냐 실제 PDF냐만 결정할 뿐, 검색 자체는
+어느 쪽이든 항상 같은 임베딩 모델(`OLLAMA_EMBED_MODEL`, 기본
+`bge-m3`)이 담당하고 있었습니다 - 즉 LLM/OCR과 마찬가지로 "실제 이
+배지 뒤에서 일하는 모델"이 있는데 그것만 안 보여주고 있던 것입니다.
+
+- `app.py`에 `_rag_mode_label(mode, embed_model)` 헬퍼를 추가했습니다:
+  `f"{embed_model} ({label})"` 형태로 반환해(`_model_mode_label()`이
+  `f"{model_name} (Ollama)"` 형태를 반환하는 것과 같은 패턴) "bge-m3
+  (PDF)"/"bge-m3 (Mock)"로 표시됩니다.
+- `mode_badges`의 RAG 항목이 `_MODE_LABELS.get(...)` 대신
+  `_rag_mode_label(settings.rag_mode, settings.ollama_embed_model)`을
+  쓰도록 변경했습니다.
+- **검증**: `pytest` 41건 통과, 프리뷰 스크린샷으로 사이드바에 "RAG:
+  bge-m3 (PDF)"로 정확히 표시되는 것을 확인했습니다(서버 에러 없음).
