@@ -5,12 +5,15 @@
 .DESCRIPTION
     다음을 순서대로 처리한다:
       1. 가상환경(project/) 생성 (없으면)
-      2. requirements.txt 설치 (Python 패키지: Streamlit/PaddleOCR 등)
+      2. requirements.txt 설치 (Python 패키지: Streamlit 등)
       3. .env 생성 (없으면 .env.example 복사)
       4. 로컬 Ollama 설치 확인 - 없으면 설치 여부를 물어보고, 동의 시 공식
          설치 스크립트 실행 (Ollama는 Python 패키지가 아니라 시스템
          프로그램이라 requirements.txt로는 설치할 수 없다)
       5. 임베딩 모델(.env의 OLLAMA_EMBED_MODEL, 기본 bge-m3) pull
+         - .env에서 LLM_MODE=live면 OLLAMA_MODEL도, OCR_MODE=vision이면
+           OLLAMA_VISION_MODEL도 같이 pull한다(기본값 mock/mock이면
+           건너뜀 - 무거운 모델을 불필요하게 받지 않기 위함).
       6. DB 초기화 + Mock 데이터(사유코드 100건/SWIFT 마스터) 시딩
 
 .PARAMETER SkipOllama
@@ -64,7 +67,7 @@ if (-not (Test-Path $venvPython)) {
 # ---------------------------------------------------------------------------
 # 2. Python 의존성 설치
 # ---------------------------------------------------------------------------
-Write-Step "Python 패키지 설치 (requirements.txt) - PaddleOCR 포함, 시간이 걸릴 수 있습니다"
+Write-Step "Python 패키지 설치 (requirements.txt), 시간이 걸릴 수 있습니다"
 & $venvPython -m pip install --upgrade pip -q
 & $venvPython -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) { throw "pip install 실패 (exit $LASTEXITCODE)" }
@@ -116,6 +119,38 @@ if (-not $SkipOllama) {
         if ($embedModel) {
             Write-Step "임베딩 모델 pull: $embedModel (이미 받았으면 바로 넘어감)"
             ollama pull $embedModel
+        }
+
+        # -----------------------------------------------------------------
+        # 5-1. LLM_MODE=live / OCR_MODE=vision이면 해당 모델도 pull
+        #      (기본값 mock/mock이면 무거운 모델을 받지 않고 건너뜀)
+        # -----------------------------------------------------------------
+        function Get-EnvValue($key, $default) {
+            if (Test-Path $envPath) {
+                $line = Select-String -Path $envPath -Pattern "^$key=" -ErrorAction SilentlyContinue
+                if ($line) { return ($line.Line -split '=', 2)[1].Trim() }
+            }
+            return $default
+        }
+        if ((Get-EnvValue "LLM_MODE" "mock") -eq "live") {
+            $llmModel = Get-EnvValue "OLLAMA_MODEL" "gpt-oss:120b-cloud"
+            Write-Step "LLM_MODE=live 감지 - LLM 모델 pull: $llmModel"
+            # -cloud 모델은 매니페스트만 받아 수 초 내로 끝나지만(가중치는
+            # Ollama 서버에서 실행), Ollama Cloud 계정/API Key가 없으면
+            # 인증 오류가 날 수 있다. 그래도 셋업 전체가 중단되지 않도록
+            # 실패는 경고만 남기고 계속 진행한다.
+            ollama pull $llmModel
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "LLM 모델 pull 실패: $llmModel (Ollama Cloud 계정/OLLAMA_API_KEY를 확인하세요. .env를 llama3.1 + 로컬로 바꾸면 무료로 쓸 수 있습니다 - .env.example 주석 참고)" -ForegroundColor Yellow
+            }
+        }
+        if ((Get-EnvValue "OCR_MODE" "mock") -eq "vision") {
+            $visionModel = Get-EnvValue "OLLAMA_VISION_MODEL" "qwen2.5vl"
+            Write-Step "OCR_MODE=vision 감지 - Vision 모델 pull: $visionModel"
+            ollama pull $visionModel
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Vision 모델 pull 실패: $visionModel (네트워크/디스크 용량을 확인하세요)" -ForegroundColor Yellow
+            }
         }
     }
 } else {

@@ -37,9 +37,21 @@ _STEP_RENDERERS = {
 }
 
 _MODE_LABELS = {
-    "mock": "Mock", "live": "Live(Ollama)", "vision": "Vision(Ollama)",
-    "paddle": "PaddleOCR", "pdf": "PDF",
+    "mock": "Mock",
+    "pdf": "PDF",
 }
+
+
+def _model_mode_label(mode: str, model_name: str) -> str:
+    """LLM/OCR 모드 배지 라벨.
+
+    ``live``/``vision``이면 실제 사용 중인 모델명을 함께 보여준다
+    (예: ``qwen2.5vl (Ollama)``) - 그냥 "Live(Ollama)"라고만 나오면 어떤
+    모델을 쓰는지 화면만 봐서는 알 수 없다는 점을 개선했다.
+    """
+    if mode in ("live", "vision"):
+        return f"{model_name} (Ollama)"
+    return _MODE_LABELS.get(mode, mode)
 
 
 def _init_state() -> None:
@@ -82,9 +94,9 @@ def main() -> None:
 
     settings = get_settings()
     mode_badges = [
-        ("LLM", _MODE_LABELS[settings.llm_mode]),
-        ("OCR", _MODE_LABELS[settings.ocr_mode]),
-        ("RAG", _MODE_LABELS[settings.rag_mode]),
+        ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
+        ("OCR", _model_mode_label(settings.ocr_mode, settings.ollama_vision_model)),
+        ("RAG", _MODE_LABELS.get(settings.rag_mode, settings.rag_mode)),
     ]
     theme.render_sidebar(STEPS, st.session_state.step, mode_badges)
 

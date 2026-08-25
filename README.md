@@ -15,15 +15,29 @@
 ## 1. 빠른 시작 (API Key / Ollama 없이도 동작)
 
 두 스크립트 모두 동일한 절차를 처리합니다: `project/` 가상환경 생성 →
-`requirements.txt` 설치(PaddleOCR 포함) → `.env` 생성 → 로컬 Ollama 설치
-확인(없으면 설치 여부를 물어봄) → 임베딩 모델(`bge-m3`) pull → DB
-초기화/시딩까지 한 번에 처리합니다.
+`requirements.txt` 설치 → `.env` 생성 → 로컬 Ollama 설치 확인(없으면 설치
+여부를 물어봄) → 임베딩 모델(`bge-m3`) pull → DB 초기화/시딩까지 한 번에
+처리합니다.
+
+> **참고**: 임베딩 모델(`bge-m3`)은 사유코드/RAG 검색에 항상 쓰이므로
+> 무조건 pull합니다. 반면 LLM 모델(`OLLAMA_MODEL`, 기본 `gpt-oss:120b-cloud`)과
+> Vision 모델(`OLLAMA_VISION_MODEL`, 기본 `qwen2.5vl`)은 `.env`를 먼저 채운
+> 뒤 스크립트를 실행해야 자동으로 받아집니다 - `.env`의 `LLM_MODE=live`일
+> 때만 LLM 모델을, `OCR_MODE=vision`일 때만 Vision 모델을 pull합니다
+> (기본값인 `mock`/`mock` 상태로 실행하면 두 모델 모두 건너뜁니다 - 수 GB
+> 모델을 불필요하게 받지 않기 위함입니다). 나중에 모드를 바꾸고 스크립트를
+> 다시 실행해도 됩니다. LLM 기본 모델(`gpt-oss:120b-cloud`)은 Ollama Cloud
+> 모델이라 pull 자체는 수 초면 끝나지만(가중치는 로컬에 받지 않음)
+> Ollama Cloud 계정/`OLLAMA_API_KEY`가 없으면 인증 오류가 날 수 있습니다 -
+> 이 경우 셋업이 중단되지 않고 경고만 뜨고 계속 진행되며, `.env`를
+> `OLLAMA_MODEL=llama3.1` + `OLLAMA_BASE_URL=http://localhost:11434`로
+> 바꾸면 무료로 로컬에서 쓸 수 있습니다.
 
 > **파이썬 버전**: 이 저장소는 특정 Python 버전을 강제로 고정하지 않습니다
 > (`pyproject.toml`/`.python-version` 없음). 아래 스크립트는 그냥 PATH에 있는
 > `python`(Windows) 또는 `python3`(macOS/Linux) 명령을 그대로 써서 `project/`
 > 가상환경을 만듭니다. 이 세션에서는 macOS + **Python 3.13.13**으로 전체
-> 플로우(PaddleOCR 실기 인식 + Ollama Live + 실제 법령 PDF RAG)까지 정상
+> 플로우(Vision OCR 실기 인식 + Ollama Live + 실제 법령 PDF RAG)까지 정상
 > 동작하는 것을 확인했습니다 - 다만 강제된 버전은 아니므로, 사용하시는
 > Python이 너무 오래된 버전(3.9 이하 등)이면 문제가 생길 수 있습니다. 미리
 > `python3 --version`으로 확인해주세요(3.10 이상 권장).
@@ -110,12 +124,13 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 > 금지) 재배포 제한이 없어 `static/fonts/*.ttf`를 저장소에 그대로
 > 커밋해뒀습니다.
 
-**작성자(이 프로젝트를 처음 만든 사람)와 완전히 동일한 상태**(PaddleOCR 실제
-인식 + Ollama Cloud LLM + 로컬 bge-m3 임베딩)로 맞추려면, `copy
-.env.example .env` 후 본인의 Ollama 설정/API 키를 채워주세요(`OCR_MODE=paddle`,
-`LLM_MODE=live`, `OLLAMA_BASE_URL`/`OLLAMA_MODEL`/`OLLAMA_API_KEY` 등 - 자세한
-값은 "2. 실행 모드" 섹션 참고). 하나체는 이미 저장소에 포함되어 있어 별도
-작업이 필요 없습니다.
+**작성자(이 프로젝트를 처음 만든 사람)와 완전히 동일한 상태**(Vision OCR 실제
+인식 + Ollama Cloud LLM(`gpt-oss:120b-cloud`) + 로컬 bge-m3 임베딩)로
+맞추려면, `copy .env.example .env` 후 `LLM_MODE=live`/`OCR_MODE=vision`으로
+바꾸고 본인의 Ollama Cloud API 키를 `OLLAMA_API_KEY`에 채워주세요 -
+모델명(`OLLAMA_MODEL`/`OLLAMA_VISION_MODEL`)과 접속 주소는 이미 기본값으로
+맞춰져 있습니다(자세한 내용은 "2. 실행 모드" 섹션 참고). 하나체는 이미
+저장소에 포함되어 있어 별도 작업이 필요 없습니다.
 
 이걸 안 해도 **Mock 모드로 전체 업무 흐름(OCR→분석→사유코드→법령→SWIFT→요약)
 을 처음부터 끝까지 시연하는 데는 전혀 문제가 없습니다.**
@@ -129,7 +144,7 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석 + 사유코드/RAG 임베딩까지 수행 |
-| `OCR_MODE` | `mock` (기본) / `paddle` / `vision` | 아래 "OCR 모드" 참고 |
+| `OCR_MODE` | `mock` (기본) / `vision` | 아래 "OCR 모드" 참고 |
 | `RAG_MODE` | `mock` (기본) / `pdf` | `pdf`면 `data/regulations/`의 실제 PDF를 색인 |
 
 ### OCR 모드
@@ -137,68 +152,86 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 | 모드 | 방식 | 지원 파일 | 비고 |
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
-| `vision` **(권장)** | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요. 아래 실측 비교 참고 |
-| `paddle` | PaddleOCR로 실제 텍스트 인식 후 규칙 기반으로 필드 매핑 | JPG/PNG/PDF | `requirements.txt`에 포함되어 `pip install`만으로 사용 가능(Ollama 불필요). 최초 실행 시 모델 가중치(수백MB)를 자동 다운로드합니다(인터넷 필요) |
+| `vision` **(권장)** | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 |
 
-**실제 손글씨 신청서 예시(`data/forms/`)로 두 실사용 모드를 직접
-비교했습니다:**
+> **과거 PaddleOCR 모드는 제거했습니다.** 실제 손글씨 신청서 예시
+> (`data/forms/`)로 직접 비교한 결과입니다:
+>
+> | 모드 | 소요 시간 | 정확도 |
+> |---|---|---|
+> | PaddleOCR(제거됨) | 약 5분(2480×3507px 이미지 1장 기준) | 라벨이 밀집된 레이아웃에서 다수 필드가 깨짐(성명·목적 등) |
+> | `vision` (`qwen2.5vl`) | **콜드 스타트 약 70~90초** / 캐시 재사용 시 약 17초 | 이름·주민번호·계좌번호·SWIFT·금액 등 거의 전부 정확히 추출 |
+> | `vision` (`llava`) | 약 29초 | ❌ 이미지를 읽지 않고 프롬프트의 필드 설명 문구를 그대로 베낌 - **사용 비권장** |
+>
+> PaddleOCR은 신청서 레이아웃을 이해하는 게 아니라 "성명/SWIFT/금액" 같은
+> 라벨 주변 텍스트를 규칙으로 찾는 방식이라 라벨이 밀집된 실제 서식에서
+> 부정확했고, 처리 시간도 vision보다 훨씬 길어 삭제했습니다(패키지
+> 450MB + 다운로드된 모델 캐시 142MB 정리, 자세한 내용은 프롬프트 md
+> 41.18 참고). `vision` 모드는 모델이 이미지 전체를 한 번에 이해해서
+> JSON을 바로 뽑아내지만, **모델 자체의 성능 차이가 결과에 큰 영향을
+> 줍니다** - 작고 영어 위주로 학습된 모델(`llava`)은 한글이 섞인 조밀한
+> 문서에서 거의 못 씁니다.
+>
+> **`qwen2.5vl` 소요 시간에 대한 참고**: 대부분 시간(약 50초)은 실제
+> 텍스트 생성이 아니라 **이미지+프롬프트를 처리하는 단계**(Ollama의
+> `prompt_eval_duration`)에서 씁니다. Ollama는 직전 요청과 이미지·프롬프트가
+> 완전히 동일하면 이 처리 결과를 캐시해서 재사용하므로, 같은 이미지를
+> 바로 다시 요청하면 그 부분을 건너뛰고 약 17초로 끝납니다. 하지만
+> 실사용에서는 은행원이 매번 다른 신청서 이미지를 업로드하므로 캐시가
+> 재사용될 일이 없고, **매번 콜드 스타트(70~90초 안팎)로 봐야 실제
+> 체감 속도에 가깝습니다.** 자세한 실측은 프롬프트 md 41.20 참고.
 
-| 모드 | 소요 시간 | 정확도 |
-|---|---|---|
-| `paddle` | 약 5분(2480×3507px 이미지 1장 기준) | 라벨이 밀집된 레이아웃에서 다수 필드가 깨짐(성명·목적 등) |
-| `vision` (`qwen2.5vl`) | 약 17초 | 이름·주민번호·계좌번호·SWIFT·금액 등 거의 전부 정확히 추출 |
-| `vision` (`llava`) | 약 29초 | ❌ 이미지를 읽지 않고 프롬프트의 필드 설명 문구를 그대로 베낌 - **사용 비권장** |
-
-`paddle` 모드는 신청서 레이아웃을 이해하는 게 아니라 "성명/SWIFT/금액"
-같은 라벨 주변 텍스트를 규칙으로 찾는 방식이라, 라벨이 밀집된 실제 서식
-에서는 부정확합니다. `vision` 모드는 모델이 이미지 전체를 한 번에
-이해해서 JSON을 바로 뽑아내므로 이런 문제가 없지만, **모델 자체의
-성능 차이가 결과에 큰 영향을 줍니다** - 작고 영어 위주로 학습된 모델
-(`llava`)은 한글이 섞인 조밀한 문서에서 거의 못 씁니다.
-
-두 모드 모두 인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서
-은행원이 직접 채우거나 고치면 됩니다(원래 그 화면의 목적입니다).
-
-> **Windows 참고**: 이 프로젝트를 확인한 환경(Windows CPU)에서는 PaddleOCR의
-> oneDNN 가속 경로가 일부 모델 조합에서 크래시하는 문제가 있어
-> (`NotImplementedError: ConvertPirAttribute2RuntimeAttribute...`),
-> `services/ocr/paddle_ocr.py`에서 `enable_mkldnn=False`로 우회 처리했습니다.
+인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서 은행원이 직접
+채우거나 고치면 됩니다(원래 그 화면의 목적입니다).
 
 세 모드는 서로 섞어 쓸 수 있습니다 (예: OCR은 Mock, LLM은 실제 Ollama).
 
 ### Ollama 설정 (LLM_MODE=live / OCR_MODE=vision)
 
-로컬 Ollama와 Ollama Cloud를 섞어 쓸 수 있습니다 - 예: LLM은 Cloud의 대형
-모델, 임베딩은 로컬의 경량 모델. LLM용과 임베딩용 접속 정보는 완전히 분리
-되어 있습니다.
+LLM/Vision/임베딩이 각각 완전히 독립된 접속 정보(`OLLAMA_*` /
+`OLLAMA_VISION_*` / `OLLAMA_EMBED_*`)를 쓰므로, 셋을 서로 다른 곳에
+자유롭게 조합할 수 있습니다. 기본값은 **LLM은 Ollama Cloud, Vision/임베딩은
+로컬 Ollama**입니다(Ollama Cloud는 Vision/임베딩 모델을 제공하지 않기
+때문 - 아래 참고).
 
 **LLM 분석 (`OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_API_KEY`)**
 
-- 로컬: `ollama pull llama3.1` 등 설치 후 `OLLAMA_BASE_URL=http://localhost:11434`,
-  `OLLAMA_API_KEY`는 비워둠
-- Ollama Cloud: `OLLAMA_BASE_URL=https://ollama.com`, `OLLAMA_MODEL=<모델>-cloud`
-  (예: `gpt-oss:120b-cloud`), `OLLAMA_API_KEY=<발급받은 키>`
+- **기본값: Ollama Cloud + `gpt-oss:120b-cloud`.** `llama3.1`(8B, 로컬)과
+  실측 비교한 결과 종합 지능/코딩/한국어 이해 전부 확실히 앞서서(섹션
+  "2. 실행 모드" 위쪽 표는 OCR 기준이지만 LLM도 같은 방식으로 비교함,
+  자세한 수치는 프롬프트 md 41.21 참고) 기본 모델로 채택했습니다.
+  [ollama.com](https://ollama.com)에서 계정을 만들고 API Key를 발급받아
+  `OLLAMA_API_KEY`에 채워주세요.
+- **무료로 쓰고 싶다면**: `OLLAMA_BASE_URL=http://localhost:11434`,
+  `OLLAMA_MODEL=llama3.1`, `OLLAMA_API_KEY`는 비워두고 로컬에
+  `ollama pull llama3.1`.
+
+**Vision OCR (`OLLAMA_VISION_BASE_URL` / `OLLAMA_VISION_MODEL` / `OLLAMA_VISION_API_KEY`, `OCR_MODE=vision`일 때만)**
+
+```bash
+ollama pull qwen2.5vl
+```
+
+- **항상 로컬 Ollama가 기본값입니다** - 위 LLM 기본값이 Cloud로
+  바뀐 것과 무관하게, Ollama Cloud는 Vision 모델을 제공하지 않으므로
+  `OLLAMA_VISION_BASE_URL=http://localhost:11434`로 고정해뒀습니다.
+- `llava`도 선택은 가능하지만, 실제 한글 손글씨 서식으로 검증한 결과
+  이미지를 제대로 읽지 못하고 프롬프트의 필드 설명 문구를 그대로 베끼는
+  문제가 있어 **권장하지 않습니다**(위 "OCR 모드" 실측 비교 참고).
+- 비워두면(즉 값을 지우면) 위 LLM용 접속 정보(`OLLAMA_BASE_URL`/
+  `OLLAMA_API_KEY`)를 그대로 씁니다 - 다만 기본값이 Cloud라 Vision
+  모델을 못 찾을 것이므로, 값을 지우지 말고 그대로 두는 걸 권장합니다.
 
 **임베딩 - 사유코드/RAG 검색 (`OLLAMA_EMBED_BASE_URL` / `OLLAMA_EMBED_MODEL` / `OLLAMA_EMBED_API_KEY`)**
 
-- Ollama Cloud는 임베딩 모델을 제공하지 않으므로(대형 채팅 모델 전용
-  서비스), 임베딩은 보통 **로컬 Ollama**를 사용합니다.
+- Ollama Cloud는 임베딩 모델도 제공하지 않으므로(대형 채팅 모델 전용
+  서비스), Vision과 마찬가지로 **로컬 Ollama**가 기본값입니다.
 - 다국어(한국어 포함) 검색 품질이 좋은 `bge-m3`를 권장합니다:
   ```bash
   ollama pull bge-m3
   ```
 - 비워두면 위 LLM용 접속 정보(`OLLAMA_BASE_URL`/`OLLAMA_API_KEY`)를 그대로
   씁니다.
-
-**Vision OCR (`OLLAMA_VISION_MODEL`, `OCR_MODE=vision`일 때만)**
-
-```bash
-ollama pull qwen2.5vl
-```
-
-`llava`도 선택은 가능하지만, 실제 한글 손글씨 서식으로 검증한 결과
-이미지를 제대로 읽지 못하고 프롬프트의 필드 설명 문구를 그대로 베끼는
-문제가 있어 **권장하지 않습니다**(위 "OCR 모드" 실측 비교 참고).
 
 Ollama(로컬/Cloud 모두) 연결이 실패하면 LLM 분석은 화면에 오류 메시지가
 표시되고, 임베딩(사유코드/RAG 검색)은 자동으로 경량 해시 기반 임베딩으로
@@ -289,7 +322,6 @@ pytest
 | 파일 | 범위 |
 |---|---|
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
-| `tests/test_paddle_ocr.py` | PaddleOCR 텍스트→필드 매핑 규칙(성명/SWIFT/금액/법인 판별), 미지원 파일 형식 |
 | `tests/test_llm.py` | Mock LLM 거래 문맥 구조화 (부동산/유학/무역/기타) |
 | `tests/test_reason_code.py` | 사유코드 Vector Search (명확/유사 목적, 복수 후보, 매칭 없음) |
 | `tests/test_rag.py` | Chunking, PDF 로더, 법령/조문 검색, 검색 없음, PDF 출처·페이지 표시 |
@@ -316,7 +348,7 @@ rag/                        # [팀 담당: RAG] PDF 로더 · Chunker · Embedde
 services/
   ollama_client.py          # LLM·임베딩 공용 Ollama Client 헬퍼 (로컬/Cloud, API Key)
   embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트
-  ocr/                      # OCR Service (Mock / PaddleOCR / Ollama Vision)
+  ocr/                      # OCR Service (Mock / Ollama Vision)
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search
   swift/                    # SWIFT SQL 조회
@@ -387,13 +419,6 @@ Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의
   큐레이션 6건뿐입니다. 나머지 109,008건은 은행 식별 정보만 있고
   `is_sanctioned`가 전부 `false`라 실제 제재 대상이어도 "정상"으로 조회될
   수 있습니다. 자세한 내용은 "3. DB 초기화 / 재적재" 참고.
-- PaddleOCR 텍스트 매퍼(`text_field_mapper.py`)는 "라벨 다음에 오는 텍스트"를
-  줄 단위로 찾는 방식이라, 라벨/괄호 설명/다음 라벨이 한 줄에 밀집된
-  레이아웃(예: `받으실분 (Beneficiary) 수취인 계좌번호 (BNF's A/C No.)`처럼
-  여러 항목이 한 줄에 이어 붙은 경우)에서는 성명/송금목적 같은 필드가
-  깨질 수 있습니다. 실제 하나은행 서식으로 시뮬레이션해 확인된 한계이며,
-  "9. OCR 필드 매핑"의 SWIFT/계좌번호 오인식 문제와는 별개로 아직
-  고치지 않았습니다.
 - **`project/` 가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면
   (`mv`/Finder 이름 변경) `project/bin/streamlit`, `pytest`, `pip` 등
   pip이 만든 실행 스크립트가 전부 깨집니다** - 이 스크립트들의 첫 줄
@@ -411,74 +436,3 @@ Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의
   sed -i '' "s|$OLD|$NEW|g" project/pyvenv.cfg
   ```
 
----
-
-## 9. OCR 필드 매핑 (실제 은행 서식 기준)
-
-`OCR_MODE=paddle`(`services/ocr/text_field_mapper.py`)이 실제 은행 서식
-([하나은행 외화송금신청서, 서식번호 3-09-0131](data/forms/하나은행_외화송금신청서_3-09-0131.pdf))
-에서 어떤 필드를 인식해서 쓰고, 어떤 필드는 그냥 버리는지 정리합니다.
-Mock/Vision 모드는 이 표와 무관합니다(Mock은 파일명 기반 고정 시나리오,
-Vision은 Ollama가 이미지에서 직접 JSON을 추출 - 아래에서 다루는 라벨
-중복/밀집 레이아웃 문제 자체가 Vision 모드에는 해당하지 않습니다. "2. 실행
-모드"의 실측 비교 참고).
-
-### 실제로 인식해서 쓰는 필드
-
-| 서식 필드 | 매핑되는 스키마 필드 |
-|---|---|
-| 성명/상호 - 영문(English) / 국문(Korean) | `customer_profile.name_eng` / `name_ko` |
-| 주민(사업자)번호 (I.D No. / Passport No.) | `customer_profile.identification_no` |
-| 보내는분 계좌번호 (A/C NO) | `customer_profile.account_number` |
-| 송금액 - 통화(CURRENCY) | `transaction_request.remittance_currency` |
-| 송금액 - 금액(AMOUNT) | `transaction_request.remittance_amount` |
-| 받으실분 거래은행 - 은행명(BANK NAME) | `recipient_info.beneficiary_bank_name` |
-| 받으실분 거래은행 - 은행코드(BANK CODE) | `recipient_info.swift_bic` ※ |
-| 받으실분 - 성명(Name) | `recipient_info.recipient_name` |
-| 받으실분 - 국가명(COUNTRY) | `recipient_info.recipient_country` |
-| 송금 목적(PURPOSE OF PAYMENT) | `transaction_request.raw_transaction_purpose` |
-
-`customer_type`(개인/법인)과 `recipient_type`은 별도 체크박스가 없어서,
-이름/상호 텍스트에 법인 표시("주식회사", "(주)" 등)가 있는지로 추론합니다.
-`residence_status`는 본문에 "비거주자"라는 단어가 있는지로 추론합니다.
-
-※ `swift_bic`은 이 표에서는 **①업로드 단계(OCR)에서 처음 채워지는 출처**를
-가리킵니다 - 이후 **②OCR 결과 확인** 화면에서 은행원이 원본과 대조해 고칠
-수 있고, **⑤SWIFT 조회** 화면([frontend/swift.py:59](frontend/swift.py:59))은 이 값을
-새로 채우는 게 아니라 `default_code = transaction.recipient_info.swift_bic`로
-입력창에 미리 띄워준 뒤 SWIFT/제재 DB 조회에 그대로 사용합니다(여기서도
-은행원이 고쳐서 다시 조회 가능). 즉 같은 필드 하나가 OCR → 은행원 확인 →
-SWIFT 조회 세 화면을 순서대로 거쳐가는 구조입니다.
-
-### 서식엔 있지만 쓰지 않는 필드
-
-송금방법 체크박스, 송금정보등록(신규/변경/해지), 보내는분 주소/전화번호,
-과거송금번호, 수수료 납부 방법/부담 주체, **결제은행**(중계은행) 섹션 전체,
-지점명/도시명, 신청인과의 관계, HAPPY E-MAIL 서비스, 적요(DETAILS OF
-PAYMENT), 약관 동의 문구·서명란·대리인 정보·지점장 확인 전체, 2페이지
-(자동화기기 이용 신청, 사전송금방식 수입대금 지급) 전체.
-
-### 스키마에 아예 없는 정보
-
-**수취인 계좌번호(BNF's A/C No.)** - `RecipientInfo`에 계좌번호 필드가
-없어서 이 값은 인식해도 저장할 곳이 없습니다.
-
-### 같은 라벨이 여러 번 나오는 문제 (수정 완료)
-
-이 서식은 라벨은 같지만 의미가 다른 필드가 두 번씩 나옵니다.
-
-- **SWIFT/은행코드**: "결제은행"(송금인이 지정 안 하면 은행이 임의로 정하는
-  중계은행) 섹션에도 `은행코드(SWIFT BIC)` 라벨이 있고, 정작 원하는
-  "받으실분 거래은행"(수취은행) 섹션에는 `은행코드(BANK CODE)` 라벨이
-  있습니다. 결제은행 쪽이 문서에서 더 먼저 나와서, 문맥 구분 없이 라벨만
-  보면 엉뚱한 중계은행 코드가 수취은행 SWIFT로 잘못 채워집니다.
-- **계좌번호**: "보내는분 계좌번호"와 "수취인 계좌번호"에 똑같이 "계좌번호"
-  라벨이 쓰입니다. 수취인 계좌번호가 먼저 인식되면, 스키마에 자리가 없는
-  그 값이 송금인 본인 계좌번호 자리에 잘못 들어갈 수 있습니다.
-
-`_find_after_label()`에 `exclude_context` 옵션을 추가해, 라벨과 같은 줄
-(또는 바로 위 줄)에 "결제은행"/"중계은행"/"REIMBURS"가 있으면 SWIFT 라벨
-매치를 건너뛰고, "수취인"/"BNF"/"BENEFICIARY"가 있으면 계좌번호 라벨
-매치를 건너뛰도록 고쳤습니다. 또한 "계좌번호(A/C NO)"처럼 라벨 뒤에 괄호
-영문 약어만 붙어있는 경우 그걸 실제 값으로 잘못 반환하던 부분도 함께
-고쳤습니다(값은 그 다음 줄에서 찾도록 폴백).
