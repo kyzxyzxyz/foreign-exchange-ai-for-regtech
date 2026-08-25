@@ -134,12 +134,12 @@ a[href^="#"] { color: var(--brand) !important; }
 /* 섹션 헤더 (section_title 헬퍼) */
 .fx-section-title{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid #edf0f5;padding-bottom:14px;margin-bottom:16px;}
 .fx-section-title .fx-badge{width:31px;height:31px;border-radius:7px;background:var(--brand-light);color:var(--brand);display:grid;place-items:center;font-size:13px;font-weight:800;flex-shrink:0;}
-.fx-section-title h2{margin:0;font-size:17px;color:var(--ink);}
+.fx-section-title h2{margin:0;padding:0;font-size:17px;color:var(--ink);}
 .fx-section-title p{margin:5px 0 0;color:var(--muted);font-size:12px;}
 
 /* 사이드바 브랜드 / 정보 카드 - 화면 여유가 있어 글자를 넉넉하게 키운다 */
 .fx-brand{display:flex;gap:12px;align-items:center;padding:0 4px 22px;}
-.fx-brand-mark{display:grid;place-items:center;width:42px;height:42px;background:var(--brand);border-radius:10px;font-weight:800;color:white;flex-shrink:0;font-size:14px;}
+.fx-brand-mark{display:grid;place-items:center;width:42px;height:42px;background:var(--brand);border-radius:10px;font-weight:800;color:white;flex-shrink:0;font-size:9px;letter-spacing:.2px;}
 .fx-brand b{color:white;display:block;font-size:17px;}
 .fx-brand small{color:#9CCAC0;font-size:13px;}
 
@@ -209,8 +209,8 @@ def render_notice() -> None:
 def render_sidebar(steps: list[tuple[int, str]], current_step: int, mode_badges: list[tuple[str, str]]) -> None:
     with st.sidebar:
         st.markdown(
-            '<div class="fx-brand"><div class="fx-brand-mark">FX</div>'
-            "<div><b>FX Trade Assistant AI</b><small>외화송금신청서 처리 지원</small></div></div>",
+            '<div class="fx-brand"><div class="fx-brand-mark">FIXAR</div>'
+            "<div><b>FIXAR</b><small>외화송금신청서 처리 지원</small></div></div>",
             unsafe_allow_html=True,
         )
 

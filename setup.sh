@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 외환거래 업무 지원 AI 시스템 - 원클릭 셋업 스크립트 (macOS/Linux 전용).
+# FIXAR(ForeIgn eXchange AI for RegTech) - 원클릭 셋업 스크립트 (macOS/Linux 전용).
 #
 # setup.ps1(Windows)과 동일한 절차를 macOS/Linux에서 수행합니다:
 #   1. 가상환경(project/) 생성 (없으면)

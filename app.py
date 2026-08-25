@@ -1,4 +1,4 @@
-"""외환거래 업무 지원 AI 시스템 - Streamlit 진입점 (섹션 25).
+"""FIXAR(ForeIgn eXchange AI for RegTech) - Streamlit 진입점 (섹션 25).
 
 은행원 업무 화면을 Wizard 방식(① 업로드 → ② OCR 확인 → ③ 거래 문맥 분석 →
 ④ 법령/필요서류 → ⑤ SWIFT 조회 → ⑥ 최종 처리 요약)으로 구성한다.
@@ -71,7 +71,7 @@ def _init_state() -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="FX Trade Assistant AI",
+        page_title="FIXAR",
         page_icon="🏦",
         layout="wide",
     )

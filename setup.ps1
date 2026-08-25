@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    외환거래 업무 지원 AI 시스템 - 원클릭 셋업 스크립트.
+    FIXAR(ForeIgn eXchange AI for RegTech) - 원클릭 셋업 스크립트.
 
 .DESCRIPTION
     다음을 순서대로 처리한다:

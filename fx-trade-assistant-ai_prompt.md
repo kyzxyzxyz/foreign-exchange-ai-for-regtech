@@ -1,4 +1,4 @@
-# 외환거래 업무 지원 AI 시스템 - Python 프로젝트 구현 프롬프트
+# FIXAR(ForeIgn eXchange AI for RegTech) - 외환거래 업무 지원 AI 시스템 - Python 프로젝트 구현 프롬프트
 
 ## 0. 프로젝트 목적
 
@@ -1634,7 +1634,13 @@ SWIFT: BKTRUS33XXX
 - 앱 표시 이름을 "외환거래 업무 지원 AI 시스템"에서 **"FX Trade Assistant
   AI"** 로 변경했습니다(브라우저 탭 제목, 사이드바 브랜드명 - `app.py`의
   `st.set_page_config(page_title=...)`, `ui/theme.py`의 `render_sidebar()`).
-  GitHub 저장소: https://github.com/kyzxyzxyz/fx-trade-assistant-ai
+  GitHub 저장소: https://github.com/kyzxyzxyz/foreign-exchange-ai-for-regtech
+  (41.14 참고 - 이후 `fx-trade-assistant-ai`에서 개명)
+- **[구현 변경, 41.14에서 재변경]** 이후 팀이 정식 명칭을 **"FIXAR
+  (ForeIgn eXchange AI for RegTech)"** 로 확정하면서 "FX Trade Assistant
+  AI"는 폐기되었습니다. 자세한 내용은 섹션 41.14 참고. GitHub 저장소
+  이름/URL 자체는 그대로 유지했습니다(리포지토리 슬러그 변경은 clone
+  URL이 바뀌는 등 영향 범위가 커서 별도 요청 시에만 진행).
 
 ## 41.9 SWIFT 마스터 데이터 - 실제 SWIFT/BIC 데이터셋 반영
 
@@ -1779,6 +1785,17 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
 (자세한 내용은 `data/forms/README.md` 참고). 필드 매핑 결과는 README
 "9. OCR 필드 매핑"에 정리했습니다.
 
+**참고 - `swift_bic`은 화면 하나가 아니라 세 화면을 거쳐가는 필드입니다**:
+README 표는 ①업로드 단계(OCR)에서 이 값이 처음 채워지는 출처를 정리한
+것이고, 이후 ②OCR 결과 확인(`ui/ocr_result.py`)에서 은행원이 원본과
+대조해 고칠 수 있으며, ⑤SWIFT 조회(`ui/swift.py:59`)는 이 값을 새로
+채우는 게 아니라 `default_code = transaction.recipient_info.swift_bic`로
+입력창에 미리 띄워준 뒤 그대로 SWIFT/제재 DB 조회에 씁니다(여기서도
+은행원이 고쳐서 재조회 가능). 즉 OCR → 은행원 확인 → SWIFT 조회가 같은
+필드 하나를 순서대로 이어받는 구조이며, README 표는 그중 ①(출처)만을
+나타냅니다. 사용자가 "5. SWIFT 조회에서 채워넣는 거 아니었어?"라고 물어봐서
+README에도 각주로 명시했습니다.
+
 - 이 서식에는 **같은 라벨이 다른 의미로 두 번씩** 나오는 필드가 있었습니다.
   - SWIFT/은행코드: "결제은행"(송금인 미지정 시 은행이 임의로 정하는
     중계은행) 섹션에 `은행코드(SWIFT BIC)` 라벨이, 정작 원하는 "받으실분
@@ -1820,3 +1837,55 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
   요청 범위(SWIFT/계좌번호 오인식)는 고쳤지만, 이 잔여 문제는 고치지
   않았고 README "9. OCR 필드 매핑"에 한계로 명시했습니다 - 별도 후속
   작업이 필요합니다.
+
+## 41.13 섹션 제목 아이콘·텍스트 수직 정렬 버그 수정
+
+- 사용자가 업로드 화면(①)의 원 아이콘이 "신청서 업로드" 글자보다 위로
+  치우쳐 보인다고 지적해 확인했습니다. 6개 Wizard 화면(①~⑥)이 전부
+  공유하는 `theme.section_title()`이 `<h2>` 태그를 그대로 쓰는데,
+  Streamlit이 마우스오버 시 나오는 "링크" 앵커 아이콘을 위한 여백으로
+  모든 `<h2>`에 기본 `padding-top:16px`을 자동으로 넣습니다. 기존
+  `.fx-section-title h2{margin:0;...}` 규칙은 `margin`만 리셋하고
+  `padding`은 안 건드려서, 원형 배지(아이콘)는 flex 컨테이너 맨 위에
+  붙는데 실제 글자는 그 16px만큼 아래로 밀려 보였습니다.
+- `ui/theme.py`의 `.fx-section-title h2` 규칙에 `padding:0`을 추가해
+  해결했습니다. 6개 화면이 전부 같은 CSS 클래스를 공유하므로 이 한 줄
+  수정으로 전체가 고쳐집니다.
+- 브라우저에서 배지/제목 요소의 `getBoundingClientRect()`를 직접 측정해
+  수정 전(배지 top=h2 top이지만 h2 실제 텍스트는 padding 때문에 16px
+  아래) → 수정 후(패딩 0, 배지와 제목 텍스트 줄이 상단 기준으로 정렬)를
+  확인했고, ①/④/⑥ 화면을 실제로 렌더링해 시각적으로도 확인했습니다.
+
+## 41.14 프로젝트 명칭 확정: FIXAR
+
+- 팀이 정식 프로젝트명을 **FIXAR (ForeIgn eXchange AI for RegTech)** 로
+  확정했습니다. 41.8에서 "외환거래 업무 지원 AI 시스템" → "FX Trade
+  Assistant AI"로 한 번 바꿨던 표시 이름을 FIXAR로 다시 변경했습니다.
+  ("FIXAA (ForeIgn eXchange AI Assistant)"로 먼저 논의됐다가 커밋하기
+  전에 팀 내부에서 다시 논의해 FIXAR로 최종 확정되어, 커밋 이력에는
+  FIXAA가 남지 않습니다.)
+- 변경 지점:
+  - `app.py`: `st.set_page_config(page_title="FIXAR")`(브라우저 탭 제목),
+    모듈 docstring.
+  - `ui/theme.py`의 `render_sidebar()`: 사이드바 브랜드 마크(`.fx-brand-mark`)
+    텍스트를 `FX` → `FIXAR`로, 브랜드명 굵은 글씨를 `FX Trade Assistant AI`
+    → `FIXAR`로 변경. `FIXAR`(5자)가 42×42px 정사각 배지에 들어가도록
+    `.fx-brand-mark`의 `font-size`를 14px → 9px로 줄였습니다(브라우저에서
+    `scrollWidth`/`clientWidth`로 안 잘리는 것 확인). 배지 아래 부제
+    ("외화송금신청서 처리 지원")는 기능 설명이라 그대로 유지했습니다.
+  - `setup.ps1`/`setup.sh` 스크립트 상단 설명 주석.
+  - `README.md`/`fx-trade-assistant-ai_prompt.md` 제목(H1)에 "FIXAR
+    (ForeIgn eXchange AI for RegTech)" 병기.
+- **[구현 변경]** 이후 GitHub 저장소 이름도 `fx-trade-assistant-ai` →
+  **`foreign-exchange-ai-for-regtech`** 로 변경했습니다(`gh repo rename`,
+  케밥 케이스 관례를 따름 - 대안으로 `fixar`/`fixar-ai`도 검토했으나,
+  최종적으로 이 이름으로 확정). 로컬 `origin` 리모트 URL도
+  `git remote set-url`로 함께 갱신했고, `git fetch`로 새 URL 연결까지
+  확인했습니다. GitHub이 예전 URL(`.../fx-trade-assistant-ai`)을 새
+  이름으로 자동 리다이렉트해주지만, 다른 곳에서 이 저장소를 이미
+  clone해둔 사람은 각자 `git remote set-url origin
+  https://github.com/kyzxyzxyz/foreign-exchange-ai-for-regtech.git`로
+  갱신해야 합니다.
+- 이 프롬프트 파일명(`fx-trade-assistant-ai_prompt.md`) 자체는 바꾸지
+  않았습니다 - 이번 세션에서 여러 문서에 걸어둔 상대 경로 참조가 전부
+  깨지므로, 명시적으로 요청받으면 별도로 진행하기로 했습니다.
