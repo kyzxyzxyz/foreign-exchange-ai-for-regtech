@@ -15,7 +15,7 @@ from __future__ import annotations
 from schemas.analysis import TransactionAnalysisInput
 from services.llm import get_llm_service
 from services.ocr.mock_ocr import MockOCRService
-from services.rag.retriever import RagRetriever
+from rag.retriever import RagRetriever
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service

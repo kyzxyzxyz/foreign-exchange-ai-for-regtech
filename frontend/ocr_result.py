@@ -18,7 +18,7 @@ from database.models import TransactionStatus
 from schemas.customer import CustomerProfile
 from schemas.transaction import RecipientInfo, TransactionRequest
 from services.system_lookup import get_system_lookup_service
-from ui import theme
+from frontend import theme
 from utils.labels import CUSTOMER_TYPE_LABELS, RECIPIENT_TYPE_LABELS, RESIDENCE_STATUS_LABELS
 from utils.logging import get_logger
 from utils.validation import normalize_swift_bic, parse_amount

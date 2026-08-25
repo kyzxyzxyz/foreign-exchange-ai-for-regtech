@@ -16,10 +16,10 @@ from config.settings import get_settings
 from database.connection import get_session
 from database.models import RagChunk, RagDocument
 from schemas.analysis import RegulationMatch
-from services.rag.chunker import chunk_text
-from services.rag.document_loader import load_all_regulation_pdfs
-from services.rag.embedder import ChunkEmbedder
-from services.rag.sample_regulations import SAMPLE_FILE_NAME, SAMPLE_REGULATIONS
+from rag.chunker import chunk_text
+from rag.document_loader import load_all_regulation_pdfs
+from rag.embedder import ChunkEmbedder
+from rag.sample_regulations import SAMPLE_FILE_NAME, SAMPLE_REGULATIONS
 from utils.logging import get_logger
 
 logger = get_logger(__name__)

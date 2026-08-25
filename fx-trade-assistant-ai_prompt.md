@@ -322,14 +322,19 @@ class OCRService:
 API Key가 없는 환경에서도 전체 프로젝트를 실행할 수 있도록 Mock OCR 구현을 반드시 제공합니다.
 
 > **[구현 변경]** OCR_MODE 세 가지 지원: `mock`(기본) / `paddle`(PaddleOCR로
-> 실제 텍스트 인식 후 규칙 기반 필드 매핑, JPG/PNG) / `vision`(Ollama Vision
-> 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG). `paddle`이 기본
-> 실사용 모드다 - PaddleOCR은 라벨(성명/SWIFT/금액 등) 주변 텍스트를
-> 패턴/키워드로 찾는 방식이라 완벽하지 않으며, 은행원이 원본과 대조해
-> 수정하는 것을 전제로 합니다(섹션 3 원칙과 동일). 자세한 배경은
-> 섹션 41 참고. 실제 하나은행 서식(외화송금신청서, 3-09-0131) 기준 필드별
-> 매핑 현황과 라벨 중복 문제 수정 내역은 섹션 41.12, README "9. OCR 필드
-> 매핑" 참고.
+> 실제 텍스트 인식 후 규칙 기반 필드 매핑, JPG/PNG/PDF) / `vision`(Ollama
+> Vision 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG). **`vision`
+> (모델 `qwen2.5vl`)을 실사용 모드로 권장합니다** - 처음엔 `paddle`을
+> 기본 실사용 모드로 채택했으나, 실제 손글씨 서식으로 두 모드를 직접
+> 비교한 결과 `paddle`은 라벨 주변 텍스트를 패턴/키워드로 찾는 규칙 기반
+> 방식이라 라벨이 밀집된 실제 서식에서 부정확하고 속도도 훨씬 느린 반면
+> (같은 이미지 기준 약 5분 vs `vision` 약 17초), `vision`은 모델이 이미지
+> 전체를 한 번에 이해해서 이런 문제가 없었습니다(단, 모델 자체가
+> 약하면(`llava`) 오히려 못 씀 - 섹션 41.17 참고). 어느 모드든 은행원이
+> 원본과 대조해 수정하는 것을 전제로 합니다(섹션 3 원칙과 동일). 자세한
+> 배경은 섹션 41 참고. 실제 하나은행 서식(외화송금신청서, 3-09-0131)
+> 기준 PaddleOCR 필드별 매핑 현황과 라벨 중복 문제 수정 내역은 섹션
+> 41.12, README "9. OCR 필드 매핑" 참고.
 
 ---
 
@@ -872,8 +877,8 @@ Wizard 방식으로 구성합니다.
 현재 단계가 화면 상단에서 표시되도록 합니다.
 
 > **[구현 변경]** ②(OCR 결과 확인)와 ③(거래정보 확정)은 한 화면
-> (`ui/ocr_result.py`)에서 "수정 → 확인 완료" 흐름으로 합쳐서 총 6개
-> Wizard 화면으로 구현했습니다(섹션 34 `ui/` 참고). 진행 단계 표시는 화면
+> (`frontend/ocr_result.py`)에서 "수정 → 확인 완료" 흐름으로 합쳐서 총 6개
+> Wizard 화면으로 구현했습니다(섹션 34 `frontend/` 참고). 진행 단계 표시는 화면
 > 상단이 아니라 **왼쪽 사이드바 네비게이션**으로 구현했습니다 - 네이비 배경,
 > 완료(✅)/현재(▶)/예정 단계 구분, 완료된 단계는 클릭해서 되돌아갈 수
 > 있습니다. 사용자가 예전에 진행한 다른 프로젝트(네이비 사이드바 + 화이트
@@ -1171,7 +1176,9 @@ Mock LLM 모드를 제공하여 Ollama가 실행되지 않아도 전체 UI를 �
 > 루트 폴더명과 겹쳐 `project/project/...` 경로가 되는 점만 참고. 원본 프롬프트
 > 파일(`fx-trade-assistant-ai_prompt.md`)과 셋업 스크립트
 > (`setup.ps1`/`setup.sh`)는 저장소 최상위에 함께 둡니다. 자세한 내용은
-> 섹션 41.11 참고.
+> 섹션 41.11 참고. **팀 작업 분담(RAG/프론트엔드)에 맞춰 `services/rag/` →
+> `rag/`, `ui/` → `frontend/`로 최상위 디렉토리를 분리했습니다 - 섹션 41.16
+> 참고.**
 
 ```text
 fx-remittance-ai/
@@ -1200,14 +1207,21 @@ fx-remittance-ai/
 │   ├── swift.py
 │   └── analysis.py
 │
+├── rag/                     # [팀 담당: RAG] services/rag/에서 최상위로 이동(41.16)
+│   ├── document_loader.py
+│   ├── chunker.py
+│   ├── embedder.py
+│   ├── retriever.py
+│   └── sample_regulations.py  # RAG_MODE=mock용 샘플 규정 데이터
+│
 ├── services/
 │   ├── ollama_client.py     # LLM/임베딩 공용 Ollama Client 생성 헬퍼 (로컬/Cloud, API Key)
-│   ├── embedding_client.py  # 사유코드/RAG 공용 Embedding 클라이언트 (Ollama ↔ 해시 폴백)
+│   ├── embedding_client.py  # 사유코드/RAG 공용 Embedding 클라이언트 (Ollama ↔ 해시 폴백) - rag 전용이 아니라 공용이라 그대로 유지
 │   │
 │   ├── ocr/
 │   │   ├── base.py
 │   │   ├── mock_ocr.py
-│   │   ├── paddle_ocr.py        # 실제 구현: PaddleOCR (기본)
+│   │   ├── paddle_ocr.py        # 실제 구현: PaddleOCR (기본, PDF/JPG/PNG 지원)
 │   │   ├── text_field_mapper.py # PaddleOCR 텍스트 → 필드 매핑 규칙
 │   │   └── vision_ocr.py        # 실제 구현: Ollama Vision
 │   │
@@ -1215,13 +1229,6 @@ fx-remittance-ai/
 │   │   ├── base.py
 │   │   ├── ollama_service.py
 │   │   └── mock_llm.py
-│   │
-│   ├── rag/
-│   │   ├── document_loader.py
-│   │   ├── chunker.py
-│   │   ├── embedder.py
-│   │   ├── retriever.py
-│   │   └── sample_regulations.py  # RAG_MODE=mock용 샘플 규정 데이터
 │   │
 │   ├── reason_code/
 │   │   └── mapper.py
@@ -1237,10 +1244,15 @@ fx-remittance-ai/
 │   ├── reason_codes.csv
 │   ├── generate_reason_codes.py   # reason_codes.csv 생성 스크립트 (1회성)
 │   ├── swift_sanction_master.csv
+│   ├── forms/                     # 참고용 실제 은행 서식(PDF) - 41.12
+│   │   └── README.md
 │   └── regulations/
 │       └── README.md
 │
-├── ui/
+├── static/
+│   └── fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.toml 참고
+│
+├── frontend/                 # [팀 담당: 프론트엔드] ui/에서 최상위로 이동(41.16)
 │   ├── theme.py              # 네이비 사이드바 + 화이트 카드 디자인 테마/헬퍼
 │   ├── upload.py
 │   ├── ocr_result.py
@@ -1689,7 +1701,9 @@ SWIFT: BKTRUS33XXX
   경로)을 가리키는 `fx-trade-assistant-ai-streamlit-mac` 항목을 추가하고,
   기존 Windows 항목은 `fx-trade-assistant-ai-streamlit-windows`로 이름을
   명확히 했습니다(41.1의 `project` venv 규칙은 그대로 유지, 실행 파일 경로만
-  OS별로 분리).
+  OS별로 분리). **[구현 변경, 41.14 참고]** 이후 프로젝트명이 FIXAR/
+  `foreign-exchange-ai-for-regtech`로 바뀌면서 이 두 항목 이름도
+  `foreign-exchange-ai-for-regtech-mac`/`-windows`로 맞춰 변경했습니다.
 
 ## 41.10 화면 흐름 게이팅/에러 처리/캐싱 보강
 
@@ -1709,10 +1723,10 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
   사업자등록번호 패턴과 겹치는 후보는 제외하도록 고쳤습니다.
 - `services/system_lookup/mock_service.py`의 Mock 신용정보(신용불량 여부,
   거래외국환은행 지정 등)가 화면에 "Mock" 표시 없이 실제 조회 결과처럼
-  보였습니다. `ui/transaction_analysis.py`의 해당 expander 제목과 경고
+  보였습니다. `frontend/transaction_analysis.py`의 해당 expander 제목과 경고
   문구에 "🧪 Mock 데이터" 표시를 추가했습니다.
-- `ui/regulation.py`의 필요서류 체크리스트, `ui/swift.py`의 SWIFT 재조회,
-  `ui/summary.py`의 최종 처리 완료가 각각 은행원의 실제 확인 없이도 다음
+- `frontend/regulation.py`의 필요서류 체크리스트, `frontend/swift.py`의 SWIFT 재조회,
+  `frontend/summary.py`의 최종 처리 완료가 각각 은행원의 실제 확인 없이도 다음
   단계로 넘어갈 수 있었습니다(체크 안 해도 "다음" 버튼 활성화, SWIFT
   코드를 수정하고 재조회하지 않아도 이전 결과로 "다음" 버튼 활성화, 제재
   은행/서류 미비 상태에서도 "처리 완료" 버튼이 항상 활성화). 각각 버튼을
@@ -1721,8 +1735,8 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
   확인을 요구하는 방식 - 섹션 18/32 원칙과 일치).
 - 사이드바로 되돌아가 OCR 결과를 다시 수정·제출해도, 이전 확정 내용
   기준으로 만들어진 AI 분석/사유코드/법령 검색/SWIFT 조회 결과가
-  세션에 그대로 남아있었습니다. `ui/ocr_result.py`의 재제출 처리에서
-  이후 단계 세션 상태를 전부 초기화하고, `ui/regulation.py`에는 확정된
+  세션에 그대로 남아있었습니다. `frontend/ocr_result.py`의 재제출 처리에서
+  이후 단계 세션 상태를 전부 초기화하고, `frontend/regulation.py`에는 확정된
   사유코드가 바뀌면 캐시된 법령 검색/필요서류 결과도 다시 만들도록
   코드(`reason_code.code`) 비교 로직을 추가했습니다.
 - `services/embedding_client.py`가 Ollama 연결 실패 시 조용히 경량 해시
@@ -1787,8 +1801,8 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
 
 **참고 - `swift_bic`은 화면 하나가 아니라 세 화면을 거쳐가는 필드입니다**:
 README 표는 ①업로드 단계(OCR)에서 이 값이 처음 채워지는 출처를 정리한
-것이고, 이후 ②OCR 결과 확인(`ui/ocr_result.py`)에서 은행원이 원본과
-대조해 고칠 수 있으며, ⑤SWIFT 조회(`ui/swift.py:59`)는 이 값을 새로
+것이고, 이후 ②OCR 결과 확인(`frontend/ocr_result.py`)에서 은행원이 원본과
+대조해 고칠 수 있으며, ⑤SWIFT 조회(`frontend/swift.py:59`)는 이 값을 새로
 채우는 게 아니라 `default_code = transaction.recipient_info.swift_bic`로
 입력창에 미리 띄워준 뒤 그대로 SWIFT/제재 DB 조회에 씁니다(여기서도
 은행원이 고쳐서 재조회 가능). 즉 OCR → 은행원 확인 → SWIFT 조회가 같은
@@ -1848,7 +1862,7 @@ README에도 각주로 명시했습니다.
   `.fx-section-title h2{margin:0;...}` 규칙은 `margin`만 리셋하고
   `padding`은 안 건드려서, 원형 배지(아이콘)는 flex 컨테이너 맨 위에
   붙는데 실제 글자는 그 16px만큼 아래로 밀려 보였습니다.
-- `ui/theme.py`의 `.fx-section-title h2` 규칙에 `padding:0`을 추가해
+- `frontend/theme.py`(당시 경로는 `ui/theme.py` - 41.16에서 이동)의 `.fx-section-title h2` 규칙에 `padding:0`을 추가해
   해결했습니다. 6개 화면이 전부 같은 CSS 클래스를 공유하므로 이 한 줄
   수정으로 전체가 고쳐집니다.
 - 브라우저에서 배지/제목 요소의 `getBoundingClientRect()`를 직접 측정해
@@ -1867,7 +1881,7 @@ README에도 각주로 명시했습니다.
 - 변경 지점:
   - `app.py`: `st.set_page_config(page_title="FIXAR")`(브라우저 탭 제목),
     모듈 docstring.
-  - `ui/theme.py`의 `render_sidebar()`: 사이드바 브랜드 마크(`.fx-brand-mark`)
+  - `frontend/theme.py`(당시 경로는 `ui/theme.py` - 41.16에서 이동)의 `render_sidebar()`: 사이드바 브랜드 마크(`.fx-brand-mark`)
     텍스트를 `FX` → `FIXAR`로, 브랜드명 굵은 글씨를 `FX Trade Assistant AI`
     → `FIXAR`로 변경. `FIXAR`(5자)가 42×42px 정사각 배지에 들어가도록
     `.fx-brand-mark`의 `font-size`를 14px → 9px로 줄였습니다(브라우저에서
@@ -1889,3 +1903,137 @@ README에도 각주로 명시했습니다.
 - 이 프롬프트 파일명(`fx-trade-assistant-ai_prompt.md`) 자체는 바꾸지
   않았습니다 - 이번 세션에서 여러 문서에 걸어둔 상대 경로 참조가 전부
   깨지므로, 명시적으로 요청받으면 별도로 진행하기로 했습니다.
+- **[구현 변경]** `.claude/launch.json`의 프리뷰 설정 이름도 저장소명에
+  맞춰 `fx-trade-assistant-ai-streamlit-mac`/`-windows` →
+  `foreign-exchange-ai-for-regtech-mac`/`-windows`로 변경했습니다(섹션
+  41.10 근처 인라인 표시 참고).
+- **로컬 폴더명 변경(`mv`)에 관한 중요한 함정**: 사용자가 로컬 폴더를
+  `~/Desktop/fx-trade-assistant-ai` → `~/Desktop/foreign-exchange-ai-for-regtech`
+  로 직접 바꿨습니다(Finder/터미널에서 `mv`). `git`/`pwd`/Claude Code
+  세션 기록은 문제없이 새 경로를 따라갔지만(세션 내내 파일 조작이 전부
+  정상 동작), **`project/` 가상환경의 `pip`이 만든 실행 스크립트
+  (`streamlit`, `pytest`, `pip` 등 `project/bin/` 아래 전부)는 셔뱅
+  (shebang, 스크립트 첫 줄 `#!/절대경로/python3`)에 옛 절대경로가
+  하드코딩되어 있어서 전부 깨졌습니다** (`project/bin/python`을 직접
+  실행하는 건 괜찮았는데 - `pyvenv.cfg`를 참조해 경로를 다시 계산하는
+  방식이라 - `project/bin/streamlit`처럼 pip이 생성한 wrapper 스크립트는
+  셔뱅이 정적 문자열이라 안 그렇습니다). `grep -rl <옛경로> project/bin/`
+  로 걸린 파일 전부(`activate*` 포함)와 `project/pyvenv.cfg`를
+  `sed -i`로 일괄 치환해 해결했습니다. **가상환경을 만든 뒤에 그 상위
+  폴더 이름을 바꾸는 경우 항상 재현되는 문제이므로, 폴더명을 바꾼
+  뒤에는 가상환경을 지우고 새로 만들거나(`setup.sh`/`setup.ps1`
+  재실행) 이 방법으로 셔뱅을 일괄 치환해야 합니다.** README "8. 알려진
+  제약"에도 이 내용을 남겼습니다.
+
+## 41.15 PaddleOCR PDF 지원 추가
+
+- `services/ocr/paddle_ocr.py`가 `_SUPPORTED_SUFFIXES = {".jpg", ".jpeg",
+  ".png"}`로 PDF를 명시적으로 막고 있었는데, 사용자가 실제 PDF 업로드
+  시도 후 "왜 안 되냐"고 질문해 확인한 결과 **이건 PaddleOCR 라이브러리
+  자체의 한계가 아니라 이 프로젝트 코드가 걸어둔 제한**이었습니다.
+  설치된 `paddlex`(PaddleOCR 3.x 내부 엔진) 패키지 안에
+  `inference/utils/io/readers.py`의 `PDFReader`/`PDFReaderBackend`,
+  `inference/utils/pdfium_lock.py`가 이미 `pypdfium2` 기반 PDF
+  페이지별 렌더링을 지원하는 것을 소스 코드에서 직접 확인했습니다.
+- `_SUPPORTED_SUFFIXES`에 `.pdf`를 추가하고, 에러 메시지/docstring을
+  갱신했습니다. `tests/test_paddle_ocr.py`에 회귀 테스트를 추가했는데
+  (`test_paddle_ocr_service_rejects_unsupported_file_type`을 `.pdf` 대신
+  `.gif`로 바꾸고, `test_paddle_ocr_supports_pdf_suffix`로 `.pdf`가
+  `_SUPPORTED_SUFFIXES`에 있는지만 확인) 무거운 실제 엔진 호출 없이
+  빠르게 검증되도록 확장자 검사만 테스트했습니다.
+- **실제 검증**: `data/forms/`에 있는 실제 하나은행 서식 PDF(2페이지)로
+  `PaddleOCRService().extract()`를 직접 호출해봤습니다. 크래시 없이
+  약 5분 만에 끝까지 처리됐습니다(엔진 초기화 + 2페이지 전체 파이프라인).
+  다만 필드 매핑 품질은 41.12에서 이미 확인한 "라벨이 한 줄에 밀집된
+  레이아웃" 한계 때문에 다수 필드가 깨졌는데, 이건 PDF 지원 자체와는
+  무관한 기존 한계라 이번 수정 범위에 포함하지 않았습니다.
+- 여러 페이지가 있으면 페이지별 인식 결과를 페이지 구분 없이 하나의
+  텍스트 줄 목록으로 합쳐서 `map_lines_to_ocr_fields()`에 넘기므로,
+  서로 다른 페이지의 라벨/값이 섞일 수 있다는 점을 docstring에
+  명시했습니다.
+
+## 41.16 팀 작업 분담에 맞춘 디렉토리 분리: `rag/`, `frontend/`
+
+- 이 프로젝트가 팀 프로젝트이고 팀원별로 RAG와 프론트엔드를 나눠
+  맡고 있어, 각자 담당 영역을 프로젝트 최상위에서 바로 찾을 수 있도록
+  `services/rag/` → **`rag/`**, `ui/` → **`frontend/`** 로 옮겼습니다
+  (`git mv`로 히스토리 보존). 파일 내용/동작은 전혀 바꾸지 않았고,
+  import 경로만 갱신했습니다.
+- 변경한 import:
+  - `rag/retriever.py` 내부: `from services.rag.X import ...` →
+    `from rag.X import ...` (4곳 - chunker/document_loader/embedder/
+    sample_regulations).
+  - `frontend/regulation.py`: `from services.rag.retriever import
+    RagRetriever` → `from rag.retriever import RagRetriever`.
+  - `frontend/*.py` 6개 파일의 `from ui import theme` →
+    `from frontend import theme`.
+  - `app.py`의 `from ui import ocr_result, regulation, ...` →
+    `from frontend import ocr_result, regulation, ...`.
+  - `tests/test_integration_flow.py`, `tests/test_rag.py`(4곳).
+  - `services/embedding_client.py` 독스트링, `.streamlit/config.toml`
+    주석 - 코드 동작과 무관한 경로 언급도 같이 갱신.
+- **`services/embedding_client.py`와 `services/reason_code/`는 옮기지
+  않았습니다** - RAG 전용이 아니라 사유코드 검색과도 공유하는 인프라라,
+  `rag/` 밑으로 옮기면 오히려 사유코드 쪽에서 `rag.embedding_client`처럼
+  어색한 역참조가 생깁니다. `app.py`(Streamlit 진입점)와 `static/`(폰트)도
+  그대로 루트에 뒀습니다 - `app.py`를 옮기면 `streamlit run` 실행
+  경로와 `enableStaticServing`의 `static/` 상대 경로 규칙이 같이
+  꼬일 위험이 있어 분리 범위를 코드 폴더(`rag/`, `frontend/`)로만
+  한정했습니다.
+- **검증**: `python -c "import app"` 정상, `pytest` 51건 전체 통과,
+  Streamlit 앱을 실제로 재기동해 업로드 화면이 정상 렌더링되는 것과,
+  별도 단독 스크립트로 `frontend.regulation`/`frontend.theme`를 직접
+  렌더링해 이동된 `rag.retriever.RagRetriever`가 실제 법령 PDF 검색
+  결과(외국환거래규정 제102조, 유사도 71%)를 그대로 반환하는 것까지
+  라이브로 확인했습니다.
+- README "5. 프로젝트 구조"에 새 트리와 팀 담당 표시를 반영했고, 이
+  파일의 섹션 34(프로젝트 디렉토리 구조) 트리도 동일하게 갱신했습니다.
+  이번 세션 이전 changelog 항목(41.5/41.8 등)에 남아있는 `ui/theme.py`
+  같은 옛 경로 언급은 그 시점 기준 정확한 기록이라 그대로 뒀고, 41.13/
+  41.14처럼 최근 항목은 현재 경로(`frontend/theme.py`)를 병기했습니다.
+
+## 41.17 실사용 OCR 모드를 `paddle`에서 `vision`(qwen2.5vl)으로 변경
+
+사용자가 "PaddleOCR이 너무 느리고 정확도도 떨어진다"며 Vision 모드로
+전환을 요청해, 실제 손글씨로 작성한 예시 서식(`data/forms/하나은행_
+외화송금신청서_3-09-0131_예시.pdf` - 성명/주민번호/계좌번호 등은 전부
+테스트용으로 지어낸 값, 실제 개인정보 아님)으로 세 방식을 직접
+비교했습니다.
+
+| 방식 | 소요 시간 | 결과 |
+|---|---|---|
+| `paddle` (PaddleOCR) | 약 5분(2페이지) | 라벨이 밀집된 레이아웃(예: `받으실분 (Beneficiary) 수취인 계좌번호...`처럼 여러 항목이 한 줄에 이어 붙은 곳)에서 성명·목적 등 다수 필드가 깨짐(41.12에서 이미 확인한 한계와 동일 양상) |
+| `vision` + `llava` | 약 29초 | **완전 실패** - 이미지를 읽지 않고 프롬프트에 적어둔 JSON 스키마의 필드 설명 문구를 그대로 베낌(예: `name_ko`가 실제 이름이 아니라 문자열 그대로 `"고객 한글명"`, `remittance_amount`는 실제 30000인데 `100`으로 나옴) |
+| `vision` + `qwen2.5vl` | 약 17초 | 이름(한글/영문)·주민등록번호·계좌번호·수취인명·수취은행명·SWIFT BIC·송금액·송금목적까지 **거의 전부 정확히 추출**(사용자가 직접 확인한 원본 값과 대조 완료) |
+
+- `llava`(4.7GB)는 삭제하고 `qwen2.5vl`(6.0GB)로 교체했습니다
+  (`ollama rm llava` → `ollama pull qwen2.5vl`). `llava`는 영어 위주로
+  학습된 비교적 작은 멀티모달 모델이라 한글이 섞인 조밀한 손글씨 문서에는
+  근본적으로 약한 것으로 보이고, `qwen2.5vl`은 다국어(한국어 포함) 문서
+  이해에 강한 것으로 알려진 모델입니다 - 즉 "Vision 방식이라고 다 잘
+  되는 게 아니라 모델 자체의 역량 차이가 크다"는 걸 실측으로 확인했습니다.
+- 변경 지점:
+  - `config/settings.py`: `ollama_vision_model` 기본값 `"llava"` →
+    `"qwen2.5vl"`.
+  - `.env.example`: `OLLAMA_VISION_MODEL=llava` → `=qwen2.5vl`, `OCR_MODE`
+    주석에 실측 비교 요약 추가.
+  - `services/ocr/vision_ocr.py`, `services/ocr/paddle_ocr.py`: 독스트링에
+    권장 모드/모델과 실측 근거를 남겼습니다(코드 동작 자체는 변경 없음 -
+    두 서비스 모두 이미 있었고, 팩토리(`services/ocr/__init__.py`)에서
+    `OCR_MODE` 값으로 그대로 선택함).
+  - 로컬 `.env`도 `OCR_MODE=vision`, `OLLAMA_VISION_MODEL=qwen2.5vl`로
+    변경해 실제로 라이브 검증했습니다.
+  - README "2. 실행 모드"의 OCR 모드 표/Ollama 설정 안내, "9. OCR 필드
+    매핑" 도입부에 위 비교 결과와 "Vision 모드에는 PaddleOCR 특유의 라벨
+    밀집 문제가 해당하지 않는다"는 점을 반영했습니다.
+- **PaddleOCR 구현 자체는 지우지 않았습니다** - `OCR_MODE=paddle`로 여전히
+  선택 가능한 3번째 옵션으로 남겨뒀습니다. Ollama를 아예 못 쓰는
+  완전 오프라인 환경을 위한 대안이라는 위치로 재정의했을 뿐, 코드/
+  `requirements.txt`의 `paddlepaddle`/`paddleocr` 의존성은 그대로입니다.
+  완전히 제거를 원하면 별도로 요청해야 합니다.
+- **검증**: `pytest` 51건 전체 통과(OCR 모드 변경은 기본값/문서만 바뀐
+  것이라 테스트 대상 로직 자체는 변경 없음). Vision 모드 실제 호출은
+  위 표의 세 가지 케이스를 전부 실제 Ollama 서버에 대고 직접 실행해서
+  확인했습니다(단위 테스트로 자동화하지는 않음 - 무거운 실제 모델 호출이
+  필요해 기존 `test_paddle_ocr.py`/`test_rag.py` 등과 같은 이유로 CI성
+  테스트 대상에서 제외).

@@ -9,10 +9,10 @@ from __future__ import annotations
 import config.settings as config_settings
 
 from services import embedding_client as embedding_client_module
-from services.rag import retriever as retriever_module
-from services.rag.chunker import chunk_text
-from services.rag.document_loader import PdfPage, find_regulation_pdfs, load_pdf_pages
-from services.rag.retriever import RagRetriever
+from rag import retriever as retriever_module
+from rag.chunker import chunk_text
+from rag.document_loader import PdfPage, find_regulation_pdfs, load_pdf_pages
+from rag.retriever import RagRetriever
 
 from .conftest import make_isolated_get_session
 

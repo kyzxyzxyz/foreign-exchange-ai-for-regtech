@@ -3,6 +3,14 @@
 PaddleOCR로 이미지에서 텍스트 줄을 인식한 뒤, ``text_field_mapper`` 의 규칙
 기반 매핑으로 CustomerProfile/TransactionRequest 초안을 구성한다.
 
+.. note::
+    실제 서식으로 ``OCR_MODE=vision``(``qwen2.5vl``)과 비교 검증한 결과,
+    PaddleOCR은 처리 시간이 훨씬 길고(같은 이미지 기준 수 분 vs vision
+    10~30초) 라벨이 밀집된 실제 서식에서 필드 매핑 정확도도 크게 떨어졌다
+    (41.12/41.17 참고). Ollama를 쓸 수 있는 환경이면 ``vision`` 모드를
+    권장하며, PaddleOCR은 Ollama 없이 완전히 오프라인으로 동작해야 하는
+    경우의 대안으로 남겨둔다.
+
 버전/환경 참고:
     이 프로젝트를 확인한 환경(Windows CPU)에서는 PaddleOCR의 oneDNN(MKL-DNN)
     가속 경로가 일부 모델 조합에서 크래시했다
@@ -15,7 +23,16 @@ PaddleOCR로 이미지에서 텍스트 줄을 인식한 뒤, ``text_field_mapper
     사용하므로 이 모듈은 신버전 API를 기준으로 작성했다.
 
 제약:
-    - 이미지 파일(JPG/PNG)만 지원한다. PDF는 지원하지 않는다.
+    - 이미지 파일(JPG/PNG) 또는 PDF를 지원한다. PDF는 PaddleOCR이 내부적으로
+      쓰는 paddlex의 ``PDFReader``(pypdfium2 기반)가 페이지별로 이미지로
+      변환해 처리하므로 별도 전처리 없이 그대로 넘기면 된다. 여러 페이지가
+      있으면 페이지마다 인식된 텍스트 줄을 전부 합쳐서 필드 매핑에 쓴다
+      (페이지 구분 없이 하나의 텍스트로 취급 - 서로 다른 페이지의 라벨/값이
+      섞일 수 있으니 은행원 확인이 특히 중요하다).
+    - PDF는 페이지 수만큼 전체 파이프라인(문서방향 판별→왜곡보정→줄방향
+      판별→검출→인식)을 반복하므로 이미지 1장보다 오래 걸린다. 큰 이미지/
+      다중 페이지 PDF는 CPU 환경에서 수 분 이상 걸릴 수 있다(섹션 41.15
+      참고).
     - PaddleOCR 엔진은 최초 호출 시 모델 가중치를 다운로드하며(수백MB, 인터넷
       필요) 다소 시간이 걸릴 수 있다. 프로세스 내에서 한 번만 초기화되도록
       캐시한다.
@@ -32,7 +49,7 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-_SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".png"}
+_SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".png", ".pdf"}
 
 _engine = None  # 프로세스 내 캐시 (모델 재로딩 방지)
 
@@ -77,8 +94,8 @@ class PaddleOCRService(OCRService):
         path = Path(file_path)
         if path.suffix.lower() not in _SUPPORTED_SUFFIXES:
             raise OCRError(
-                f"PaddleOCR은 이미지 파일(JPG/PNG)만 지원합니다: {path.suffix}. "
-                "PDF는 Mock 모드를 사용하거나 이미지로 변환해 업로드하세요."
+                f"PaddleOCR은 이미지 파일(JPG/PNG) 또는 PDF만 지원합니다: {path.suffix}. "
+                "다른 형식이면 Mock 모드를 사용하거나 지원되는 형식으로 변환해 업로드하세요."
             )
 
         engine = _get_engine()

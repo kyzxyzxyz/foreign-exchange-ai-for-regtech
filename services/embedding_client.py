@@ -1,7 +1,7 @@
 """공용 Embedding 클라이언트.
 
 사유코드 검색(``services/reason_code/mapper.py``)과 RAG 임베딩
-(``services/rag/embedder.py``)이 동일한 임베딩 백엔드를 공유하도록 분리한
+(``rag/embedder.py``)이 동일한 임베딩 백엔드를 공유하도록 분리한
 모듈이다. Ollama API를 우선 사용하되(``LLM_MODE=live``), Ollama가 없거나
 호출에 실패하면 경량 해시 기반 임베딩으로 자동 폴백하여 Mock 모드에서도
 Vector Search 파이프라인 자체는 동작하도록 한다.

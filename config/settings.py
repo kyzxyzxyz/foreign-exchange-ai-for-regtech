@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
     # OCR_MODE=vision 일 때 사용할 이미지 인식 가능한 모델 (예: llava, qwen2.5vl)
-    ollama_vision_model: str = "llava"
+    ollama_vision_model: str = "qwen2.5vl"
     ollama_timeout: int = 30
     # Ollama Cloud 등 인증이 필요한 엔드포인트용 API Key. 설정되면 LLM 분석/
     # Vision OCR 호출에 "Authorization: Bearer <key>" 헤더로 자동 첨부된다.

@@ -52,7 +52,16 @@ def test_map_lines_detects_resident_registration_number():
 
 def test_paddle_ocr_service_rejects_unsupported_file_type():
     with pytest.raises(OCRError):
-        PaddleOCRService().extract("application.pdf")
+        PaddleOCRService().extract("application.gif")
+
+
+def test_paddle_ocr_supports_pdf_suffix():
+    """PDF는 paddlex의 PDFReader(pypdfium2 기반)가 페이지별로 처리할 수 있어
+    지원 대상에 포함되어야 한다(실제 엔진 호출 없이 확장자 검사만 확인)."""
+
+    from services.ocr.paddle_ocr import _SUPPORTED_SUFFIXES
+
+    assert ".pdf" in _SUPPORTED_SUFFIXES
 
 
 def test_map_lines_detects_individual_recipient_by_default():
