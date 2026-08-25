@@ -21,9 +21,6 @@ data/uploads/
 # Streamlit
 .streamlit/secrets.toml
 
-# 하나은행 라이선스 서체 - 재배포하지 않는다 (구조/설정은 .streamlit/config.toml에 있음)
-static/fonts/
-
 # IDE / OS
 .vscode/
 .idea/

@@ -95,27 +95,30 @@ streamlit run app.py
 
 ### git clone으로 받은 팀원은 바로 실행되나요?
 
-**네, 바로 실행은 됩니다 - 단, Mock 위주 상태로 시작합니다.** 아래 세 가지는
+**네, 바로 실행은 됩니다 - 단, Mock 위주 상태로 시작합니다.** 아래 두 가지는
 `.gitignore`에 걸려있어 저장소에 포함되지 않고, 각자 로컬에서 준비해야 합니다.
+(하나체 폰트는 `static/fonts/`에 TTF 6종이 저장소에 커밋되어 있어 git
+clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니다.)
 
 | 빠지는 것 | 이유 | 없으면 어떻게 되나 |
 |---|---|---|
 | `.env` | 개인 Ollama Cloud API 키 등 민감정보가 들어있음 | `.env.example`의 기본값(`LLM_MODE=mock`, `OCR_MODE=mock`, `RAG_MODE=mock`)으로 동작 - **앱 자체는 정상 실행됨** |
-| `static/fonts/*.ttf` (하나은행 서체) | 라이선스 서체라 재배포 금지 | 브라우저 기본 폰트로 대체 표시, 앱 동작에는 지장 없음 |
 | `project/` 가상환경 | 애초에 커밋 대상이 아님 | `setup.ps1`/`setup.sh` 또는 수동 설치로 각자 생성 |
 
+> **하나체(Hana2) 폰트 라이선스**: 개인/기업 모두 상업적 용도로 무료
+> 사용을 허용하며, 배포되는 형태 그대로 쓰는 한(수정·재판매·CI/BI 제작
+> 금지) 재배포 제한이 없어 `static/fonts/*.ttf`를 저장소에 그대로
+> 커밋해뒀습니다.
+
 **작성자(이 프로젝트를 처음 만든 사람)와 완전히 동일한 상태**(PaddleOCR 실제
-인식 + Ollama Cloud LLM + 로컬 bge-m3 임베딩 + 하나체)로 맞추려면:
+인식 + Ollama Cloud LLM + 로컬 bge-m3 임베딩)로 맞추려면, `copy
+.env.example .env` 후 본인의 Ollama 설정/API 키를 채워주세요(`OCR_MODE=paddle`,
+`LLM_MODE=live`, `OLLAMA_BASE_URL`/`OLLAMA_MODEL`/`OLLAMA_API_KEY` 등 - 자세한
+값은 "2. 실행 모드" 섹션 참고). 하나체는 이미 저장소에 포함되어 있어 별도
+작업이 필요 없습니다.
 
-1. `copy .env.example .env` 후, 본인의 Ollama 설정/API 키를 채워주세요
-   (`OCR_MODE=paddle`, `LLM_MODE=live`, `OLLAMA_BASE_URL`/`OLLAMA_MODEL`/
-   `OLLAMA_API_KEY` 등 - 자세한 값은 "2. 실행 모드" 섹션 참고)
-2. `static/fonts/`에 하나은행 서체(Hana2) TTF 파일 6종을 직접 받아 넣어주세요
-   (사내 배포 경로 등을 통해 별도로 구해야 합니다 - 이 저장소에는 포함되어
-   있지 않습니다)
-
-이 두 가지를 안 해도 **Mock 모드로 전체 업무 흐름(OCR→분석→사유코드→법령
-→SWIFT→요약)을 처음부터 끝까지 시연하는 데는 전혀 문제가 없습니다.**
+이걸 안 해도 **Mock 모드로 전체 업무 흐름(OCR→분석→사유코드→법령→SWIFT→요약)
+을 처음부터 끝까지 시연하는 데는 전혀 문제가 없습니다.**
 
 ---
 
@@ -296,6 +299,7 @@ services/
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
 data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스, 참고용 실제 서식(forms/)
+static/fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.toml의 [[theme.fontFaces]]가 참조
 ui/
   theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
