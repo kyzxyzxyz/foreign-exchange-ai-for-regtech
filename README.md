@@ -45,7 +45,7 @@
 ### Windows - 원클릭 셋업 (권장)
 
 ```powershell
-.\setup.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
 - Ollama 설치를 건너뛰려면: `.\setup.ps1 -SkipOllama`
