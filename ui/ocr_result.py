@@ -1,0 +1,217 @@
+"""화면 2 - OCR 결과 확인 및 수정 (섹션 27, ③ 거래정보 확정 포함).
+
+원본 신청서와 OCR 결과를 좌우로 비교하고, 은행원이 직접 수정할 수 있는
+입력 UI를 제공한다. 최종 정확성 확인 책임은 은행원에게 있다(섹션 3).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import streamlit as st
+
+from database.connection import get_session
+from database.models import CustomerProfile as CustomerORM
+from database.models import SystemLookupData as SystemLookupORM
+from database.models import TransactionRequest as TransactionORM
+from database.models import TransactionStatus
+from schemas.customer import CustomerProfile
+from schemas.transaction import RecipientInfo, TransactionRequest
+from services.system_lookup import get_system_lookup_service
+from ui import theme
+from utils.labels import CUSTOMER_TYPE_LABELS, RECIPIENT_TYPE_LABELS, RESIDENCE_STATUS_LABELS
+from utils.logging import get_logger
+from utils.validation import normalize_swift_bic, parse_amount
+
+logger = get_logger(__name__)
+
+_CUSTOMER_TYPES = ["INDIVIDUAL", "CORPORATE"]
+_RESIDENCE_STATUSES = ["RESIDENT", "NON_RESIDENT", "FOREIGN_RESIDENT"]
+_RECIPIENT_TYPES = ["INDIVIDUAL", "CORPORATE"]
+
+
+def _confidence_badge(field_confidence: dict[str, float], field: str) -> str:
+    if field not in field_confidence:
+        return ""
+    value = field_confidence[field]
+    icon = "🟢" if value >= 0.85 else ("🟡" if value >= 0.6 else "🔴")
+    return f" {icon} `{value:.0%}` (참고용)"
+
+
+def _render_original_preview(file_path: str | None) -> None:
+    st.markdown("**원본 신청서**")
+    if not file_path:
+        st.info("원본 파일이 없습니다.")
+        return
+    path = Path(file_path)
+    if path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
+        st.image(str(path), use_container_width=True)
+    elif path.suffix.lower() == ".pdf":
+        st.info(f"📄 {path.name} (PDF 미리보기는 지원하지 않습니다. 파일명으로 대조하세요.)")
+    else:
+        st.info(f"📄 {path.name}")
+
+
+def _persist_confirmed_transaction(
+    customer: CustomerProfile, transaction: TransactionRequest
+) -> tuple[int, int]:
+    """확정된 고객/거래정보를 DB에 저장하고 (customer_id, transaction_id)를 반환한다."""
+
+    with get_session() as session:
+        customer_row = CustomerORM(
+            customer_type=customer.customer_type,
+            residence_status=customer.residence_status,
+            name_ko=customer.name_ko,
+            name_eng=customer.name_eng,
+            identification_no=customer.identification_no,
+            account_number=customer.account_number,
+        )
+        session.add(customer_row)
+        session.flush()
+
+        transaction_row = TransactionORM(
+            customer_id=customer_row.id,
+            raw_transaction_purpose=transaction.raw_transaction_purpose,
+            remittance_currency=transaction.remittance_currency,
+            remittance_amount=transaction.remittance_amount,
+            recipient_type=transaction.recipient_info.recipient_type,
+            recipient_name=transaction.recipient_info.recipient_name,
+            recipient_country=transaction.recipient_info.recipient_country,
+            beneficiary_bank_name=transaction.recipient_info.beneficiary_bank_name,
+            swift_bic=transaction.recipient_info.swift_bic,
+            status=TransactionStatus.CONFIRMED,
+        )
+        session.add(transaction_row)
+        session.flush()
+
+        lookup_service = get_system_lookup_service()
+        lookup_data = lookup_service.get_customer_data(
+            customer.identification_no, customer.account_number
+        )
+        session.add(
+            SystemLookupORM(
+                customer_id=customer_row.id,
+                annual_accumulated_usd=lookup_data.annual_accumulated_usd,
+                is_bank_designated=lookup_data.is_bank_designated,
+                designated_purpose=lookup_data.designated_purpose,
+                is_delinquent_borrower=lookup_data.is_delinquent_borrower,
+            )
+        )
+
+        st.session_state.system_lookup = lookup_data
+        return customer_row.id, transaction_row.id
+
+
+def render() -> None:
+    ocr_result = st.session_state.ocr_result
+    if ocr_result is None:
+        st.warning("먼저 신청서를 업로드하세요.")
+        st.session_state.step = 1
+        st.rerun()
+        return
+
+    card = st.container(border=True, key="fx_card_ocr")
+    with card:
+        theme.section_title("②", "OCR 결과 확인", "원본 신청서와 OCR 인식 결과를 대조하고 필요한 항목을 직접 수정하세요.")
+
+        if ocr_result.warnings:
+            for w in ocr_result.warnings:
+                st.warning(w, icon="⚠️")
+
+        customer: CustomerProfile = st.session_state.customer_profile
+        transaction: TransactionRequest = st.session_state.transaction_request
+        fc = ocr_result.field_confidence
+
+        left, right = st.columns([1, 1.3])
+
+        with left:
+            _render_original_preview(st.session_state.uploaded_file_path)
+
+        with right:
+            st.markdown("**인식된 거래정보 (수정 가능)**")
+
+            with st.form("ocr_edit_form"):
+                st.markdown("###### 고객 정보")
+                c1, c2 = st.columns(2)
+                customer_type = c1.selectbox(
+                    "고객유형", _CUSTOMER_TYPES,
+                    index=_CUSTOMER_TYPES.index(customer.customer_type.value if hasattr(customer.customer_type, "value") else customer.customer_type),
+                    format_func=lambda v: CUSTOMER_TYPE_LABELS.get(v, v),
+                )
+                residence_status = c2.selectbox(
+                    "거주자구분", _RESIDENCE_STATUSES,
+                    index=_RESIDENCE_STATUSES.index(customer.residence_status.value if hasattr(customer.residence_status, "value") else customer.residence_status),
+                    format_func=lambda v: RESIDENCE_STATUS_LABELS.get(v, v),
+                )
+                name_ko = st.text_input("고객명(한글)" + _confidence_badge(fc, "name_ko"), value=customer.name_ko or "")
+                name_eng = st.text_input("고객명(영문)" + _confidence_badge(fc, "name_eng"), value=customer.name_eng or "")
+                identification_no = st.text_input(
+                    "식별번호(주민/사업자번호)" + _confidence_badge(fc, "identification_no"),
+                    value=customer.identification_no or "",
+                )
+                account_number = st.text_input("출금 계좌번호", value=customer.account_number or "")
+
+                st.markdown("###### 거래 정보")
+                raw_purpose = st.text_area(
+                    "송금 목적 / 적요", value=transaction.raw_transaction_purpose or "", height=80
+                )
+                c3, c4 = st.columns(2)
+                currency = c3.text_input("송금 통화", value=transaction.remittance_currency or "USD")
+                amount_str = c4.text_input(
+                    "송금 금액" + _confidence_badge(fc, "remittance_amount"),
+                    value=str(transaction.remittance_amount) if transaction.remittance_amount is not None else "",
+                )
+
+                st.markdown("###### 수취인 / 수취은행 정보")
+                recipient = transaction.recipient_info
+                c5, c6 = st.columns(2)
+                recipient_type = c5.selectbox(
+                    "수취인 유형", _RECIPIENT_TYPES,
+                    index=_RECIPIENT_TYPES.index(recipient.recipient_type.value if hasattr(recipient.recipient_type, "value") else (recipient.recipient_type or "CORPORATE")),
+                    format_func=lambda v: RECIPIENT_TYPE_LABELS.get(v, v),
+                )
+                recipient_country = c6.text_input("수취 국가(ISO 2자리)", value=recipient.recipient_country or "")
+                recipient_name = st.text_input("수취인명", value=recipient.recipient_name or "")
+                beneficiary_bank_name = st.text_input("수취은행명", value=recipient.beneficiary_bank_name or "")
+                swift_bic = st.text_input(
+                    "SWIFT BIC" + _confidence_badge(fc, "swift_bic"), value=recipient.swift_bic or ""
+                )
+
+                submitted = st.form_submit_button("확인 완료 → 거래정보 확정", type="primary")
+
+        if submitted:
+            updated_customer = CustomerProfile(
+                customer_type=customer_type,
+                residence_status=residence_status,
+                name_ko=name_ko or None,
+                name_eng=name_eng or None,
+                identification_no=identification_no or None,
+                account_number=account_number or None,
+            )
+            updated_transaction = TransactionRequest(
+                raw_transaction_purpose=raw_purpose or None,
+                remittance_currency=currency or None,
+                remittance_amount=parse_amount(amount_str),
+                recipient_info=RecipientInfo(
+                    recipient_type=recipient_type,
+                    recipient_name=recipient_name or None,
+                    recipient_country=recipient_country or None,
+                    beneficiary_bank_name=beneficiary_bank_name or None,
+                    swift_bic=normalize_swift_bic(swift_bic),
+                ),
+            )
+
+            customer_id, transaction_id = _persist_confirmed_transaction(
+                updated_customer, updated_transaction
+            )
+
+            st.session_state.customer_profile = updated_customer
+            st.session_state.transaction_request = updated_transaction
+            st.session_state.db_customer_id = customer_id
+            st.session_state.db_transaction_id = transaction_id
+            st.session_state.step = 3
+            st.rerun()
+
+    if st.button("← 다시 업로드"):
+        st.session_state.step = 1
+        st.rerun()

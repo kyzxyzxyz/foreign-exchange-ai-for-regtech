@@ -1,0 +1,1596 @@
+# 외환거래 업무 지원 AI 시스템 - Python 프로젝트 구현 프롬프트
+
+## 0. 프로젝트 목적
+
+Python과 Streamlit을 이용해 은행 창구 직원의 외환거래 업무를 지원하는 프로토타입을 구현한다.
+
+핵심 목표는 고객이 수기로 작성하고 체크한 외화송금신청서를 OCR로 읽어 구조화된 거래 데이터로 변환한 뒤, 은행원이 내용을 확인·수정하고, 확정된 거래정보를 기반으로 다음 업무를 지원하는 것이다.
+
+1. 외화송금신청서 OCR
+2. 은행원 OCR 결과 확인 및 수정
+3. LLM(Ollama)을 이용한 거래 목적/적요 문맥 분석
+4. 사유코드 DB 기반 거래 목적 표준화
+5. 국가법령정보센터 PDF를 활용한 RAG 기반 외환거래 규정 검색
+6. RAG 기반 필요서류 안내
+7. 수취은행 SWIFT BIC 기반 은행/제재/예상 소요시간 SQL 조회
+8. 은행원의 필요서류 직접 확인 및 최종 거래 처리
+
+이 시스템은 은행원의 업무를 지원하는 시스템이며, AI가 법률적 최종 판단이나 실제 송금 승인 여부를 자동 결정하지 않는다.
+
+---
+
+# 1. 전체 업무 흐름
+
+전체 시스템은 다음 순서로 동작한다.
+
+```text
+고객
+ ↓
+수기로 외화송금신청서 작성 및 체크
+ ↓
+은행원이 신청서 이미지/PDF 업로드
+ ↓
+OCR / Vision
+ ↓
+신청서 정보 구조화
+ ↓
+은행원이 OCR 결과를 원본과 대조
+ ↓
+필요한 항목 직접 수정
+ ↓
+거래정보 확정
+ ↓
+┌──────────────────────────────┐
+│                              │
+▼                              ▼
+LLM(Ollama) 거래 문맥 분석       SWIFT BIC SQL 조회
+│                              │
+▼                              ▼
+사유코드 DB 검색                은행/제재/소요시간 정보
+│
+▼
+RAG
+│
+├─ 관련 외환거래 법령/규정
+└─ 필요한 증빙서류
+       ↓
+은행원이 실제 증빙서류 직접 확인
+       ↓
+필요서류 체크
+       ↓
+최종 처리 요약
+       ↓
+은행원 최종 확인 및 처리 완료
+```
+
+---
+
+# 2. 중요한 범위 및 제외사항
+
+## 2.1 OCR 사용 범위
+
+OCR은 **외화송금신청서에서만 사용한다.**
+
+고객이 수기로 작성하거나 체크한 신청서를 OCR/Vision으로 읽어 구조화된 데이터로 변환한다.
+
+OCR 대상 예:
+
+- 고객 기본정보
+- 송금 통화
+- 송금 금액
+- 수취인 정보
+- 수취은행 정보
+- SWIFT BIC
+- 송금 목적
+- DETAILS OF PAYMENT
+- 체크박스
+- 기타 신청서에 작성된 거래정보
+
+## 2.2 증빙서류 OCR 금지
+
+증빙서류는 OCR로 읽지 않는다.
+
+증빙서류는 다음과 같은 비정형 문서가 많다는 전제하에 은행원이 직접 확인한다.
+
+예:
+
+- 계약서
+- 인보이스
+- 자금 증빙서류
+- 기타 거래 증빙자료
+
+RAG가 필요한 서류를 안내하면 은행원이 실제 제출 서류를 확인하고 화면에서 직접 체크한다.
+
+구현하지 않는 기능:
+
+- 증빙서류 OCR
+- 증빙서류 자동 분류
+- 증빙서류 자동 진위 판정
+- 증빙서류 OCR 기반 자동 대조
+
+---
+
+# 3. OCR 결과에 대한 처리 원칙
+
+OCR 결과에 대해 별도의 자동 정확도 판정 시스템을 구현하지 않는다.
+
+즉, 다음과 같은 기능을 핵심 기능으로 구현하지 않는다.
+
+- OCR confidence threshold 기반 자동 통과/실패
+- 자동 OCR 정확도 판정
+- 복잡한 OCR validation engine
+- OCR 결과를 근거로 자동 거래 승인
+
+대신 다음 방식으로 처리한다.
+
+```text
+OCR
+ ↓
+OCR 결과 화면 표시
+ ↓
+원본 신청서와 OCR 결과를 함께 표시
+ ↓
+은행원이 직접 대조
+ ↓
+오류/누락이 있으면 직접 수정
+ ↓
+[확인 완료]
+ ↓
+확정 거래정보 생성
+```
+
+OCR 라이브러리/API가 confidence 값을 제공하는 경우 해당 값을 화면에 참고정보로 표시하는 것은 가능하지만, 프로젝트의 핵심 판단 기준으로 사용하지 않는다.
+
+최종 정확성 확인 책임은 은행원에게 있다.
+
+---
+
+# 4. 최종 데이터 구조
+
+전체 프로젝트의 기준 데이터 모델은 다음 JSON 구조를 사용한다.
+
+```json
+{
+  "customer_profile": {
+    "customer_type": "INDIVIDUAL",
+    "residence_status": "RESIDENT",
+    "name_ko": "홍길동",
+    "name_eng": "HONG GIL DONG",
+    "identification_no": "850101-1******",
+    "account_number": "123-4567-8901-23"
+  },
+
+  "system_lookup_data": {
+    "annual_accumulated_usd": 35000.00,
+    "is_bank_designated": true,
+    "designated_purpose": "411",
+    "is_delinquent_borrower": false
+  },
+
+  "transaction_request": {
+    "raw_transaction_purpose": "해외 주택 구매 목적으로 계약금 송금하려고 함",
+    "remittance_currency": "USD",
+    "remittance_amount": 150000.00,
+
+    "recipient_info": {
+      "recipient_type": "CORPORATE",
+      "recipient_name": "US REALTY LLC",
+      "recipient_country": "US",
+      "beneficiary_bank_name": "CHASE BANK N.A.",
+      "swift_bic": "BKTRUS33XXX"
+    }
+  }
+}
+```
+
+## 4.1 customer_profile
+
+고객 자체의 기본정보를 관리한다.
+
+```json
+{
+  "customer_type": "INDIVIDUAL",
+  "residence_status": "RESIDENT",
+  "name_ko": "홍길동",
+  "name_eng": "HONG GIL DONG",
+  "identification_no": "850101-1******",
+  "account_number": "123-4567-8901-23"
+}
+```
+
+### customer_type
+
+- `INDIVIDUAL`: 개인
+- `CORPORATE`: 법인/사업자
+
+### residence_status
+
+- `RESIDENT`: 거주자
+- `NON_RESIDENT`: 비거주자
+- `FOREIGN_RESIDENT`: 외국인거주자
+
+---
+
+# 5. system_lookup_data
+
+고객이 신청서에 작성하는 정보가 아니라 은행 내부 또는 외부 시스템에서 조회된 데이터를 별도로 관리한다.
+
+```json
+{
+  "annual_accumulated_usd": 35000.00,
+  "is_bank_designated": true,
+  "designated_purpose": "411",
+  "is_delinquent_borrower": false
+}
+```
+
+각 데이터의 의미:
+
+- `annual_accumulated_usd`
+  - 금융결제원 연동을 가정한 당해연도 전 금융기관 누적 증빙미제출 송금액
+- `is_bank_designated`
+  - 은행 Core DB에서 해당 고객의 거래외국환은행 지정 등록 여부
+- `designated_purpose`
+  - 은행 Core DB의 기존 지정 거래 목적
+  - 예: `411`
+  - 없을 경우 `null`
+- `is_delinquent_borrower`
+  - 신용정보원 연동을 가정한 신용불량 또는 채무 체납 여부
+  - 자본거래 제외
+
+프로토타입에서는 실제 금융결제원/은행 Core DB/신용정보원에 연결하지 않고 Mock DB 또는 Mock Service로 구현한다.
+
+---
+
+# 6. transaction_request
+
+이번에 신청한 외환거래 정보를 관리한다.
+
+```json
+{
+  "raw_transaction_purpose": "해외 주택 구매 목적으로 계약금 송금하려고 함",
+  "remittance_currency": "USD",
+  "remittance_amount": 150000.00,
+
+  "recipient_info": {
+    "recipient_type": "CORPORATE",
+    "recipient_name": "US REALTY LLC",
+    "recipient_country": "US",
+    "beneficiary_bank_name": "CHASE BANK N.A.",
+    "swift_bic": "BKTRUS33XXX"
+  }
+}
+```
+
+`raw_transaction_purpose`는 신청서의 송금 목적/적요를 OCR로 추출한 값을 기본으로 한다.
+
+OCR로 읽기 어렵거나 누락된 경우 은행원이 확인 및 직접 수정한다.
+
+---
+
+# 7. OCR → 데이터 구조 연결
+
+OCR 결과를 위 데이터 구조에 매핑한다.
+
+예:
+
+```text
+외화송금신청서
+      ↓
+OCR
+      ↓
+┌────────────────────────────┐
+│ customer_profile           │
+│ transaction_request        │
+└────────────────────────────┘
+      ↓
+은행원 확인/수정
+      ↓
+확정 거래정보
+```
+
+`system_lookup_data`는 OCR로 읽지 않는다.
+
+거래정보가 확정된 후 Mock Service 또는 DB 조회를 통해 채운다.
+
+---
+
+# 8. OCR 서비스 구현
+
+OCR은 Service Layer로 분리한다.
+
+```text
+services/
+└── ocr/
+    ├── base.py
+    ├── mock_ocr.py
+    ├── paddle_ocr.py        # 실제 구현: PaddleOCR (기본값)
+    ├── text_field_mapper.py # PaddleOCR 텍스트 줄 → 신청서 필드 규칙 기반 매퍼
+    └── vision_ocr.py        # 실제 구현: Ollama Vision(멀티모달 LLM)
+```
+
+예시 인터페이스:
+
+```python
+class OCRService:
+    def extract(self, file_path):
+        ...
+```
+
+실제 OCR API 또는 Vision 모델을 나중에 교체할 수 있도록 추상화한다.
+
+API Key가 없는 환경에서도 전체 프로젝트를 실행할 수 있도록 Mock OCR 구현을 반드시 제공한다.
+
+> **[구현 변경]** OCR_MODE 세 가지 지원: `mock`(기본) / `paddle`(PaddleOCR로
+> 실제 텍스트 인식 후 규칙 기반 필드 매핑, JPG/PNG) / `vision`(Ollama Vision
+> 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG). `paddle`이 기본
+> 실사용 모드다 - PaddleOCR은 라벨(성명/SWIFT/금액 등) 주변 텍스트를
+> 패턴/키워드로 찾는 방식이라 완벽하지 않으며, 은행원이 원본과 대조해
+> 수정하는 것을 전제로 한다(섹션 3 원칙과 동일). 자세한 배경은
+> 섹션 41 참고.
+
+---
+
+# 9. OCR 화면
+
+은행원이 신청서를 업로드하면 원본과 OCR 결과를 함께 보여준다.
+
+```text
+┌────────────────────┬──────────────────────────┐
+│ 원본 신청서          │ OCR 결과                 │
+│                    │                          │
+│ [신청서 이미지]     │ 고객명: 홍길동            │
+│                    │ 금액: USD 150,000        │
+│                    │ 수취인: US REALTY LLC    │
+│                    │ 은행: CHASE BANK N.A.    │
+│                    │ SWIFT: BKTRUS33XXX       │
+│                    │ 목적: 해외 주택 구매...    │
+└────────────────────┴──────────────────────────┘
+
+[OCR 결과 확인 및 수정]
+
+[확인 완료 → 거래 분석]
+```
+
+은행원이 OCR 결과를 직접 수정할 수 있는 입력 UI를 제공한다.
+
+---
+
+# 10. LLM - Ollama 사용
+
+LLM은 외부 OpenAI API를 사용하지 않는다.
+
+**Ollama를 사용한다.**
+
+LLM 호출은 별도의 Service Layer로 분리한다.
+
+```text
+services/
+└── llm/
+    ├── base.py
+    └── ollama_service.py
+```
+
+예:
+
+```python
+class LLMService:
+    def analyze_transaction(self, transaction):
+        ...
+```
+
+Ollama의 로컬 모델명을 `.env` 또는 설정 파일에서 지정할 수 있도록 한다.
+
+예:
+
+```text
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=<사용할 로컬 모델>
+```
+
+실제 모델명은 하드코딩하지 않는다.
+
+> **[구현 변경] Ollama Cloud 지원**: 로컬 Ollama(`http://localhost:11434`,
+> 인증 불필요) 뿐 아니라 Ollama Cloud(`https://ollama.com`, 대형 모델을
+> 클라우드에서 서빙)도 동일한 `OllamaLLMService`로 지원한다.
+> `OLLAMA_API_KEY`를 설정하면 모든 Ollama 호출에
+> `Authorization: Bearer <key>` 헤더가 자동으로 붙는다
+> (`services/ollama_client.py`).
+>
+> **[구현 변경] LLM/임베딩 엔드포인트 분리**: 사유코드/RAG 임베딩
+> (섹션 14, 16)은 LLM과 다른 Ollama 엔드포인트를 쓸 수 있다
+> (`OLLAMA_EMBED_BASE_URL` / `OLLAMA_EMBED_API_KEY` / `OLLAMA_EMBED_MODEL`,
+> 비워두면 LLM과 동일한 엔드포인트 사용). 대형 모델은 Ollama Cloud로,
+> 임베딩은 로컬 Ollama의 경량 모델로 돌리는 조합을 위한 것이다. 임베딩
+> 모델 기본값은 다국어(한국어 포함) 검색 품질이 좋은 `bge-m3`를 권장한다
+> (영어 위주 모델인 `nomic-embed-text`보다 한국어 문서 검색에 유리).
+> Ollama(로컬/Cloud 모두)가 연결되지 않으면 자동으로 경량 해시 기반
+> 임베딩으로 폴백하여 앱 자체는 계속 동작한다 - 자세한 배경은 섹션 41 참고.
+
+---
+
+# 11. LLM 거래 문맥 분석
+
+은행원이 OCR 결과를 확인하고 거래정보를 확정하면 Ollama LLM을 호출한다.
+
+주요 입력:
+
+- `raw_transaction_purpose`
+- `remittance_currency`
+- `remittance_amount`
+- 수취인 정보
+- 수취국가
+- 수취은행
+- 고객 유형
+- 거주자 구분
+- 기타 거래정보
+
+예:
+
+```text
+송금 목적:
+해외 주택 구매 목적으로 계약금 송금하려고 함
+```
+
+Ollama LLM은 자연어 거래 목적을 구조화한다.
+
+예:
+
+```json
+{
+  "transaction_category": "해외부동산",
+  "transaction_action": "취득",
+  "transaction_nature": "자본거래",
+  "normalized_purpose": "해외부동산 취득",
+  "country": "US",
+  "important_facts": [
+    "해외",
+    "주택",
+    "구매",
+    "계약금"
+  ]
+}
+```
+
+LLM은 법률적 최종 판단을 하지 않는다.
+
+LLM의 역할은 자연어를 구조화하고 검색에 활용할 수 있는 문맥으로 정리하는 것이다.
+
+---
+
+# 12. 사유코드
+
+거래 목적을 표준화하기 위해 사유코드를 사용한다.
+
+프로젝트에는 별도의 사유코드 DB를 구축한다.
+
+약 100개 수준의 테스트용 사유코드를 구성한다.
+
+예:
+
+```text
+FX-0001 해외유학비
+FX-0002 해외체재비
+FX-0003 해외부동산 취득
+FX-0004 해외부동산 처분
+FX-0005 물품대금
+...
+```
+
+실제 사유코드 명칭과 법적 분류는 프로젝트에서 사용하는 기준 데이터에 맞게 관리한다.
+
+임의의 숫자 가중치를 이용한 점수식은 사용하지 않는다.
+
+예를 들어 다음 방식은 구현하지 않는다.
+
+```python
+0.4 * semantic_similarity \
++ 0.2 * transaction_match \
++ 0.15 * customer_match \
++ 0.15 * regulation_match \
++ 0.10 * additional_match
+```
+
+---
+
+# 13. 사유코드 DB 구조
+
+```text
+reason_codes
+
+id
+code
+name
+category
+description
+keywords
+required_documents
+regulation_tags
+is_active
+```
+
+예:
+
+```json
+{
+  "code": "FX-0003",
+  "name": "해외부동산 취득",
+  "category": "자본거래",
+  "description": "해외 부동산 취득 관련 거래",
+  "keywords": [
+    "부동산",
+    "주택",
+    "아파트",
+    "매매",
+    "구매",
+    "계약금"
+  ],
+  "regulation_tags": [
+    "REAL_ESTATE",
+    "CAPITAL_TRANSACTION"
+  ]
+}
+```
+
+---
+
+# 14. 사유코드 검색
+
+LLM이 구조화한 거래 문맥을 이용하여 사유코드 후보를 검색한다.
+
+가능하면 Embedding 기반 Vector Search를 사용한다.
+
+```text
+LLM 거래 문맥
+      ↓
+Embedding
+      ↓
+사유코드 Vector Search
+      ↓
+Top-K 후보
+      ↓
+후보 목록 표시
+      ↓
+은행원 확인
+```
+
+중요:
+
+사유코드를 AI가 무조건 최종 확정하도록 만들지 않는다.
+
+사유코드 후보와 판단 근거를 은행원에게 보여주고, 은행원이 최종 확인할 수 있도록 한다.
+
+---
+
+# 15. RAG 데이터 원문
+
+RAG에 사용하는 원문 데이터는 **국가법령정보센터에서 제공하는 PDF 파일**을 사용한다.
+
+프로젝트에서 사용할 실제 PDF 파일은 사용자가 `data/regulations/` 디렉토리에 넣는 것을 전제로 한다.
+
+```text
+data/
+└── regulations/
+    ├── *.pdf
+    ├── *.pdf
+    └── ...
+```
+
+프로젝트는 PDF를 자동으로 읽어 RAG 인덱스를 생성할 수 있어야 한다.
+
+---
+
+# 16. RAG 처리 과정
+
+다음 Pipeline을 구현한다.
+
+```text
+국가법령정보센터 PDF
+        ↓
+PDF Text Extraction
+        ↓
+문서 Chunking
+        ↓
+Embedding
+        ↓
+Vector DB
+        ↓
+Query 생성
+        ↓
+관련 법령/조문 검색
+        ↓
+Ollama LLM을 이용한 결과 정리
+        ↓
+은행원 화면 출력
+```
+
+PDF에서 법령명, 조문 정보, 페이지 등 출처 정보를 최대한 보존한다.
+
+검색 결과에는 출처를 표시한다.
+
+예:
+
+```text
+[관련 법령]
+
+외국환거래규정
+
+제○조 ...
+
+출처:
+파일명: 외국환거래규정.pdf
+페이지: 35
+```
+
+실제 PDF의 내용과 페이지 정보를 우선하여 표시한다.
+
+---
+
+# 17. RAG 검색 범위
+
+RAG는 다음 정보를 제공하는 데 사용한다.
+
+### 관련 외환거래 법령/규정
+
+예:
+
+- 해당 거래와 관련된 법령
+- 관련 조문
+- 신고/보고 관련 내용
+- 거래 요건
+- 제한사항
+
+### 필요서류
+
+해당 거래와 관련하여 필요한 증빙서류 정보를 검색한다.
+
+단, RAG 결과는 은행원의 업무 참고를 위한 정보이며 법률적 최종 판단으로 표현하지 않는다.
+
+---
+
+# 18. 필요서류 처리
+
+RAG가 필요서류를 안내한다.
+
+예:
+
+```text
+📄 필요서류
+
+☐ 부동산 매매계약서
+☐ 자금 증빙서류
+☐ 기타 필요서류
+```
+
+은행원은 실제 고객이 제출한 서류를 직접 확인한다.
+
+```text
+☑ 부동산 매매계약서
+☑ 자금 증빙서류
+☐ 기타 필요서류
+```
+
+**증빙서류 자체를 OCR로 읽지 않는다.**
+
+필요서류 체크 상태는 최종 거래 요약에 반영한다.
+
+---
+
+# 19. SWIFT BIC 조회
+
+SWIFT BIC는 외화송금신청서 OCR 과정에서 추출한다.
+
+데이터 구조:
+
+```json
+{
+  "recipient_info": {
+    "beneficiary_bank_name": "CHASE BANK N.A.",
+    "swift_bic": "BKTRUS33XXX"
+  }
+}
+```
+
+이 값을 이용하여 SWIFT DB를 SQL Query로 조회한다.
+
+---
+
+# 20. SWIFT DB
+
+`swift_sanction_master` 테이블을 구축한다.
+
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| `swift_code` | VARCHAR(11) | SWIFT Code |
+| `bank_name` | VARCHAR(100) | 은행 영문명 |
+| `country_code` | VARCHAR(2) | ISO 국가 코드 |
+| `is_sanctioned` | BOOLEAN | 제재 데이터 등재 여부 |
+| `sanction_reason` | VARCHAR(200) | 제재 사유 |
+| `estimated_days` | VARCHAR(10) | 예상 소요 시간 |
+| `handling_note` | TEXT | 창구 안내사항 |
+
+예:
+
+```text
+BKTRUS33XXX
+CHASE BANK N.A.
+US
+false
+NULL
+T+1
+현지 시차로 당일 입금이 어려울 수 있음
+```
+
+---
+
+# 21. SWIFT 데이터 출처
+
+프로토타입에서는 오픈 SWIFT Code 데이터셋과 오픈 제재 데이터 등을 이용하여 로컬 DB를 구성할 수 있도록 한다.
+
+실제 운영 환경에서는 은행 내부 Core Banking 및 최신 제재 마스터 데이터로 교체할 수 있도록 데이터 접근 계층을 분리한다.
+
+오픈 데이터만으로 실제 송금 가능 여부를 최종 판단하지 않는다.
+
+---
+
+# 22. SWIFT 조회 방식
+
+복잡한 ML이나 Rule Engine을 사용하지 않는다.
+
+단순 SQL Query로 조회한다.
+
+```sql
+SELECT
+    swift_code,
+    bank_name,
+    country_code,
+    is_sanctioned,
+    sanction_reason,
+    estimated_days,
+    handling_note
+FROM swift_sanction_master
+WHERE swift_code LIKE 'BKTRUS33%';
+```
+
+8자리 BIC가 입력된 경우 11자리 Branch Code까지 조회할 수 있도록 한다.
+
+---
+
+# 23. SWIFT UI
+
+### 정상
+
+```text
+✅ 정상
+
+수취은행
+CHASE BANK N.A.
+
+국가
+United States
+
+SWIFT BIC
+BKTRUS33XXX
+
+제재 데이터
+정상
+
+예상 소요시간
+T+1
+
+안내사항
+현지 시차로 인해 당일 입금이 어려울 수 있습니다.
+```
+
+### 제재 데이터 등재
+
+```text
+⚠️ 확인 필요
+
+수취은행
+Sberbank
+
+SWIFT BIC
+SABRRU22XXX
+
+제재 데이터
+등재
+
+제재 사유
+OFAC Sanctions
+
+※ 최신 내부 제재 기준 및 은행 내부 절차 확인 필요
+```
+
+"송금 불가"를 오픈 데이터 조회만으로 자동 확정하지 않는다.
+
+---
+
+# 24. System Lookup Mock Service
+
+실제 시스템 연동을 가정한 데이터는 별도의 Service Layer에서 관리한다.
+
+```text
+services/
+└── system_lookup/
+    ├── base.py
+    └── mock_service.py
+```
+
+예:
+
+```python
+class SystemLookupService:
+    def get_customer_data(self, customer_id):
+        ...
+```
+
+프로토타입에서는 다음 데이터를 Mock으로 제공한다.
+
+- 당해연도 전 금융기관 누적 증빙미제출 송금액
+- 거래외국환은행 지정 여부
+- 기존 지정 거래 목적
+- 신용불량/채무 체납 여부
+
+---
+
+# 25. Frontend 구조
+
+Streamlit을 사용하여 은행원 업무용 화면을 구현한다.
+
+Wizard 방식으로 구성한다.
+
+```text
+① 신청서 업로드
+   ↓
+② OCR 결과 확인
+   ↓
+③ 거래정보 확정
+   ↓
+④ 거래 문맥 분석 / 사유코드
+   ↓
+⑤ 법령 / 필요서류
+   ↓
+⑥ SWIFT 조회
+   ↓
+⑦ 최종 처리 요약
+```
+
+현재 단계가 화면 상단에서 표시되도록 한다.
+
+> **[구현 변경]** ②(OCR 결과 확인)와 ③(거래정보 확정)은 한 화면
+> (`ui/ocr_result.py`)에서 "수정 → 확인 완료" 흐름으로 합쳐서 총 6개
+> Wizard 화면으로 구현했다(섹션 34 `ui/` 참고). 진행 단계 표시는 화면
+> 상단이 아니라 **왼쪽 사이드바 네비게이션**으로 구현했다 - 네이비 배경,
+> 완료(✅)/현재(▶)/예정 단계 구분, 완료된 단계는 클릭해서 되돌아갈 수
+> 있다. 사용자가 예전에 진행한 다른 프로젝트(네이비 사이드바 + 화이트
+> 카드 레이아웃)의 디자인 톤을 참고해 재구성했다. 자세한 배경은 섹션 41
+> 참고.
+
+---
+
+# 26. 화면 1 - 신청서 업로드
+
+```text
+외환거래 신청 처리
+
+① 신청서 업로드
+
+┌─────────────────────────────┐
+│                             │
+│ 외화송금신청서를 업로드하세요 │
+│                             │
+│     PDF / JPG / PNG         │
+│                             │
+└─────────────────────────────┘
+
+[OCR 분석 시작]
+```
+
+---
+
+# 27. 화면 2 - OCR 결과 확인
+
+원본 신청서와 OCR 결과를 좌우로 표시한다.
+
+```text
+┌──────────────────┬─────────────────────────┐
+│ 원본 신청서       │ 인식된 거래정보         │
+│                  │                         │
+│ [신청서 이미지]  │ 고객명  홍길동          │
+│                  │ 금액    USD 150,000     │
+│                  │ 수취인  US REALTY LLC  │
+│                  │ SWIFT   BKTRUS33XXX     │
+│                  │ 목적    해외 주택 구매... │
+└──────────────────┴─────────────────────────┘
+```
+
+각 필드를 편집할 수 있도록 한다.
+
+버튼:
+
+```text
+[수정]
+[확인 완료 → 거래정보 확정]
+```
+
+OCR 결과는 은행원이 원본과 직접 대조하여 확인한다.
+
+---
+
+# 28. 화면 3 - 거래 문맥 분석 / 사유코드
+
+확정된 거래정보를 표시한다.
+
+```text
+송금 목적
+해외 주택 구매 목적으로 계약금 송금하려고 함
+
+송금금액
+USD 150,000
+
+수취국가
+US
+
+수취은행
+CHASE BANK N.A.
+
+SWIFT
+BKTRUS33XXX
+```
+
+Ollama 분석 결과:
+
+```text
+거래 유형
+해외부동산
+
+거래 행위
+취득
+
+거래 성격
+자본거래
+
+정규화 거래 목적
+해외부동산 취득
+```
+
+사유코드 후보:
+
+```text
+추천 사유코드
+
+FX-0003
+해외부동산 취득
+
+관련 키워드:
+부동산 / 주택 / 구매 / 계약금
+```
+
+은행원이 확인할 수 있도록 한다.
+
+---
+
+# 29. 화면 4 - 법령 및 필요서류
+
+### 관련 법령
+
+```text
+📚 관련 법령
+
+외국환거래규정
+
+관련 조문:
+제○조 ...
+
+출처:
+외국환거래규정.pdf
+p. 35
+```
+
+### 필요서류
+
+```text
+📄 필요서류
+
+☐ 부동산 매매계약서
+☐ 자금 증빙서류
+☐ 기타 필요서류
+```
+
+은행원이 실제 서류를 확인한 후 체크한다.
+
+---
+
+# 30. 화면 5 - SWIFT
+
+```text
+수취은행 SWIFT
+
+BKTRUS33XXX
+
+[조회]
+```
+
+조회 결과를 카드 형태로 표시한다.
+
+```text
+CHASE BANK N.A.
+
+국가
+US
+
+SWIFT
+BKTRUS33XXX
+
+제재 데이터
+정상
+
+예상 소요시간
+T+1
+```
+
+---
+
+# 31. 화면 6 - 최종 처리 요약
+
+전체 거래 정보를 한 화면에서 보여준다.
+
+```text
+외환거래 처리 요약
+
+[고객]
+홍길동
+개인 / 거주자
+
+[송금]
+USD 150,000
+
+[수취인]
+US REALTY LLC
+US
+
+[수취은행]
+CHASE BANK N.A.
+BKTRUS33XXX
+
+[거래 분석]
+해외부동산 취득
+자본거래
+
+[사유코드]
+FX-0003
+해외부동산 취득
+
+[SWIFT]
+제재 데이터 정상
+예상 소요시간 T+1
+
+[필요서류]
+☑ 부동산 매매계약서
+☑ 자금 증빙서류
+
+────────────────────────
+
+[처리 완료]
+```
+
+---
+
+# 32. UI 디자인 원칙
+
+은행 내부 업무 시스템과 유사한 형태로 구현한다.
+
+- 과도한 애니메이션 사용 금지
+- 지나치게 화려한 디자인 금지
+- 정보 밀도가 높지만 읽기 쉽게 구성
+- 확인 필요 항목을 명확하게 표시
+- 원본 신청서와 OCR 결과를 쉽게 비교
+- AI 결과는 은행원이 확인할 수 있도록 구성
+- AI가 법률적 최종 판단을 하는 것처럼 표현하지 않음
+- AI가 실제 송금 승인을 자동 결정하는 것처럼 표현하지 않음
+
+---
+
+# 33. 오류 처리
+
+## OCR 실패
+
+```text
+OCR 분석에 실패했습니다.
+
+신청서 이미지의 해상도 또는 촬영 상태를 확인해주세요.
+
+[다시 업로드]
+```
+
+## SWIFT 조회 실패
+
+```text
+⚠️ SWIFT 정보를 조회할 수 없습니다.
+
+등록되지 않은 SWIFT Code이거나
+DB에 해당 데이터가 존재하지 않습니다.
+
+은행원 확인이 필요합니다.
+```
+
+## RAG 검색 실패
+
+```text
+관련 법령 또는 규정 정보를 찾지 못했습니다.
+
+최신 내부 규정 확인이 필요합니다.
+```
+
+## Ollama 연결 실패
+
+```text
+⚠️ AI 분석 서비스를 사용할 수 없습니다.
+
+Ollama 실행 상태와 모델 설정을 확인해주세요.
+
+[다시 시도]
+```
+
+Mock LLM 모드를 제공하여 Ollama가 실행되지 않아도 전체 UI를 테스트할 수 있도록 한다.
+
+---
+
+# 34. 프로젝트 디렉토리 구조
+
+다음과 유사한 구조로 구현한다.
+
+> **[구현 변경]** 아래는 실제 구현된 구조다. 가상환경 폴더명은 관례적인
+> `venv`가 아니라 `project`로 만들었다 (`python -m venv project`) - 프로젝트
+> 루트 폴더명과 겹쳐 `project/project/...` 경로가 되는 점만 참고. 원본 프롬프트
+> 파일(`fx_remittance_ai_project_final_prompt.md`)과 임시 셋업 스크립트
+> (`setup.ps1`)는 저장소 최상위에 함께 둔다.
+
+```text
+fx-remittance-ai/
+│
+├── app.py
+├── requirements.txt
+├── setup.ps1                # 원클릭 셋업: pip install + Ollama 설치 확인/설치 + 모델 pull + DB seed
+├── .env.example
+├── .env                     # git 추적 안 함 (.gitignore)
+├── README.md
+│
+├── config/
+│   └── settings.py
+│
+├── database/
+│   ├── connection.py
+│   ├── models.py
+│   └── seed.py
+│
+├── schemas/
+│   ├── customer.py
+│   ├── transaction.py
+│   ├── system_lookup.py
+│   ├── reason_code.py
+│   ├── swift.py
+│   └── analysis.py
+│
+├── services/
+│   ├── ollama_client.py     # LLM/임베딩 공용 Ollama Client 생성 헬퍼 (로컬/Cloud, API Key)
+│   ├── embedding_client.py  # 사유코드/RAG 공용 Embedding 클라이언트 (Ollama ↔ 해시 폴백)
+│   │
+│   ├── ocr/
+│   │   ├── base.py
+│   │   ├── mock_ocr.py
+│   │   ├── paddle_ocr.py        # 실제 구현: PaddleOCR (기본)
+│   │   ├── text_field_mapper.py # PaddleOCR 텍스트 → 필드 매핑 규칙
+│   │   └── vision_ocr.py        # 실제 구현: Ollama Vision
+│   │
+│   ├── llm/
+│   │   ├── base.py
+│   │   ├── ollama_service.py
+│   │   └── mock_llm.py
+│   │
+│   ├── rag/
+│   │   ├── document_loader.py
+│   │   ├── chunker.py
+│   │   ├── embedder.py
+│   │   ├── retriever.py
+│   │   └── sample_regulations.py  # RAG_MODE=mock용 샘플 규정 데이터
+│   │
+│   ├── reason_code/
+│   │   └── mapper.py
+│   │
+│   ├── swift/
+│   │   └── service.py
+│   │
+│   └── system_lookup/
+│       ├── base.py
+│       └── mock_service.py
+│
+├── data/
+│   ├── reason_codes.csv
+│   ├── generate_reason_codes.py   # reason_codes.csv 생성 스크립트 (1회성)
+│   ├── swift_sanction_master.csv
+│   └── regulations/
+│       └── README.md
+│
+├── ui/
+│   ├── theme.py              # 네이비 사이드바 + 화이트 카드 디자인 테마/헬퍼
+│   ├── upload.py
+│   ├── ocr_result.py
+│   ├── transaction_analysis.py
+│   ├── regulation.py
+│   ├── swift.py
+│   └── summary.py
+│
+├── tests/
+│   ├── conftest.py
+│   ├── test_ocr.py
+│   ├── test_paddle_ocr.py
+│   ├── test_llm.py
+│   ├── test_reason_code.py
+│   ├── test_rag.py
+│   ├── test_swift.py
+│   ├── test_validation.py
+│   └── test_integration_flow.py
+│
+└── utils/
+    ├── validation.py
+    └── logging.py
+```
+
+---
+
+# 35. 데이터베이스 설계
+
+SQLAlchemy를 사용하여 DB 모델을 구현한다.
+
+주요 테이블:
+
+```text
+customer_profile
+system_lookup_data
+transaction_request
+reason_codes
+swift_sanction_master
+rag_documents
+rag_chunks
+```
+
+프로토타입에서는 SQLite를 사용해도 된다.
+
+다만 PostgreSQL로 전환하기 쉬운 구조로 작성한다.
+
+---
+
+# 36. Mock 데이터
+
+API Key와 외부 시스템이 없어도 전체 프로젝트를 실행할 수 있어야 한다.
+
+## Mock 신청서 데이터
+
+```text
+고객: 홍길동
+고객유형: 개인
+거주자구분: 거주자
+송금금액: USD 150,000
+수취인: US REALTY LLC
+수취국가: US
+수취은행: CHASE BANK N.A.
+SWIFT: BKTRUS33XXX
+송금목적: 해외 주택 구매 목적으로 계약금 송금하려고 함
+```
+
+## Mock system lookup
+
+```json
+{
+  "annual_accumulated_usd": 35000.00,
+  "is_bank_designated": true,
+  "designated_purpose": "411",
+  "is_delinquent_borrower": false
+}
+```
+
+## Mock 사유코드
+
+약 100개 수준으로 구성한다.
+
+## Mock SWIFT
+
+정상 데이터와 제재 데이터 등 여러 케이스를 포함한다.
+
+## RAG
+
+실제 국가법령정보센터 PDF가 `data/regulations/`에 없을 경우에도 UI와 검색 Pipeline을 테스트할 수 있도록 최소한의 Mock RAG 모드를 제공한다.
+
+단, 실제 법령처럼 오인할 수 있는 Mock 문서에는 명확히 `샘플 데이터`라고 표시한다.
+
+---
+
+# 37. 테스트
+
+## OCR
+
+- 신청서 정상 OCR
+- OCR 누락 필드
+- OCR 오인식 필드
+- 체크박스 인식
+- SWIFT BIC 인식
+- 은행원 수정
+
+## LLM
+
+- 거래 목적 구조화
+- 해외부동산 거래
+- 유학비
+- 물품대금
+- 기타 목적
+
+## 사유코드
+
+- 명확한 거래 목적
+- 유사 거래 목적
+- 복수 후보
+- 매칭 결과 없음
+
+## RAG
+
+- 관련 법령 검색
+- 관련 조문 검색
+- 필요서류 검색
+- 검색 결과 없음
+- PDF 출처/페이지 표시
+
+## SWIFT
+
+- 정상 은행
+- 제재 데이터 등재 은행
+- 8자리 BIC
+- 11자리 BIC
+- 존재하지 않는 SWIFT
+
+---
+
+# 38. 구현 원칙
+
+1. 실제 동작하는 Python 프로젝트를 작성한다.
+2. 단순 HTML 목업이 아니라 Streamlit에서 실제 상호작용이 가능해야 한다.
+3. OCR → 은행원 확인/수정 → 데이터 확정 → Ollama LLM → 사유코드 → RAG → SWIFT 조회의 전체 데이터 흐름이 실제로 연결되어야 한다.
+4. OCR은 외화송금신청서에서만 사용한다.
+5. 증빙서류에는 OCR을 사용하지 않는다.
+6. OCR 결과를 자동으로 승인/거절하지 않는다.
+7. OCR 정확성에 대한 최종 확인은 은행원이 한다.
+8. LLM은 Ollama를 사용한다.
+9. LLM 호출은 Service Layer로 분리한다.
+10. 실제 Ollama가 없어도 Mock LLM 모드로 UI를 실행할 수 있도록 한다.
+11. RAG 원문은 국가법령정보센터에서 제공하는 PDF를 사용한다.
+12. RAG 검색 결과에 가능한 범위에서 법령명, 조문, 파일명, 페이지 등 출처 정보를 표시한다.
+13. RAG가 법률적 최종 판단을 하는 구조로 만들지 않는다.
+14. 필요서류는 RAG로 안내하지만 실제 증빙서류 확인은 은행원이 직접 한다.
+15. 사유코드의 가중치를 임의의 숫자로 하드코딩하지 않는다.
+16. 사유코드는 DB에서 관리한다.
+17. SWIFT 조회는 SQL DB 조회 방식으로 구현한다.
+18. SWIFT 조회 결과만으로 실제 송금 가능 여부를 자동 확정하지 않는다.
+19. 고객정보, 거래정보, 시스템 조회정보를 데이터 구조상 분리한다.
+20. 실제 금융결제원, 은행 Core DB, 신용정보원 등은 프로토타입에서는 Mock Service로 추상화한다.
+21. 데이터와 코드를 분리한다.
+22. 예외 처리와 로그를 구현한다.
+23. 환경변수와 API/서비스 설정은 `.env` 또는 설정 파일로 관리한다.
+24. 타입 힌트와 적절한 docstring을 사용한다.
+25. README에 설치, 실행, Ollama 설정, RAG PDF 등록, DB 초기화, Mock 모드 사용법을 설명한다.
+
+---
+
+# 39. 최종 산출물
+
+최종 프로젝트에는 다음을 포함한다.
+
+- 실행 가능한 Python 프로젝트
+- Streamlit 은행원 업무 화면
+- 외화송금신청서 OCR Mock/실제 연동 구조
+- OCR 결과 표시 및 은행원 확인/수정 기능
+- 확정 거래정보 데이터 모델
+- Ollama 기반 거래 문맥 분석
+- 사유코드 DB 및 검색
+- 약 100개 규모의 Mock 사유코드 데이터
+- 국가법령정보센터 PDF 기반 RAG Pipeline
+- 법령/조문 검색
+- 필요서류 검색 및 체크리스트
+- SWIFT/제재 DB
+- SWIFT SQL 조회
+- Mock System Lookup Service
+- Mock OCR
+- Mock LLM
+- 테스트 데이터
+- 테스트 코드
+- README
+- requirements.txt
+- .env.example
+
+---
+
+# 40. 최종 시연 시나리오
+
+프로젝트를 실행하면 다음 업무 흐름을 처음부터 끝까지 시연할 수 있어야 한다.
+
+```text
+① 은행원이 외화송금신청서 업로드
+        ↓
+② OCR로 신청서 정보 추출
+        ↓
+③ 원본 신청서와 OCR 결과 비교
+        ↓
+④ 은행원이 필요한 항목 수정
+        ↓
+⑤ 거래정보 확정
+        ↓
+⑥ Mock System Lookup으로 고객 관련 시스템 정보 조회
+        ↓
+⑦ Ollama가 송금 목적/적요 분석
+        ↓
+⑧ 사유코드 후보 검색
+        ↓
+⑨ 은행원이 사유코드 확인
+        ↓
+⑩ 국가법령정보센터 PDF 기반 RAG 검색
+        ↓
+⑪ 관련 법령/조문 및 필요서류 표시
+        ↓
+⑫ 은행원이 실제 증빙서류 직접 확인
+        ↓
+⑬ 필요서류 체크
+        ↓
+⑭ OCR로 추출한 SWIFT BIC로 SWIFT DB 조회
+        ↓
+⑮ 은행 정보/제재 데이터/예상 소요시간 확인
+        ↓
+⑯ 최종 처리 요약 화면
+        ↓
+⑰ 은행원 최종 확인 및 처리 완료
+```
+
+최종적으로 이 프로젝트는 다음의 업무지원 흐름을 보여주는 것을 목표로 한다.
+
+> **수기 외화송금신청서 → OCR 자동 입력 → 은행원 확인 → Ollama 거래 문맥 분석 → 사유코드 → 국가법령정보센터 PDF RAG → 필요서류 안내 → SWIFT DB 조회 → 은행원 최종 처리**
+
+---
+
+# 41. 구현 변경 이력 (실제 구현 반영)
+
+초기 구현 이후 대화를 통해 결정된 변경사항을 정리한다. 각 섹션에도 관련
+위치에 `[구현 변경]` 표시를 남겨두었다.
+
+## 41.1 개발 환경
+
+- 가상환경 폴더명을 `venv` 대신 **`project`**로 통일 (`python -m venv project`).
+  Windows PowerShell 실행 정책 때문에 `Activate.ps1`이 막히는 경우가 있어,
+  `project\Scripts\streamlit.exe run app.py`처럼 실행 파일을 직접 호출하는
+  방법도 README에 함께 안내한다.
+- **원클릭 셋업 스크립트 `setup.ps1`** 추가: `pip install -r requirements.txt`
+  + 로컬 Ollama 설치 여부 확인(없으면 공식 설치 스크립트 실행 여부를
+  물어봄) + 임베딩 모델(`bge-m3`) pull + `.env` 생성 + DB seed까지 한 번에
+  처리한다. Ollama는 Python 패키지가 아니라 시스템 프로그램(백그라운드
+  서비스 포함)이라 `requirements.txt`(pip 전용)에는 넣을 수 없어 별도
+  스크립트로 오케스트레이션했다.
+
+## 41.2 OCR - PaddleOCR 실제 구현 추가
+
+- 기존에 Mock/Vision(Ollama) 두 모드만 있던 것에 **PaddleOCR 실제 구현**
+  (`OCR_MODE=paddle`)을 추가하고 기본 모드로 채택했다.
+- PaddleOCR은 이미지에서 텍스트 "줄"만 인식하므로, 별도의
+  `text_field_mapper.py`가 "성명/SWIFT/금액/계좌번호" 등 라벨 키워드 근처
+  텍스트를 찾아 신청서 필드로 매핑한다(정규식 + 라벨 앵커 방식, 완벽한
+  정확도를 보장하지 않으며 은행원 대조를 전제로 한다).
+- **버전 이슈**: 확인 환경(Windows CPU)에서 `paddleocr==2.7.3`(구버전)은
+  `numpy<2` 전용 빌드라 프로젝트의 `numpy>=2` 의존성(chromadb 등)과 충돌해
+  임포트 자체가 실패했다. 최신 `paddleocr==3.7.0`/`paddlepaddle==3.3.1`은
+  numpy 2 호환이지만, 기본 oneDNN 가속 경로에서
+  `NotImplementedError: ConvertPirAttribute2RuntimeAttribute...` 크래시가
+  발생했다. `PaddleOCR(..., enable_mkldnn=False)`로 oneDNN만 비활성화하여
+  해결했다(`services/ocr/paddle_ocr.py` 주석 참고). 다른 환경에서는 재현되지
+  않을 수 있다.
+
+## 41.3 LLM - Ollama Cloud 지원 + 엔드포인트 분리
+
+- 로컬 Ollama뿐 아니라 **Ollama Cloud**(`https://ollama.com`, API Key 인증)도
+  동일한 `OllamaLLMService`/`EmbeddingClient`로 지원한다
+  (`services/ollama_client.py`가 `OLLAMA_API_KEY`를 `Authorization: Bearer`
+  헤더로 자동 첨부).
+- LLM 분석과 임베딩(사유코드/RAG 검색)이 **서로 다른 Ollama 엔드포인트**를
+  쓸 수 있도록 설정을 분리했다(`OLLAMA_EMBED_BASE_URL` /
+  `OLLAMA_EMBED_API_KEY` / `OLLAMA_EMBED_MODEL`). 배경: Ollama Cloud는
+  로컬에서 못 돌리는 대형 채팅 모델(120B급 등)을 서빙하는 서비스라
+  임베딩 모델(가볍고 로컬에서도 잘 도는 종류)은 제공하지 않는다. 그래서
+  "LLM은 Cloud의 대형 모델, 임베딩은 로컬 Ollama의 경량 모델"처럼 섞어
+  쓰는 구성을 지원한다.
+- 임베딩 기본 모델을 `nomic-embed-text`(영어 위주)에서 **`bge-m3`**
+  (다국어, 한국어 포함 100개 이상 언어 지원)로 변경 권장 - 한국어 신청서/
+  사유코드 검색 품질이 더 좋다.
+- 로컬/Cloud Ollama가 응답하지 않으면 임베딩은 자동으로 경량 해시 기반
+  임베딩(`services/embedding_client.py`)으로 폴백하여 앱 자체는 계속
+  동작한다(섹션 14 원칙 - 검색 품질만 낮아짐, 앱이 죽지 않음).
+- LLM 시스템 프롬프트에 "모든 값은 한국어로 작성" 지시를 명시적으로
+  추가했다 - 범용 클라우드 모델(예: `gpt-oss:120b-cloud`)이 영어로 응답할
+  수 있어 안전장치를 걸었다.
+
+## 41.4 사유코드/RAG 검색 - 태그 기반 필터링 보강
+
+- 경량 해시 임베딩(Ollama 미연결 시 폴백)은 단어 그대로 겹치는 것만
+  비슷하다고 판단하는 방식이라, "주택"과 "부동산"처럼 동의어에 가까운
+  표현을 연결하지 못하는 한계가 확인되었다.
+- 이를 보완하기 위해 RAG 검색(`RagRetriever.search`)에 사유코드의
+  `regulation_tags`를 필터/우선순위 기준으로 추가했다: 태그가 겹치는
+  후보만 남기고, 그 안에서 겹치는 태그 개수(1순위) → 임베딩 유사도(2순위,
+  동점자 처리)로 정렬한다. 임의의 숫자 가중치를 조합하는 점수식이 아니라
+  명확한 필터/정렬 기준이므로 섹션 12 원칙에 위배되지 않는다.
+
+## 41.5 UI 디자인 - 사이드바 + 카드 레이아웃 (이후 하나은행 CI로 재변경)
+
+- 사용자가 이전에 진행한 별도 프로젝트(순수 HTML/CSS/JS, 네이비 사이드바
+  + 화이트 카드 + 파란 포인트 컬러)의 디자인 톤을 참고해 처음에는 네이비/
+  블루 팔레트로 전면 재구성했다.
+- 새로 추가된 `ui/theme.py`가 디자인 시스템을 담당: 사이드바 네비게이션
+  (브랜드 로고, 6단계 메뉴, 실행 모드 뱃지, 완료 단계만 클릭해서 되돌아갈
+  수 있음 - 처음엔 전체 자유 이동을 허용했다가 "엉뚱한 데로 튕기는" 부자연
+  스러운 경험이라는 피드백을 받아 되돌림), 화이트 카드(둥근 모서리 + 옅은
+  그림자), 번호 배지가 있는 섹션 헤더, eyebrow + 큰 제목의 페이지 헤더.
+- Streamlit 내부 DOM 구조(`data-testid`, 내부 CSS 클래스)는 버전에 따라
+  달라질 수 있어, 카드 스타일은 Streamlit이 자동 부여하는 클래스에
+  의존하지 않고 `st.container(border=True, key="fx_card_...")`가 만들어주는
+  안정적인 `st-key-<key>` 클래스만 신뢰하도록 구현했다.
+- 원본 프롬프트(섹션 32)의 "과도한 애니메이션 금지" 원칙에 따라
+  `st.balloons()` 같은 연출은 제거했다.
+- **이후 요청으로 팔레트를 하나은행(KEB Hana Bank) CI 그린 톤으로
+  재변경**했다(`--brand:#008485` 등, `ui/theme.py` 상단 `:root` 참고).
+  공식 브랜드 가이드 문서를 직접 확인한 것이 아니라 일반적으로 알려진
+  하나은행 그린으로 근사한 값이다. `st.info()` 등 Streamlit이 기본
+  제공하는 하늘색 알림 박스는 처음엔 안쪽 요소(`stAlertContentInfo`)만
+  고쳤다가 실제로 눈에 보이는 배경은 바깥쪽 `stAlertContainer`가 그린다는
+  것을 뒤늦게 발견해 두 곳 다 덮어쓰도록 수정했다. 아이콘(ℹ️)은 이모지라
+  CSS `color`로 바꿀 수 없어, Streamlit의 Material 아이콘 문법
+  (`icon=":material/info:"`)으로 교체해 실제로 색이 바뀌도록 했다.
+- 사이드바 "완료/현재/예정" 단계 구분을 위해 비활성(예정) 버튼에
+  `opacity:0.4`를 적용했는데, 현재 단계 강조 규칙과 특이도(specificity)가
+  동점이 되면서 사이드바가 항상 메인 영역보다 DOM에서 먼저 나오는
+  Streamlit 레이아웃 특성상 현재 단계까지 흐리게 보이는 버그가 있었다.
+  현재 단계 강조 선택자에 `[data-testid="stButton"]`을 추가해 특이도를
+  한 단계 더 높여 해결했다.
+- **하나은행 서체(Hana2, 라이선스 폰트)**: 사용자가 TTF 파일 6종(Light/
+  Regular/Medium/CM/Bold/Heavy)을 제공하여 `static/fonts/`에 배치하고,
+  Streamlit 1.45+ 네이티브 커스텀 폰트 기능(`.streamlit/config.toml`의
+  `[[theme.fontFaces]]` + `[theme].font`, `enableStaticServing=true`)으로
+  앱 전체 기본 폰트로 등록했다. 라이선스 서체라 `static/fonts/`는
+  `.gitignore`에 포함해 저장소에는 커밋하지 않는다 - 다른 사람이 저장소를
+  받으면 폰트 파일 없이 브라우저 기본 폰트로 대체되며, 폰트 파일을 직접
+  구해 같은 경로에 넣어야 하나체가 적용된다.
+
+## 41.6 테스트 스위트 격리
+
+- RAG 재색인처럼 SQL 테이블을 지우고 다시 쓰는 테스트는 실제 개발 DB
+  (`data/fx_remittance.db`)를 오염시키지 않도록 격리된 임시 SQLite DB를
+  쓰도록 `tests/conftest.py`에 `make_isolated_get_session()` 헬퍼를
+  추가했다.
+- OCR 통합 테스트(`tests/test_integration_flow.py`)는 `.env`의 `OCR_MODE`
+  설정과 무관하게 항상 `MockOCRService`를 직접 사용하도록 고정했다 -
+  실제 PaddleOCR/Vision 엔진은 무겁고(모델 다운로드/추론 시간) 실제 이미지
+  파일이 필요해 결정론적 단위 테스트에는 적합하지 않다.
+
+## 41.7 실제 국가법령정보센터 PDF 반영
+
+- 사용자가 실제 법제처 국가법령정보센터 PDF 2건(외국환거래규정, 외국환거래법)을
+  제공하여 `data/regulations/`에 넣고 `.env`의 `RAG_MODE=pdf`로 전환했다.
+  텍스트 추출 138페이지, 552개 청크로 색인됨(`is_sample=False`).
+- 긴 조문이 여러 청크로 쪼개질 때 뒤쪽 청크에는 "제O조" 표시가 그 청크
+  안에 없어 출처가 비는 문제를 발견해, 같은 문서 안에서 마지막으로 찾은
+  조문 번호를 다음 청크에도 이어서 적용하도록 `RagRetriever._store_pdf_chunks`
+  를 수정했다.
+- 이 두 PDF는 정부(법제처) 공개 자료라 라이선스 문제가 없어
+  `data/regulations/*.pdf` 는 (하나은행 폰트와 달리) `.gitignore`에 넣지
+  않고 그대로 커밋한다.
+
+## 41.8 프로젝트 이름
+
+- 앱 표시 이름을 "외환거래 업무 지원 AI 시스템"에서 **"FX Trade Assistant
+  AI"** 로 변경했다(브라우저 탭 제목, 사이드바 브랜드명 - `app.py`의
+  `st.set_page_config(page_title=...)`, `ui/theme.py`의 `render_sidebar()`).
+  GitHub 저장소: https://github.com/kyzxyzxyz/fx-trade-assistant-ai

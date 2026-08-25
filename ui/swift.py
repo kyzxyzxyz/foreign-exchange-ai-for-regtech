@@ -1,0 +1,83 @@
+"""화면 5 - SWIFT 조회 (섹션 30, 19~23)."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
+from services.swift.service import SwiftService
+from ui import theme
+from utils.logging import get_logger
+from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
+
+logger = get_logger(__name__)
+
+
+def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> None:
+    if isinstance(result, SwiftLookupNotFound):
+        st.error(
+            f"⚠️ SWIFT 정보를 조회할 수 없습니다.\n\n"
+            f"등록되지 않은 SWIFT Code({result.swift_code})이거나 DB에 해당 데이터가 존재하지 않습니다.\n\n"
+            "은행원 확인이 필요합니다."
+        )
+        return
+
+    if result.is_sanctioned:
+        st.error("⚠️ 확인 필요 - 제재 데이터 등재 은행")
+    else:
+        st.success("✅ 정상")
+
+    with st.container(border=True, key="fx_card_swift_result"):
+        c1, c2 = st.columns(2)
+        c1.metric("수취은행", result.bank_name)
+        c2.metric("국가", result.country_code)
+        c3, c4 = st.columns(2)
+        c3.metric("SWIFT BIC", result.swift_code)
+        c4.metric("예상 소요시간", result.estimated_days or "-")
+
+        st.write(f"**제재 데이터**: {'등재' if result.is_sanctioned else '정상'}")
+        if result.is_sanctioned:
+            st.write(f"**제재 사유**: {result.sanction_reason or '-'}")
+            st.warning("※ 최신 내부 제재 기준 및 은행 내부 절차 확인이 필요합니다.")
+        if result.handling_note:
+            st.caption(f"안내사항: {result.handling_note}")
+
+    st.caption("※ 이 조회 결과만으로 실제 송금 가능 여부를 자동 확정하지 않습니다.")
+
+
+def render() -> None:
+    transaction = st.session_state.transaction_request
+    if transaction is None:
+        st.warning("먼저 거래정보를 확정하세요.")
+        st.session_state.step = 1
+        st.rerun()
+        return
+
+    with st.container(border=True, key="fx_card_swift"):
+        theme.section_title("⑤", "SWIFT 조회", "수취은행 SWIFT BIC로 은행 정보·제재 데이터·예상 소요시간을 조회합니다.")
+
+        default_code = transaction.recipient_info.swift_bic or ""
+
+        code = st.text_input("수취은행 SWIFT BIC", value=default_code or "")
+        if code and not is_valid_swift_bic_format(code):
+            st.caption("⚠️ 일반적인 SWIFT BIC 형식(8자리 또는 11자리)과 다릅니다. 입력값을 확인해주세요.")
+
+        if st.button("조회", type="primary"):
+            service = SwiftService()
+            st.session_state.swift_result = service.lookup(normalize_swift_bic(code) or "")
+
+        if st.session_state.swift_result is not None:
+            _render_result(st.session_state.swift_result)
+
+        st.divider()
+        disabled = st.session_state.swift_result is None
+        next_clicked = st.button("다음 → 최종 처리 요약", type="primary", disabled=disabled)
+        back_clicked = st.button("← 법령/필요서류 다시 보기")
+
+    if next_clicked:
+        st.session_state.step = 6
+        st.rerun()
+
+    if back_clicked:
+        st.session_state.step = 4
+        st.rerun()
