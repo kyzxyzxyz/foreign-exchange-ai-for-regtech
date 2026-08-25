@@ -1587,14 +1587,23 @@ SWIFT: BKTRUS33XXX
   Streamlit 레이아웃 특성상 현재 단계까지 흐리게 보이는 버그가 있었습니다.
   현재 단계 강조 선택자에 `[data-testid="stButton"]`을 추가해 특이도를
   한 단계 더 높여 해결했습니다.
-- **하나은행 서체(Hana2, 라이선스 폰트)**: 사용자가 TTF 파일 6종(Light/
-  Regular/Medium/CM/Bold/Heavy)을 제공하여 `static/fonts/`에 배치하고,
-  Streamlit 1.45+ 네이티브 커스텀 폰트 기능(`.streamlit/config.toml`의
-  `[[theme.fontFaces]]` + `[theme].font`, `enableStaticServing=true`)으로
-  앱 전체 기본 폰트로 등록했습니다. 라이선스 서체라 `static/fonts/`는
-  `.gitignore`에 포함해 저장소에는 커밋하지 않습니다 - 다른 사람이 저장소를
-  받으면 폰트 파일 없이 브라우저 기본 폰트로 대체되며, 폰트 파일을 직접
-  구해 같은 경로에 넣어야 하나체가 적용됩니다.
+- **하나은행 서체(Hana2)**: 사용자가 TTF 파일 6종(Light/Regular/Medium/CM/
+  Bold/Heavy)을 제공하여 `static/fonts/`에 배치하고, Streamlit 1.45+ 네이티브
+  커스텀 폰트 기능(`.streamlit/config.toml`의 `[[theme.fontFaces]]` +
+  `[theme].font`, `enableStaticServing=true`)으로 앱 전체 기본 폰트로
+  등록했습니다. 처음엔 라이선스 조항을 확인하지 못한 상태라 `static/fonts/`를
+  `.gitignore`에 넣어 저장소에는 커밋하지 않았는데, 이후 사용자가 실제
+  하나체 라이선스 원문을 확인해준 결과 개인/기업 모두 상업적 용도로 무료
+  사용이 가능하고 배포되는 형태 그대로 쓰는 한(수정·재판매·CI/BI 제작만
+  금지) 재배포 제한이 없다는 게 확인되어, `.gitignore`에서 이 항목을
+  제거하고 **TTF 파일 6종(42MB)을 실제로 `static/fonts/`에 커밋했습니다**.
+  브라우저에서 `document.fonts`로 `family: "hana2"` 항목들이 실제
+  `status: "loaded"`로 뜨는 것과, 폰트 파일 4종(Regular/CM/Bold/Heavy - 이
+  화면에서 실제 사용된 굵기)이 네트워크 요청에서 200 OK로 응답하는 것까지
+  확인했습니다(Light/Medium은 해당 화면에 쓰인 굵기가 아니라 지연 로딩되지
+  않았을 뿐, `@font-face` 선언 자체는 6종 모두 등록되어 있습니다). 이제
+  git clone만 하면 팀원 컴퓨터에도 폰트가 자동으로 딸려옵니다 - 더 이상
+  별도로 구해서 넣을 필요가 없습니다.
 
 ## 41.6 테스트 스위트 격리
 
