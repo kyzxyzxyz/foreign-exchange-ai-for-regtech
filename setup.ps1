@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     다음을 순서대로 처리한다:
-      1. 가상환경(project/) 생성 (없으면)
+      1. 가상환경(fixar/) 생성 (없으면)
       2. requirements.txt 설치 (Python 패키지: Streamlit 등)
       3. .env 생성 (없으면 .env.example 복사)
       4. 로컬 Ollama 설치 확인 - 없으면 설치 여부를 물어보고, 동의 시 공식
@@ -53,13 +53,13 @@ function Confirm-Action($prompt) {
 }
 
 # ---------------------------------------------------------------------------
-# 1. 가상환경 (project/)
+# 1. 가상환경 (fixar/)
 # ---------------------------------------------------------------------------
-Write-Step "가상환경 확인 (project/)"
-$venvPython = Join-Path $ProjectRoot "project\Scripts\python.exe"
+Write-Step "가상환경 확인 (fixar/)"
+$venvPython = Join-Path $ProjectRoot "fixar\Scripts\python.exe"
 if (-not (Test-Path $venvPython)) {
-    Write-Host "project/ 가상환경이 없어 새로 만듭니다..."
-    python -m venv project
+    Write-Host "fixar/ 가상환경이 없어 새로 만듭니다..."
+    python -m venv fixar
 } else {
     Write-Host "이미 존재합니다: $venvPython"
 }
@@ -166,4 +166,4 @@ Write-Step "DB 초기화 + Mock 데이터 시딩 (사유코드 100건 + SWIFT �
 # ---------------------------------------------------------------------------
 Write-Step "셋업 완료"
 Write-Host "다음 명령으로 앱을 실행하세요:" -ForegroundColor Green
-Write-Host "  .\project\Scripts\streamlit.exe run app.py`n"
+Write-Host "  .\fixar\Scripts\streamlit.exe run app.py`n"

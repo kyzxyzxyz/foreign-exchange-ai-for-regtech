@@ -1170,14 +1170,15 @@ Mock LLM 모드를 제공하여 Ollama가 실행되지 않아도 전체 UI를 �
 
 다음과 유사한 구조로 구현합니다.
 
-> **[구현 변경]** 아래는 실제 구현된 구조입니다. 가상환경 폴더명은 관례적인
-> `venv`가 아니라 `project`로 만들었습니다 (`python -m venv project`) - 프로젝트
-> 루트 폴더명과 겹쳐 `project/project/...` 경로가 되는 점만 참고. 원본 프롬프트
-> 파일(`fx-trade-assistant-ai_prompt.md`)과 셋업 스크립트
-> (`setup.ps1`/`setup.sh`)는 저장소 최상위에 함께 둡니다. 자세한 내용은
-> 섹션 41.11 참고. **팀 작업 분담(RAG/프론트엔드)에 맞춰 `services/rag/` →
-> `rag/`, `ui/` → `frontend/`로 최상위 디렉토리를 분리했습니다 - 섹션 41.16
-> 참고.**
+> **[구현 변경, 41.22에서 재변경]** 아래는 실제 구현된 구조입니다. 가상환경
+> 폴더명은 관례적인 `venv`가 아니라 **`fixar`**로 만들었습니다
+> (`python -m venv fixar`) - 프로젝트가 FIXAR로 명명되기 전에는 `project`라는
+> 이름을 썼으나(41.1), 브랜드명이 FIXAR로 확정된 뒤(41.14) `fixar`로
+> 다시 만들었습니다(41.22 참고). 원본 프롬프트 파일
+> (`fx-trade-assistant-ai_prompt.md`)과 셋업 스크립트(`setup.ps1`/`setup.sh`)는
+> 저장소 최상위에 함께 둡니다. 자세한 내용은 섹션 41.11 참고. **팀 작업
+> 분담(RAG/프론트엔드)에 맞춰 `services/rag/` → `rag/`, `ui/` →
+> `frontend/`로 최상위 디렉토리를 분리했습니다 - 섹션 41.16 참고.**
 
 ```text
 fx-remittance-ai/
@@ -2337,3 +2338,45 @@ gpt-oss:120b-cloud로 돌아가게 하자"고 결정했습니다.
 - **검증**: 서버 재시작 후 스크린샷으로 "LLM" 위에 "gpt-oss:120b-cloud
   (Ollama)"가 한 덩어리로 깔끔하게 나오는 것을 확인했고, `pytest` 39건도
   다시 통과시켰습니다.
+
+## 41.22 가상환경 폴더명을 `project`에서 `fixar`로 변경
+
+사용자가 "가상환경 이름이 지금 project인거지?"라고 확인한 뒤 "전부다
+fixar로 바꿀 수 있나?"라고 요청했습니다. 프로젝트가 FIXAR로 명명되기
+전(41.1)에 `project`라는 이름으로 만들었던 관례가 그대로 남아있던
+것인데, 이제 브랜드명이 확정됐으니 맞추기로 했습니다.
+
+41.14에서 이미 겪은 "가상환경을 만든 뒤 상위 폴더 이름을 바꾸면 pip이
+만든 실행 스크립트의 셔뱅이 깨진다"는 문제가 여기도 그대로 적용되므로,
+단순히 폴더명만 `mv`로 바꾸지 않고 **`project/`를 완전히 지우고
+`fixar/`로 새로 만드는 방식**으로 진행했습니다(README "8. 알려진 제약"에
+이미 이 방식이 권장 해법으로 문서화돼 있었음). `project/`는
+`.gitignore`에 걸려 git 추적 대상이 아니므로 안전하게 지울 수 있었습니다.
+
+**변경한 것**
+
+- `rm -rf project && python3 -m venv fixar && fixar/bin/pip install -r
+  requirements.txt`로 가상환경을 새로 생성.
+- `setup.sh`/`setup.ps1`: `VENV_PYTHON`/`$venvPython` 경로, `python3 -m
+  venv project` → `fixar`, 안내 문구/주석의 `project/` 전부 `fixar/`로
+  치환.
+- `.claude/launch.json`: 두 프리뷰 설정의 `runtimeExecutable`을
+  `project/bin/streamlit` → `fixar/bin/streamlit`,
+  `project/Scripts/streamlit.exe` → `fixar/Scripts/streamlit.exe`로 변경.
+- `.gitignore`: `/project/` → `/fixar/`.
+- README.md: "1. 빠른 시작"의 스크립트 설명, 수동 설치 커맨드 블록,
+  "가상환경 폴더명은 `fixar`로 통일" 문구, git clone 시 빠지는 파일
+  표, "8. 알려진 제약"의 셔뱅 깨짐 설명과 예시 커맨드까지 전부 `project`
+  → `fixar`로 치환.
+- 이 파일 섹션 34의 `[구현 변경]` 마커도 현재 상태(`fixar`)로 갱신하고,
+  왜 이름이 두 번 바뀌었는지(관례적 `project` → 브랜드 확정 후 `fixar`)
+  경위를 남겼습니다.
+- 섹션 41.1/41.9/41.11/41.14 등 과거에 `project`가 실제 이름이었을 때
+  작성된 changelog 항목은 **그 시점 기준 정확한 기록이라 그대로
+  뒀습니다**(41.13/41.14가 `ui/theme.py` 옛 경로를 그대로 둔 것과 같은
+  원칙).
+
+**검증**: `fixar/bin/pytest tests/ -q` 39건 전체 통과. `foreign-exchange-
+ai-for-regtech-mac` 프리뷰 설정으로 Streamlit을 재시작해 `fixar/bin/
+streamlit`으로 정상 기동하고 사이드바까지 정상 렌더링되는 것을
+확인했습니다(서버 에러 로그 없음).

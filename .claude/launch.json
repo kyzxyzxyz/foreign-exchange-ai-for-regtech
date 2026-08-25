@@ -3,13 +3,13 @@
   "configurations": [
     {
       "name": "foreign-exchange-ai-for-regtech-mac",
-      "runtimeExecutable": "project/bin/streamlit",
+      "runtimeExecutable": "fixar/bin/streamlit",
       "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
       "port": 8501
     },
     {
       "name": "foreign-exchange-ai-for-regtech-windows",
-      "runtimeExecutable": "project/Scripts/streamlit.exe",
+      "runtimeExecutable": "fixar/Scripts/streamlit.exe",
       "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
       "port": 8501
     }

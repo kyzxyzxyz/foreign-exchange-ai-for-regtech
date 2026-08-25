@@ -8,7 +8,7 @@ __pycache__/
 # Virtual environment
 venv/
 .venv/
-/project/
+/fixar/
 
 # Environment secrets
 .env

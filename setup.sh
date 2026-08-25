@@ -3,7 +3,7 @@
 # FIXAR(ForeIgn eXchange AI for RegTech) - 원클릭 셋업 스크립트 (macOS/Linux 전용).
 #
 # setup.ps1(Windows)과 동일한 절차를 macOS/Linux에서 수행합니다:
-#   1. 가상환경(project/) 생성 (없으면)
+#   1. 가상환경(fixar/) 생성 (없으면)
 #   2. requirements.txt 설치 (Python 패키지: Streamlit 등)
 #   3. .env 생성 (없으면 .env.example 복사)
 #   4. 로컬 Ollama 설치 확인 - 없으면 설치 여부를 물어보고, 동의 시 공식
@@ -21,7 +21,7 @@
 #   ./setup.sh --yes           # 확인 프롬프트 없이 진행합니다 (Ollama 설치 여부도 자동 "예")
 #
 # 파이썬 버전: 이 저장소는 특정 Python 버전을 고정하지 않습니다 - 아래
-# `python3` 명령이 PATH에서 찾는 버전을 그대로 사용해 project/ 가상환경을
+# `python3` 명령이 PATH에서 찾는 버전을 그대로 사용해 fixar/ 가상환경을
 # 만듭니다. macOS/Linux에 Python 3.10 이상이 설치되어 있는지 미리
 # 확인해주세요 (`python3 --version`).
 
@@ -62,13 +62,13 @@ confirm() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. 가상환경 (project/)
+# 1. 가상환경 (fixar/)
 # ---------------------------------------------------------------------------
-step "가상환경 확인 (project/)"
-VENV_PYTHON="$PROJECT_ROOT/project/bin/python"
+step "가상환경 확인 (fixar/)"
+VENV_PYTHON="$PROJECT_ROOT/fixar/bin/python"
 if [ ! -f "$VENV_PYTHON" ]; then
-    echo "project/ 가상환경이 없어 새로 만듭니다 (python3 $(python3 --version 2>&1 | awk '{print $2}'))..."
-    python3 -m venv project
+    echo "fixar/ 가상환경이 없어 새로 만듭니다 (python3 $(python3 --version 2>&1 | awk '{print $2}'))..."
+    python3 -m venv fixar
 else
     echo "이미 존재합니다: $VENV_PYTHON ($("$VENV_PYTHON" --version 2>&1))"
 fi
@@ -177,5 +177,5 @@ step "DB 초기화 + Mock 데이터 시딩 (사유코드 100건 + SWIFT 마스�
 # ---------------------------------------------------------------------------
 step "셋업 완료"
 echo -e "${GREEN}다음 명령으로 앱을 실행하세요:${NC}"
-echo "  project/bin/streamlit run app.py"
+echo "  fixar/bin/streamlit run app.py"
 echo ""
