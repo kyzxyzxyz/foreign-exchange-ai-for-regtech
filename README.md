@@ -14,7 +14,7 @@
 
 ## 1. 빠른 시작 (API Key / Ollama 없이도 동작)
 
-두 스크립트 모두 동일한 절차를 처리합니다: `project/` 가상환경 생성 →
+두 스크립트 모두 동일한 절차를 처리합니다: `fixar/` 가상환경 생성 →
 `requirements.txt` 설치 → `.env` 생성 → 로컬 Ollama 설치 확인(없으면 설치
 여부를 물어봄) → 임베딩 모델(`bge-m3`) pull → DB 초기화/시딩까지 한 번에
 처리합니다.
@@ -35,7 +35,7 @@
 
 > **파이썬 버전**: 이 저장소는 특정 Python 버전을 강제로 고정하지 않습니다
 > (`pyproject.toml`/`.python-version` 없음). 아래 스크립트는 그냥 PATH에 있는
-> `python`(Windows) 또는 `python3`(macOS/Linux) 명령을 그대로 써서 `project/`
+> `python`(Windows) 또는 `python3`(macOS/Linux) 명령을 그대로 써서 `fixar/`
 > 가상환경을 만듭니다. 이 세션에서는 macOS + **Python 3.13.13**으로 전체
 > 플로우(Vision OCR 실기 인식 + Ollama Live + 실제 법령 PDF RAG)까지 정상
 > 동작하는 것을 확인했습니다 - 다만 강제된 버전은 아니므로, 사용하시는
@@ -62,7 +62,7 @@ chmod +x setup.sh   # 최초 1회만
 - 모든 확인 프롬프트 없이 바로 진행하려면: `./setup.sh --yes`
 
 `setup.ps1`을 macOS/Linux용 Bash로 그대로 옮긴 스크립트입니다 - 가상환경
-경로만 `project/bin/...`로 다르고 나머지 단계는 동일합니다. Ollama가 없으면
+경로만 `fixar/bin/...`로 다르고 나머지 단계는 동일합니다. Ollama가 없으면
 [공식 설치 스크립트](https://ollama.com/install.sh)를 실행할지 물어보고,
 pull 전에 로컬 Ollama 서버(`ollama serve`)가 안 떠 있으면 백그라운드로 잠깐
 띄워줍니다.
@@ -74,9 +74,9 @@ pull 전에 로컬 Ollama 서버(`ollama serve`)가 안 떠 있으면 백그라�
 ### 수동 설치 (직접 단계별로 제어하고 싶을 때)
 
 ```bash
-python -m venv project
-project\Scripts\activate       # Windows (PowerShell 실행 정책 오류가 나면 아래 "직접 실행" 참고)
-# source project/bin/activate  # macOS/Linux
+python -m venv fixar
+fixar\Scripts\activate       # Windows (PowerShell 실행 정책 오류가 나면 아래 "직접 실행" 참고)
+# source fixar/bin/activate  # macOS/Linux
 
 pip install -r requirements.txt
 
@@ -87,9 +87,9 @@ python -m database.seed        # 사유코드 100건 + SWIFT 마스터 데이터
 streamlit run app.py
 ```
 
-가상환경 폴더명은 `project` 로 통일했습니다 (활성화 없이 바로 실행하려면
-`project\Scripts\streamlit.exe run app.py`(Windows) 또는
-`project/bin/streamlit run app.py`(macOS/Linux)처럼 실행 파일을 직접
+가상환경 폴더명은 `fixar` 로 통일했습니다 (활성화 없이 바로 실행하려면
+`fixar\Scripts\streamlit.exe run app.py`(Windows) 또는
+`fixar/bin/streamlit run app.py`(macOS/Linux)처럼 실행 파일을 직접
 호출해도 됩니다 - Windows PowerShell 실행 정책 때문에 `activate.ps1`이
 막힐 때 특히 유용합니다).
 
@@ -117,7 +117,7 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 | 빠지는 것 | 이유 | 없으면 어떻게 되나 |
 |---|---|---|
 | `.env` | 개인 Ollama Cloud API 키 등 민감정보가 들어있음 | `.env.example`의 기본값(`LLM_MODE=mock`, `OCR_MODE=mock`, `RAG_MODE=mock`)으로 동작 - **앱 자체는 정상 실행됨** |
-| `project/` 가상환경 | 애초에 커밋 대상이 아님 | `setup.ps1`/`setup.sh` 또는 수동 설치로 각자 생성 |
+| `fixar/` 가상환경 | 애초에 커밋 대상이 아님 | `setup.ps1`/`setup.sh` 또는 수동 설치로 각자 생성 |
 
 > **하나체(Hana2) 폰트 라이선스**: 개인/기업 모두 상업적 용도로 무료
 > 사용을 허용하며, 배포되는 형태 그대로 쓰는 한(수정·재판매·CI/BI 제작
@@ -419,20 +419,20 @@ Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의
   큐레이션 6건뿐입니다. 나머지 109,008건은 은행 식별 정보만 있고
   `is_sanctioned`가 전부 `false`라 실제 제재 대상이어도 "정상"으로 조회될
   수 있습니다. 자세한 내용은 "3. DB 초기화 / 재적재" 참고.
-- **`project/` 가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면
-  (`mv`/Finder 이름 변경) `project/bin/streamlit`, `pytest`, `pip` 등
+- **`fixar/` 가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면
+  (`mv`/Finder 이름 변경) `fixar/bin/streamlit`, `pytest`, `pip` 등
   pip이 만든 실행 스크립트가 전부 깨집니다** - 이 스크립트들의 첫 줄
   (셔뱅)에 파이썬 절대경로가 하드코딩되어 있어서입니다. 증상: 폴더명을
-  바꾼 뒤 `streamlit run app.py`는 되는데 `project/bin/streamlit run
+  바꾼 뒤 `streamlit run app.py`는 되는데 `fixar/bin/streamlit run
   app.py`나 `pytest`가 "Command not found"/"No such file or directory"로
-  실패합니다. 해결: 가장 간단한 방법은 `project/`를 지우고
+  실패합니다. 해결: 가장 간단한 방법은 `fixar/`를 지우고
   `setup.sh`/`setup.ps1`을 다시 실행해 새로 만드는 것입니다. 가상환경을
   다시 만들기 번거로우면 아래처럼 셔뱅과 `pyvenv.cfg`의 경로를 일괄
   치환해도 됩니다(macOS/Linux 기준):
   ```bash
   OLD=/절대/경로/옛폴더명
   NEW=/절대/경로/새폴더명
-  grep -rl "$OLD" project/bin/ | xargs sed -i '' "s|$OLD|$NEW|g"
-  sed -i '' "s|$OLD|$NEW|g" project/pyvenv.cfg
+  grep -rl "$OLD" fixar/bin/ | xargs sed -i '' "s|$OLD|$NEW|g"
+  sed -i '' "s|$OLD|$NEW|g" fixar/pyvenv.cfg
   ```
 
