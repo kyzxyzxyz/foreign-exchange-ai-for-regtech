@@ -34,7 +34,6 @@ def render() -> None:
         settings = get_settings()
         mode_label = {
             "mock": "Mock OCR",
-            "paddle": "PaddleOCR",
             "vision": "Vision OCR (Ollama)",
         }.get(settings.ocr_mode, settings.ocr_mode)
         st.info(

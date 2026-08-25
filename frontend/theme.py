@@ -143,9 +143,9 @@ a[href^="#"] { color: var(--brand) !important; }
 .fx-brand b{color:white;display:block;font-size:17px;}
 .fx-brand small{color:#9CCAC0;font-size:13px;}
 
-.fx-version-card{background:var(--brand-darker);border:1px solid #0B5347;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:6px;margin:14px 4px 0;}
-.fx-version-card .fx-vc-row{display:flex;justify-content:space-between;font-size:13px;color:#9CCAC0;}
-.fx-version-card .fx-vc-row b{color:white;font-weight:700;}
+.fx-version-card{background:var(--brand-darker);border:1px solid #0B5347;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;margin:14px 4px 0;}
+.fx-version-card .fx-vc-row{display:flex;flex-direction:column;gap:2px;font-size:11px;color:#9CCAC0;letter-spacing:.3px;}
+.fx-version-card .fx-vc-row b{color:white;font-weight:700;font-size:13px;line-height:1.4;word-break:break-word;}
 .fx-version-card i{font-style:normal;color:#FFCF7A;font-size:11px;margin-top:6px;display:block;line-height:1.5;}
 
 .fx-user{display:flex;gap:10px;align-items:center;border-top:1px solid #0B5347;margin:18px 4px 0;padding:16px 0 0;}

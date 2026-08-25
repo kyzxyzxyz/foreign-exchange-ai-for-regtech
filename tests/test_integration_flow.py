@@ -4,10 +4,10 @@ OCR → 은행원 확인 → 시스템 조회 → LLM 분석 → 사유코드 �
 UI가 호출하는 것과 동일한 순서로 서비스 계층을 그대로 통해 파이프라인이
 끊김 없이 연결되는지 검증한다.
 
-OCR 단계는 ``.env``의 OCR_MODE(예: paddle)와 무관하게 항상 Mock을 직접
-사용한다 - 실제 PaddleOCR/Vision 엔진은 무겁고(모델 다운로드/실행 시간) 실제
-이미지 파일이 필요해 결정론적인 단위 테스트에 적합하지 않다. PaddleOCR
-자체의 동작은 수동으로 확인했다(services/ocr/paddle_ocr.py 참고).
+OCR 단계는 ``.env``의 OCR_MODE(예: vision)와 무관하게 항상 Mock을 직접
+사용한다 - 실제 Vision 엔진은 무겁고(모델 다운로드/실행 시간) 실제 이미지
+파일이 필요해 결정론적인 단위 테스트에 적합하지 않다. Vision OCR 자체의
+동작은 수동으로 확인했다(services/ocr/vision_ocr.py 참고).
 """
 
 from __future__ import annotations

@@ -321,20 +321,19 @@ class OCRService:
 
 API Key가 없는 환경에서도 전체 프로젝트를 실행할 수 있도록 Mock OCR 구현을 반드시 제공합니다.
 
-> **[구현 변경]** OCR_MODE 세 가지 지원: `mock`(기본) / `paddle`(PaddleOCR로
-> 실제 텍스트 인식 후 규칙 기반 필드 매핑, JPG/PNG/PDF) / `vision`(Ollama
-> Vision 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG). **`vision`
-> (모델 `qwen2.5vl`)을 실사용 모드로 권장합니다** - 처음엔 `paddle`을
-> 기본 실사용 모드로 채택했으나, 실제 손글씨 서식으로 두 모드를 직접
-> 비교한 결과 `paddle`은 라벨 주변 텍스트를 패턴/키워드로 찾는 규칙 기반
-> 방식이라 라벨이 밀집된 실제 서식에서 부정확하고 속도도 훨씬 느린 반면
-> (같은 이미지 기준 약 5분 vs `vision` 약 17초), `vision`은 모델이 이미지
-> 전체를 한 번에 이해해서 이런 문제가 없었습니다(단, 모델 자체가
-> 약하면(`llava`) 오히려 못 씀 - 섹션 41.17 참고). 어느 모드든 은행원이
+> **[구현 변경, 41.18에서 재변경]** OCR_MODE 두 가지 지원: `mock`(기본) /
+> `vision`(Ollama Vision 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG).
+> **`vision`(모델 `qwen2.5vl`)이 유일한 실사용 모드입니다.** 한때 규칙
+> 기반 `paddle`(PaddleOCR) 모드도 있었으나, 실제 손글씨 서식으로 직접
+> 비교한 결과 `paddle`은 라벨 주변 텍스트를 패턴/키워드로 찾는 방식이라
+> 라벨이 밀집된 실제 서식에서 부정확하고 속도도 훨씬 느려서(같은 이미지
+> 기준 약 5분 vs `vision` 콜드 스타트 약 70~90초, 캐시 재사용 시 약 17초 -
+> 섹션 41.20 참고) 41.18에서 코드/의존성을 완전히 제거했습니다(단, 좋은
+> vision 모델을 쓰는 게 전제입니다 - 모델 자체가 약하면(`llava`) 오히려
+> 못 씀, 섹션 41.17 참고). 어느 경우든 은행원이
 > 원본과 대조해 수정하는 것을 전제로 합니다(섹션 3 원칙과 동일). 자세한
-> 배경은 섹션 41 참고. 실제 하나은행 서식(외화송금신청서, 3-09-0131)
-> 기준 PaddleOCR 필드별 매핑 현황과 라벨 중복 문제 수정 내역은 섹션
-> 41.12, README "9. OCR 필드 매핑" 참고.
+> 배경은 섹션 41.12/41.15/41.17/41.18 참고(과거 PaddleOCR 실험 기록이며,
+> 현재 코드베이스에는 해당 구현이 없습니다).
 
 ---
 
@@ -1519,6 +1518,9 @@ SWIFT: BKTRUS33XXX
 
 ## 41.2 OCR - PaddleOCR 실제 구현 추가
 
+> **41.18에서 PaddleOCR 자체를 프로젝트에서 완전히 제거**했습니다. 아래
+> 내용은 당시 상황을 그대로 남긴 기록입니다.
+
 - 기존에 Mock/Vision(Ollama) 두 모드만 있던 것에 **PaddleOCR 실제 구현**
   (`OCR_MODE=paddle`)을 추가하고 기본 모드로 채택했습니다.
 - PaddleOCR은 이미지에서 텍스트 "줄"만 인식하므로, 별도의
@@ -1792,6 +1794,10 @@ SWIFT 마스터 데이터 확장(41.9) 이후 실제 Live 모드(Ollama + Paddle
 
 ## 41.12 실제 하나은행 서식 기준 OCR 필드 매핑 점검 및 수정
 
+> **41.18에서 PaddleOCR 자체를 프로젝트에서 완전히 제거**하면서 이 섹션에서
+> 다루는 `text_field_mapper.py`/`paddle_ocr.py`도 함께 삭제되었습니다. 아래
+> 내용은 당시 상황을 그대로 남긴 기록입니다.
+
 사용자가 실제 하나은행 외화송금신청서 PDF(서식번호 3-09-0131, 2026.05
 개정, 2페이지)를 제공해 `text_field_mapper.py`가 이 서식을 어떻게
 처리할지 점검했습니다. 손글씨나 실제 고객 정보가 없는 빈 템플릿이라
@@ -1927,6 +1933,9 @@ README에도 각주로 명시했습니다.
 
 ## 41.15 PaddleOCR PDF 지원 추가
 
+> **41.18에서 PaddleOCR 자체를 프로젝트에서 완전히 제거**했습니다. 아래
+> 내용은 당시 상황을 그대로 남긴 기록입니다.
+
 - `services/ocr/paddle_ocr.py`가 `_SUPPORTED_SUFFIXES = {".jpg", ".jpeg",
   ".png"}`로 PDF를 명시적으로 막고 있었는데, 사용자가 실제 PDF 업로드
   시도 후 "왜 안 되냐"고 질문해 확인한 결과 **이건 PaddleOCR 라이브러리
@@ -2004,7 +2013,7 @@ README에도 각주로 명시했습니다.
 |---|---|---|
 | `paddle` (PaddleOCR) | 약 5분(2페이지) | 라벨이 밀집된 레이아웃(예: `받으실분 (Beneficiary) 수취인 계좌번호...`처럼 여러 항목이 한 줄에 이어 붙은 곳)에서 성명·목적 등 다수 필드가 깨짐(41.12에서 이미 확인한 한계와 동일 양상) |
 | `vision` + `llava` | 약 29초 | **완전 실패** - 이미지를 읽지 않고 프롬프트에 적어둔 JSON 스키마의 필드 설명 문구를 그대로 베낌(예: `name_ko`가 실제 이름이 아니라 문자열 그대로 `"고객 한글명"`, `remittance_amount`는 실제 30000인데 `100`으로 나옴) |
-| `vision` + `qwen2.5vl` | 약 17초 | 이름(한글/영문)·주민등록번호·계좌번호·수취인명·수취은행명·SWIFT BIC·송금액·송금목적까지 **거의 전부 정확히 추출**(사용자가 직접 확인한 원본 값과 대조 완료) |
+| `vision` + `qwen2.5vl` | 약 17초 *(주: 아래 41.20에서 이 17초가 캐시 재사용 시 수치이고, 콜드 스타트는 70~90초대임을 재측정으로 확인함)* | 이름(한글/영문)·주민등록번호·계좌번호·수취인명·수취은행명·SWIFT BIC·송금액·송금목적까지 **거의 전부 정확히 추출**(사용자가 직접 확인한 원본 값과 대조 완료) |
 
 - `llava`(4.7GB)는 삭제하고 `qwen2.5vl`(6.0GB)로 교체했습니다
   (`ollama rm llava` → `ollama pull qwen2.5vl`). `llava`는 영어 위주로
@@ -2037,3 +2046,294 @@ README에도 각주로 명시했습니다.
   확인했습니다(단위 테스트로 자동화하지는 않음 - 무거운 실제 모델 호출이
   필요해 기존 `test_paddle_ocr.py`/`test_rag.py` 등과 같은 이유로 CI성
   테스트 대상에서 제외).
+
+## 41.18 PaddleOCR 완전 제거 + 원클릭 셋업의 LLM/Vision 모델 자동 pull
+
+41.17에서 "완전히 제거를 원하면 별도로 요청해야 합니다"라고 남겨둔 옵션을
+사용자가 이번에 실제로 요청("paddleocr 파일도 용량 크니까 삭제해줘")해
+PaddleOCR 관련 코드/패키지/캐시를 전부 정리했습니다. 삭제 범위를
+"다운로드된 모델 캐시만" vs "패키지+코드+문서 전체"로 미리 물어봤고,
+사용자가 **전체 제거**를 선택했습니다.
+
+**삭제한 것**
+
+- 다운로드된 모델 가중치 캐시: `~/.paddlex`(142MB) - `rm -rf`.
+- venv(`project/`) pip 패키지: `paddlepaddle`(3.3.1) / `paddleocr`(3.7.0) /
+  `paddlex`(3.7.2), 합쳐서 약 450MB - `pip uninstall`.
+- 코드: `services/ocr/paddle_ocr.py`, `services/ocr/text_field_mapper.py`
+  (PaddleOCR이 뽑은 텍스트 줄을 신청서 필드로 매핑하는 규칙 기반 로직 -
+  `paddle_ocr.py`에서만 쓰였으므로 같이 삭제), `tests/test_paddle_ocr.py`
+  (텍스트 매퍼 회귀 테스트 12건 포함). 전체 테스트는 51건 → **39건**으로
+  줄었습니다(로직이 없어진 만큼 테스트도 없앤 것이라 커버리지 손실이
+  아닙니다).
+- `requirements.txt`의 `paddlepaddle==3.3.1`/`paddleocr==3.7.0`과 관련
+  주석(oneDNN 우회 설명).
+- `config/settings.py`: `ocr_mode: Literal["mock", "vision", "paddle"]` →
+  `Literal["mock", "vision"]`, `paddleocr_lang`/`paddleocr_use_gpu` 필드
+  삭제.
+- `.env.example`: `PADDLEOCR_LANG`/`PADDLEOCR_USE_GPU` 섹션 삭제, `OCR_MODE`
+  주석에서 `paddle` 설명을 "과거에 있었으나 제거함" 한 줄로 축약.
+- `services/ocr/__init__.py`: 팩토리에서 `paddle` 분기 삭제, 독스트링에
+  제거 사실과 근거(41.17/41.18 참고) 명시.
+- `app.py`/`frontend/upload.py`의 OCR 모드 표시 라벨 딕셔너리에서
+  `"paddle": "PaddleOCR"` 항목 삭제.
+- `tests/test_integration_flow.py` 상단 주석의 "OCR_MODE(예: paddle)"를
+  "OCR_MODE(예: vision)"로, "PaddleOCR/Vision 엔진"을 "Vision 엔진"으로
+  수정.
+- README.md: OCR 모드 표에서 `paddle` 행 삭제(이제 `mock`/`vision` 두
+  줄), 3-way 실측 비교표는 "과거 PaddleOCR 모드는 제거했습니다" 인용구
+  안으로 옮겨 왜 제거했는지 근거로 남김. PaddleOCR 고유의 라벨 밀집
+  한계를 설명하던 "8. 알려진 제약"의 항목과, `text_field_mapper.py`의
+  필드별 매핑 규칙을 설명하던 "9. OCR 필드 매핑" 섹션 전체를 삭제했습니다
+  (둘 다 이제 존재하지 않는 코드에 대한 설명이라 남겨두면 오히려
+  혼란을 줌 - 그 세부 내용은 이 프롬프트 md의 섹션 41.12/41.15에 역사
+  기록으로 남아 있습니다).
+
+**추가한 것 - 원클릭 셋업의 LLM/Vision 모델 자동 pull**
+
+PaddleOCR 삭제와 별개로, 사용자가 "처음 원클릭 셋업할 때 qwen2.5vl도
+설치되는 거 맞지?"라고 질문해 확인해보니 **아니었습니다** -
+`setup.sh`/`setup.ps1`은 그동안 임베딩 모델(`bge-m3`, 사유코드/RAG
+검색에 `RAG_MODE`/`LLM_MODE`와 무관하게 항상 쓰이므로 무조건 pull)만
+받았고, `OLLAMA_MODEL`(LLM)이나 `OLLAMA_VISION_MODEL`(Vision, 기본
+`qwen2.5vl`)은 전혀 pull하지 않았습니다.
+
+- 두 스크립트에 임베딩 모델 pull 스텝 바로 뒤, `.env`를 다시 읽어
+  `LLM_MODE=live`면 `OLLAMA_MODEL`을, `OCR_MODE=vision`이면
+  `OLLAMA_VISION_MODEL`을 pull하는 단계를 추가했습니다(`setup.sh`는
+  Bash 함수 `env_value()`, `setup.ps1`은 `Get-EnvValue` 함수로 `.env`
+  값을 읽고, 없으면 각각 `llama3.1`/`qwen2.5vl` 기본값 사용).
+- **기본값(`mock`/`mock`)일 때는 pull하지 않도록 조건부로 만들었습니다**
+  - LLM 모델(수 GB)과 Vision 모델(`qwen2.5vl` 6GB)은 가볍지 않아서,
+    Mock 모드로만 시연할 사람에게 무조건 받게 하면 "API Key/Ollama 없이도
+    동작"이라는 1번 섹션의 취지와 어긋납니다. 대신 `.env`를 먼저
+    `LLM_MODE=live`/`OCR_MODE=vision`으로 채운 뒤 스크립트를 (다시)
+    실행하면 그때 필요한 모델이 자동으로 받아지도록 했습니다.
+- README "1. 빠른 시작"에 이 조건부 동작을 설명하는 안내문을 추가했습니다.
+- **검증**: PaddleOCR 제거 후 `pytest tests/ -q` 재실행 - **39건 전체
+  통과**(12건 감소는 삭제한 `test_paddle_ocr.py`와 정확히 일치). 남은
+  `paddle` 문자열은 `grep`으로 전수 확인했고, 전부 "과거에 이런 모드가
+  있었다/제거했다"는 의도적인 역사 기록(이 파일의 41.2/41.12/41.15 안내
+  문구, `.env.example`/`services/ocr/vision_ocr.py`/
+  `services/ocr/__init__.py`의 비교 설명 독스트링, README의 "제거했습니다"
+  인용구)뿐이고, 실제로 그 코드를 가리키거나 import하는 곳은 없습니다.
+
+## 41.19 Vision 모델 재검토: `qwen2.5vl` 유지 결정 (`qwen3-vl`/`qwen3.8` 실측)
+
+41.17에서 `qwen2.5vl`을 채택한 이후, 사용자가 "qwen3.5vl도 있는 걸로
+아는데 qwen2.5vl 쓰는 이유가 있냐"고 질문해 최신 Ollama Vision 모델
+라인업을 다시 조사하고 실측 비교했습니다(2026년 8월 기준).
+
+**조사 결과 - 후보 정리**
+
+| 모델 | Ollama 태그 | 용량 | 비고 |
+|---|---|---|---|
+| Qwen2.5-VL (기존) | `qwen2.5vl` | 6.0GB | OCR 지원 언어 10개 |
+| Qwen3-VL | `qwen3-vl:8b` | 6.1GB | 전용 VL 계열 최신판, OCR 지원 언어 32개로 확대 |
+| Qwen3.5 | `qwen3.5:9b` | 6.6GB | 텍스트+비전 통합 학습 모델(별도 `-vl` 접미사 없음 - 사용자가 말한 "qwen3.5vl"은 이 모델을 가리키는 것으로 추정) |
+| Qwen3.8 | `qwen3.8:27b` | 18GB | 2026-08-13/14 출시. vision 내장이지만 27B/18GB로, 공식 권장 사양이 24GB+ 통합메모리 |
+
+이 컴퓨터는 RAM 16GB라 Qwen3.8(18GB)은 배제하고, 동급 용량인
+`qwen3-vl:8b`로 실측 비교를 진행했습니다(`qwen3.5:9b`는 이번엔 테스트하지
+않음 - 필요시 후속 검토).
+
+**실측: `qwen2.5vl` vs `qwen3-vl:8b`(같은 예시 이미지, 같은 프롬프트)**
+
+| 모델 | 소요 시간 | 결과 |
+|---|---|---|
+| `qwen2.5vl` | 78초 | 이름(한글/영문)·주민번호·계좌번호·수취인·수취은행·SWIFT·금액·목적 등 **14개 필드 거의 전부 정확** |
+| `qwen3-vl:8b` | 175~250초 (3회 시도 모두) | **전부 실패** - `content`가 빈 문자열로 반환됨 |
+
+- `qwen3-vl:8b`는 기본적으로 "thinking" 모드가 내장돼 있어, 파이썬
+  `ollama` 클라이언트에 `think=False`를 넘겨도 여전히 긴 `<think>...</think>`
+  추론 블록을 영어로 생성했습니다. `response.model_dump()`로 원본을
+  까봐서 확인한 결과 `done_reason: "length"`, `eval_count: 1832`로 -
+  **실제 JSON 답변에 도달하기 전에 응답 토큰 한도를 다 써버린 것**이
+  원인이었습니다(`thinking` 필드에 "Okay, let's tackle this problem
+  step by step..."로 시작하는 영어 추론이 중간에 끊겨 있었습니다).
+- 토큰 한도(`num_predict`)를 크게 늘리면 될 수도 있지만, 이미 175초가
+  넘게 걸리는 상황에서 더 늘리면 실사용에 부적합할 정도로 느려질
+  것이므로 시도하지 않았습니다. 현재 vision_ocr.py의 "프롬프트 하나로
+  JSON 한 번에 뽑기" 방식과는 `qwen3-vl:8b`의 thinking 모드가 근본적으로
+  안 맞는다고 판단했습니다.
+
+**결론**: `qwen2.5vl`을 계속 사용합니다. 코드/설정 변경 없음(순수 비교
+검증만 수행). 테스트용으로 받았던 `qwen3-vl:8b`(6.1GB)는 사용자가 "지금
+안 쓰는 모델이니 용량만 차지한다"며 삭제를 선택해 `ollama rm qwen3-vl:8b`로
+지웠습니다.
+
+## 41.20 `vision`(qwen2.5vl) 소요 시간 재측정: 콜드 스타트 vs 캐시 재사용
+
+41.19 비교 도중 사용자가 "아까는 17초 걸렸다며?"(직전에 78초가 나온 것에
+대한 질문)라고 물어봐서, 41.17에서 문서화한 "`vision`(`qwen2.5vl`) 약
+17초"라는 수치가 정확히 뭘 잰 건지 다시 측정해봤습니다.
+
+**실측 (같은 이미지로 2번 연속 호출, `response.model_dump()`로 Ollama가
+반환하는 시간 필드를 직접 확인)**
+
+| | 총 소요 시간 | `load_duration`(모델 로딩) | `prompt_eval_duration`(이미지+프롬프트 처리) | `eval_duration`(답변 생성) |
+|---|---|---|---|---|
+| 1번째 호출(콜드 - 직전에 모델이 메모리에서 내려간 상태) | 74.2초 | 5.4초 | **50.2초**(2895 토큰) | 18.4초 |
+| 2번째 호출(1번째 직후, 완전히 동일한 이미지+프롬프트) | 17.6초 | 0초 | **0.1초** | 17.3초 |
+
+**결론**: 소요 시간 대부분(약 50초)은 텍스트를 생성하는 시간이 아니라
+**이미지+프롬프트를 인코딩하는 처리 시간**(`prompt_eval_duration`)이
+차지합니다. Ollama는 직전 요청과 이미지·프롬프트가 완전히 동일하면 이
+처리 결과(KV 캐시)를 재사용해서 건너뛰므로, 같은 이미지를 바로 다시
+요청한 2번째 호출만 17초대로 나온 것입니다. **실사용에서는 은행원이
+매번 다른 신청서 이미지를 업로드하므로 캐시 재사용이 일어나지 않고,
+매번 콜드 스타트(약 70~90초)가 기본값입니다.** 41.17에서 측정한 "약
+17초"는 아마 같은 이미지로 여러 번 테스트하던 중 캐시가 재사용된
+값이었을 가능성이 높습니다 - 그 세션 로그까지 다시 확인하지는 않았지만,
+이번 재측정 결과가 메커니즘상 더 신뢰할 수 있는 수치라 문서(README "2.
+실행 모드", 이 파일 섹션 8 마커, 41.17 표)를 "콜드 스타트 약 70~90초 /
+캐시 재사용 시 약 17초"로 모두 고쳤습니다. PaddleOCR(약 5분)과 비교하면
+콜드 스타트 기준으로도 여전히 3~4배 이상 빠릅니다.
+
+같은 대화에서 이어서, 사이드바 모드 배지가 "LLM: Live(Ollama)", "OCR:
+Vision(Ollama)"처럼 실제 어떤 모델을 쓰는지 안 보여주는 문제도
+지적받아 고쳤습니다.
+
+- `app.py`의 `_MODE_LABELS`에서 `live`/`vision` 항목을 제거하고,
+  `_model_mode_label(mode, model_name)` 헬퍼를 추가했습니다: `live`/
+  `vision`이면 `f"{model_name} (Ollama)"`(예: `qwen2.5vl (Ollama)`,
+  `llama3.1 (Ollama)`)를 반환하고, 그 외(`mock`/`pdf`)는 기존
+  `_MODE_LABELS` 딕셔너리 값을 그대로 씁니다.
+- `mode_badges` 구성에서 `settings.ollama_model`(LLM용)과
+  `settings.ollama_vision_model`(OCR용)을 각각 넘겨줍니다. RAG 배지는
+  모델이 아니라 데이터 소스 구분(Mock 샘플 텍스트 vs 실제 PDF)이라
+  그대로 `Mock`/`PDF`로 남겨뒀습니다.
+- **검증**: Streamlit 프리뷰를 다시 띄워 사이드바에 "LLM: llama3.1
+  (Ollama)", "OCR: qwen2.5vl (Ollama)"로 정확히 표시되는 것을 확인했고,
+  서버 에러 로그도 없었습니다.
+
+이 라벨 변경 덕분에 사이드바에서 바로 확인이 됐는데, 사이드바가
+"LLM: llama3.1 (Ollama)"로 뜨는 걸 보고 사용자가 "처음엔 gpt-oss:120b
+쓰기로 한 거 아니었냐"고 질문했습니다. git 히스토리를 전수 확인한 결과
+`gpt-oss:120b-cloud`는 `.env.example`/README/이 파일 어디에서도 "Ollama
+Cloud 모델은 `-cloud` 접미사를 쓴다"는 **네이밍 예시**로만 등장했을 뿐,
+실제 기본값으로 채택된 적은 없었습니다(`.env.example`의
+`OLLAMA_MODEL=llama3.1`은 첫 커밋부터 지금까지 그대로).
+
+다만 로컬 `.env`(git 비추적)를 열어보니 `OLLAMA_BASE_URL=http://localhost
+:11434`/`OLLAMA_MODEL=llama3.1`인데 `OLLAMA_API_KEY`엔 Cloud용 키가 그대로
+남아있는 상태였습니다 - 과거 어느 시점에 Ollama Cloud + `gpt-oss:120b-cloud`로
+쓰다가 로컬로 되돌리면서 키 정리만 빠뜨린 것으로 보입니다(이 파일이
+git 추적 대상이 아니라 정확한 시점은 추적 불가). 사용자가 Cloud +
+`gpt-oss:120b-cloud`로 되돌리는 쪽을 선택해 로컬 `.env`의
+`OLLAMA_BASE_URL`을 `https://ollama.com`, `OLLAMA_MODEL`을
+`gpt-oss:120b-cloud`로 변경했습니다. 실제 API Key로 `client.chat()`을
+직접 호출해 0.9초 만에 정상 응답("안녕")을 받는 것으로 키가 아직
+유효함을 확인했고, Streamlit 사이드바에도 "LLM: gpt-oss:120b-cloud
+(Ollama)"로 반영되는 것을 확인했습니다. 이 시점에는 `config/settings.py`의
+기본값(`llama3.1`)은 그대로 두고 로컬 `.env`에만 적용했으나, **바로 이어서
+41.21에서 사용자가 공용 기본값도 바꾸기로 결정**했습니다.
+
+## 41.21 LLM 기본 모델을 프로젝트 공용 기본값까지 `gpt-oss:120b-cloud`로 변경
+
+41.20에서 로컬 `.env`만 Cloud로 바꾼 뒤, 사용자가 "`gpt-oss:120b-cloud`가
+`llama3.1`보다 성능이 더 좋은지" 물어봐서 실측/공개 벤치마크로
+확인했습니다.
+
+**벤치마크 비교 (Artificial Analysis, OpenAI 모델 카드)**
+
+| | `gpt-oss:120b` | `llama3.1`(8B 기본 태그) |
+|---|---|---|
+| 종합 지능 지수 | **24** | 7 |
+| 코딩 벤치마크 | **21.2** | 5.4 |
+| 컨텍스트 길이 | **131,072 토큰** | 16,384 토큰 |
+| 한국어(MMMLU-KO) | 75~83점(추론 강도별) | 자료 없음(구형 모델) |
+| 구조 | MoE, 117B 중 5.1B만 활성화 | Dense 8B |
+| 비용 | $0.20/1M 토큰(Cloud) | $0.02/1M 토큰(또는 로컬 무료) |
+
+`gpt-oss:120b`는 2025-08 OpenAI가 공개한 오픈소스 대형 모델, `llama3.1`은
+2024-07 나온 구형 8B 모델로 세대/체급 차이가 명확했고, 한국어 성능도
+MMMLU 기준 75~83점으로 이 프로젝트(거래 목적 한국어 분석/분류)에 특히
+중요한 부분에서 준수했습니다. 사용자가 "그러면 LLM_MODE=live일 때
+gpt-oss:120b-cloud로 돌아가게 하자"고 결정했습니다.
+
+**구조적 문제 발견 및 해결**: 단순히 `ollama_model` 기본값만 바꾸면
+안 되는 이유가 있었습니다 - `services/ocr/vision_ocr.py`가 LLM과
+**같은** `ollama_base_url`/`ollama_api_key`를 공유해서 썼기 때문에,
+`ollama_base_url` 기본값을 Cloud로 바꾸면 Vision OCR도 덩달아 Cloud로
+가버립니다. 그런데 Ollama Cloud는 `qwen2.5vl` 같은 Vision 모델을
+제공하지 않으므로, 그대로 두면 **OCR_MODE=vision 기본값이 조용히
+깨집니다.** 로컬 `.env`에서 처음 겪었던 것과 똑같은 "모델은 바꿨는데
+엔드포인트가 안 맞는" 문제가 이번엔 프로젝트 공용 기본값에서 재발할
+뻔했습니다.
+
+- 이미 임베딩(`OLLAMA_EMBED_BASE_URL`/`OLLAMA_EMBED_API_KEY`, 41.3)에
+  적용돼 있던 "LLM과 별도 엔드포인트, 비워두면 LLM 것 폴백" 패턴을
+  Vision에도 그대로 적용했습니다: `config/settings.py`에
+  `ollama_vision_base_url`/`ollama_vision_api_key`(둘 다 기본 `None`,
+  `build_ollama_client()`가 `None`이면 `ollama_base_url`/`ollama_api_key`로
+  폴백) 필드를 추가했습니다.
+- `services/ocr/vision_ocr.py`가 `build_ollama_client(settings)` 대신
+  `build_ollama_client(settings, host=settings.ollama_vision_base_url,
+  api_key=settings.ollama_vision_api_key)`를 쓰도록 변경했습니다.
+- `config/settings.py`: `ollama_base_url` 기본값 `http://localhost:11434`
+  → `https://ollama.com`, `ollama_model` 기본값 `llama3.1` →
+  `gpt-oss:120b-cloud`.
+- `.env.example`: Ollama 섹션을 "LLM 분석 전용"/"Vision 전용"으로 명확히
+  나누고, `OLLAMA_VISION_BASE_URL=http://localhost:11434`/
+  `OLLAMA_VISION_API_KEY=`를 **명시적으로 로컬 값으로 커밋**했습니다
+  (임베딩의 `OLLAMA_EMBED_BASE_URL`처럼 - `None` 폴백에 기대지 않고
+  템플릿 자체에 안전한 값을 박아둠). 무료로 쓰고 싶은 사람을 위한
+  "OLLAMA_BASE_URL=http://localhost:11434 + OLLAMA_MODEL=llama3.1로
+  바꾸면 됨" 안내도 추가했습니다.
+- 로컬 `.env`도 같은 구조로 맞췄습니다(`OLLAMA_VISION_BASE_URL`/
+  `OLLAMA_VISION_API_KEY`를 로컬로 명시 추가). 이제 안 쓰는
+  `PADDLEOCR_LANG`/`PADDLEOCR_USE_GPU` 두 줄도 로컬 `.env`에서
+  정리했습니다(41.18에서 `.env.example`은 이미 정리했었으나 로컬
+  `.env`는 각자 파일이라 별도로 지워야 했음).
+- `setup.sh`/`setup.ps1`의 LLM 모델 pull 폴백 기본값도
+  `llama3.1`→`gpt-oss:120b-cloud`로 맞췄습니다. `-cloud` 모델은
+  `ollama pull`해도 매니페스트만 받아 수 초 내로 끝나는 것을 실측으로
+  확인했지만(가중치는 Ollama 서버에서 실행 - 로컬 디스크/용량 변화
+  없음 확인), Cloud 계정/API Key가 없는 팀원은 pull이 인증 오류로
+  실패할 수 있습니다. `setup.sh`는 `set -euo pipefail`이라 이 실패가
+  스크립트 전체를 중단시키므로, LLM/Vision 모델 pull 두 곳 모두 실패를
+  잡아서 경고만 띄우고 계속 진행하도록 고쳤습니다(`setup.ps1`도 동일하게
+  `$LASTEXITCODE` 체크로 경고만 띄우도록 맞춤 - PowerShell은 원래
+  네이티브 명령 실패로 자동 중단되진 않지만, 명시적 경고 메시지를 위해
+  추가).
+- README "1. 빠른 시작" 안내문과 "2. 실행 모드 > Ollama 설정"을
+  LLM(Cloud 기본)/Vision(로컬 고정)/임베딩(로컬 고정) 3분할 구조로
+  다시 썼습니다.
+
+**검증**:
+- `config.settings.get_settings()`로 세 접속 정보가 각각
+  `LLM base_url=https://ollama.com, model=gpt-oss:120b-cloud` /
+  `Vision base_url(resolved)=http://localhost:11434, model=qwen2.5vl` /
+  `Embed base_url(resolved)=http://localhost:11434, model=bge-m3`로
+  정확히 분리되는 것을 확인했습니다.
+- `get_llm_service()`로 실제 `OllamaLLMService`를 얻어 "해외 부동산 매입
+  대금 송금"을 분석시켜 `https://ollama.com/api/chat`으로 정상 호출되고
+  올바른 구조화 결과(`해외부동산`/`취득`/`자본거래`)를 받는 것을
+  확인했습니다.
+- `get_ocr_service()`로 얻은 `VisionOCRService`의 내부 클라이언트가
+  여전히 `http://localhost:11434`를 가리키는 것을 직접 확인했습니다 -
+  LLM 기본값 변경이 Vision에 새어 들어가지 않았음을 검증.
+- `bash -n setup.sh`로 문법 확인, `pytest tests/ -q` 39건 전체 통과.
+
+사이드바에 "LLM: gpt-oss:120b-cloud (Ollama)"가 뜬 걸 보고 사용자가 표시가
+이상하다고 지적했습니다 - 실제로는 모델명이 `llama3.1`보다 길어지면서
+`frontend/theme.py`의 `.fx-vc-row`(라벨/값을 `justify-content:space-between`
+으로 한 줄에 배치하는 CSS)가 값이 길 때 라벨과 값 사이 간격이 없어지고
+"(Ollama)" 부분만 어색하게 다음 줄로 줄바꿈되는 문제였습니다.
+
+- `.fx-vc-row`를 가로 배치(`justify-content:space-between`)에서 세로
+  배치(`flex-direction:column`, 라벨을 작게 위에, 값을 굵게 아래에)로
+  바꿨습니다. 값에 `word-break:break-word`도 추가해 아무리 긴 모델명이
+  와도 카드 밖으로 안 튀어나가게 했습니다.
+- **주의**: CSS를 고친 뒤 브라우저 새로고침만으로는 반영되지 않았습니다 -
+  `frontend/theme.py`의 CSS 문자열이 이미 실행 중인 Streamlit 프로세스의
+  `sys.modules` 캐시에 남아있어서였습니다(Streamlit의 자동 재실행은
+  스크립트를 다시 실행하지만, 이미 import된 모듈까지 다시 읽어오지는
+  않음). `pkill -f "streamlit run app.py"`로 서버를 완전히 재시작해야
+  변경이 반영됐습니다 - 이번처럼 Python 모듈 최상단의 CSS/상수 문자열을
+  고칠 때는 브라우저 새로고침이 아니라 서버 재시작이 필요하다는 점을
+  기억해둘 만합니다.
+- **검증**: 서버 재시작 후 스크린샷으로 "LLM" 위에 "gpt-oss:120b-cloud
+  (Ollama)"가 한 덩어리로 깔끔하게 나오는 것을 확인했고, `pytest` 39건도
+  다시 통과시켰습니다.

@@ -31,35 +31,44 @@ class Settings(BaseSettings):
 
     # ---- 실행 모드 ----
     llm_mode: Literal["mock", "live"] = "mock"
-    ocr_mode: Literal["mock", "vision", "paddle"] = "mock"
+    ocr_mode: Literal["mock", "vision"] = "mock"
     rag_mode: Literal["mock", "pdf"] = "mock"
 
-    # ---- Ollama ----
+    # ---- Ollama (LLM 분석 전용) ----
     # 로컬 Ollama(http://localhost:11434, 인증 불필요) 또는
     # Ollama Cloud(https://ollama.com, OLLAMA_API_KEY 필요) 둘 다 지원한다.
-    ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.1"
-    # OCR_MODE=vision 일 때 사용할 이미지 인식 가능한 모델 (예: llava, qwen2.5vl)
-    ollama_vision_model: str = "qwen2.5vl"
+    # 기본값은 Ollama Cloud의 gpt-oss:120b-cloud다 - 실측 비교 결과
+    # llama3.1(8B, 로컬)보다 종합 지능/코딩/한국어 이해 전부 확실히 앞서서
+    # (섹션 41.21 참고) LLM_MODE=live일 때의 기본 모델로 채택했다. 다만
+    # Ollama Cloud 계정/API Key가 필요하다 - 키가 없으면 아래 OLLAMA_MODEL을
+    # `llama3.1`로, OLLAMA_BASE_URL을 `http://localhost:11434`로 바꾸고
+    # `ollama pull llama3.1`로 로컬에서 무료로 쓸 수 있다.
+    ollama_base_url: str = "https://ollama.com"
+    ollama_model: str = "gpt-oss:120b-cloud"
     ollama_timeout: int = 30
-    # Ollama Cloud 등 인증이 필요한 엔드포인트용 API Key. 설정되면 LLM 분석/
-    # Vision OCR 호출에 "Authorization: Bearer <key>" 헤더로 자동 첨부된다.
-    # 로컬 Ollama는 비워두면 된다.
+    # Ollama Cloud 등 인증이 필요한 엔드포인트용 API Key. 설정되면 LLM 분석
+    # 호출에 "Authorization: Bearer <key>" 헤더로 자동 첨부된다. 로컬
+    # Ollama는 비워두면 된다.
     ollama_api_key: str | None = None
+
+    # ---- Ollama Vision (OCR_MODE=vision 전용) ----
+    # LLM과 별도의 엔드포인트를 쓸 수 있다(비워두면 위 ollama_base_url/
+    # ollama_api_key를 그대로 씀). Ollama Cloud는 qwen2.5vl 같은 Vision
+    # 모델을 제공하지 않으므로, 위 LLM 기본값이 Cloud로 바뀐 것과 별개로
+    # Vision은 항상 로컬 Ollama를 쓰는 것으로 분리했다(.env.example 참고).
+    ollama_vision_model: str = "qwen2.5vl"
+    ollama_vision_base_url: str | None = None
+    ollama_vision_api_key: str | None = None
 
     # ---- Ollama Embedding (사유코드/RAG 검색) ----
     # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형
     # 모델, 임베딩은 로컬 Ollama의 경량 모델(예: bge-m3) 조합. 비워두면
-    # 위의 ollama_base_url/ollama_api_key를 그대로 사용한다.
+    # 위의 ollama_base_url/ollama_api_key를 그대로 사용한다. Vision과
+    # 마찬가지로 Ollama Cloud는 임베딩 모델을 제공하지 않으므로 로컬로
+    # 분리한다.
     ollama_embed_model: str = "nomic-embed-text"
     ollama_embed_base_url: str | None = None
     ollama_embed_api_key: str | None = None
-
-    # ---- PaddleOCR (OCR_MODE=paddle) ----
-    # PaddleOCR 언어 모델. 한글 신청서이므로 기본값은 korean.
-    paddleocr_lang: str = "korean"
-    # GPU 사용 여부 (대부분의 로컬 환경은 CPU만 있으므로 기본 False)
-    paddleocr_use_gpu: bool = False
 
     # ---- Database ----
     database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'fx_remittance.db').as_posix()}"

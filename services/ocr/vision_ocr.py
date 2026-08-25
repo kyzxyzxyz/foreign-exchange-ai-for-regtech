@@ -81,7 +81,11 @@ class VisionOCRService(OCRService):
 
     def __init__(self) -> None:
         settings = get_settings()
-        self._client = build_ollama_client(settings)
+        self._client = build_ollama_client(
+            settings,
+            host=settings.ollama_vision_base_url,
+            api_key=settings.ollama_vision_api_key,
+        )
         self._model = settings.ollama_vision_model
 
     def extract(self, file_path: str | Path) -> OCRExtractionResult:
