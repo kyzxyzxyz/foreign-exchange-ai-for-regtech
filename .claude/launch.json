@@ -2,7 +2,13 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "fx-remittance-streamlit",
+      "name": "fx-trade-assistant-ai-streamlit-mac",
+      "runtimeExecutable": "project/bin/streamlit",
+      "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
+      "port": 8501
+    },
+    {
+      "name": "fx-trade-assistant-ai-streamlit-windows",
       "runtimeExecutable": "project/Scripts/streamlit.exe",
       "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
       "port": 8501

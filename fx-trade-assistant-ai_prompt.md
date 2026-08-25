@@ -731,6 +731,12 @@ T+1
 
 오픈 데이터만으로 실제 송금 가능 여부를 최종 판단하지 않는다.
 
+> **[구현 변경]** `maranemil/swift-bic-codes-allinone`의 `AllCountries_v1`
+> (2019년 스냅샷, 232개국)을 가져와 큐레이션 29건에 109,008건을 추가했다.
+> 추가된 건은 은행 식별 정보만 있고 `is_sanctioned`는 전부 `false`다(실제
+> 제재 스크리닝 아님). 원본 국가 컬럼은 스크래핑 오류로 버리고 BIC 코드
+> 자체에서 국가를 재계산했다. 자세한 내용은 섹션 41.9 참고.
+
 ---
 
 # 22. SWIFT 조회 방식
@@ -753,6 +759,11 @@ WHERE swift_code LIKE 'BKTRUS33%';
 ```
 
 8자리 BIC가 입력된 경우 11자리 Branch Code까지 조회할 수 있도록 한다.
+
+> **[구현 변경]** 한 은행 아래 Branch Code가 여러 건 등재된 경우, 8자리
+> BIC(Branch Code 미포함) 조회는 알파벳순 임의 지점이 아니라 관례상
+> 본점을 뜻하는 `XXX` 지점을 우선 매칭하도록 정렬 우선순위를 추가했다
+> (정확히 일치 → `{code}XXX` → 그 외 지점 순). 섹션 41.9 참고.
 
 ---
 
@@ -1594,3 +1605,52 @@ SWIFT: BKTRUS33XXX
   AI"** 로 변경했다(브라우저 탭 제목, 사이드바 브랜드명 - `app.py`의
   `st.set_page_config(page_title=...)`, `ui/theme.py`의 `render_sidebar()`).
   GitHub 저장소: https://github.com/kyzxyzxyz/fx-trade-assistant-ai
+
+## 41.9 SWIFT 마스터 데이터 - 실제 SWIFT/BIC 데이터셋 반영
+
+- 섹션 21("오픈 SWIFT Code 데이터셋... 이용하여 로컬 DB를 구성할 수 있도록
+  한다")에 따라, 큐레이션 29건뿐이던 `data/swift_sanction_master.csv`에
+  공개 저장소 [`maranemil/swift-bic-codes-allinone`](https://github.com/maranemil/swift-bic-codes-allinone)의
+  `AllCountries_v1`(2019년 스냅샷, 232개국)을 가져와 병합했다. 최종
+  109,037건(큐레이션 29건 + 외부 109,008건).
+- **원본 CSV의 국가 컬럼은 스크래핑 오류로 신뢰할 수 없었다** - 전체
+  134,628행 중 약 37%(50,268행)에서 국가 컬럼이 실제 BIC 코드가 가리키는
+  국가와 달랐다(예: 파키스탄 은행 `ALFHPKKA...` 다수가 `AF`(아프가니스탄)
+  파일 그룹에 잘못 들어가 있었음 - 국가별 폴더/페이지 단위로 스크래핑하며
+  생긴 것으로 추정). 그래서 원본의 국가 컬럼은 버리고, BIC/ISO 9362
+  표준상 코드 5~6번째 문자가 국가코드라는 규칙을 이용해 코드 자체에서
+  국가를 재계산했다. 이 과정에서 완전 동일한 코드가 서로 다른(잘못된)
+  국가로 최대 3중 중복 등록된 2.5만여 건도 함께 정리됐다.
+- **`is_sanctioned`는 큐레이션 29건 중 6건(러시아 2·이란 2·북한·쿠바)에만
+  `true`가 있고, 외부 109,008건은 전부 `false`다** - 실제 제재
+  스크리닝을 거친 데이터가 아니라 은행 식별 정보(이름/국가)만 가져온
+  것이므로, 제재 대상국(RU/IR/KP/CU 등) 은행이어도 큐레이션되지 않은
+  건 전부 "정상"으로 조회된다. 섹션 18/32 원칙(SWIFT/제재 데이터 조회만
+  으로 자동 확정하지 않음)에 따라 국가 단위로 임의 경고를 얹는 것도
+  보류했다 - 제재는 국가 전체가 아니라 은행/개인 단위로 걸리는 경우가
+  많아, 하드코딩된 "고위험국" 목록 자체가 시점에 따라 틀린 정보가 될 수
+  있기 때문이다(예: 시리아는 2025년 정권 교체 이후 제재가 상당 부분
+  완화됨). `README.md` 3절에 이 한계를 명시했다.
+- **은행명 컬럼은 String(100) 대비 최대 201자짜리 원본 값이 있어** 100자
+  초과 시 단어 경계에서 잘랐다(SQLite 자체는 길이를 강제하지 않지만 표시
+  일관성을 위해).
+- `database/seed.py`의 `seed_swift_master()`를 ORM `session.add()` 1건씩
+  넣던 방식에서 `session.execute(insert(...), rows)` **5,000건 단위 벌크
+  삽입**으로 바꿨다 - 10만 건 이상을 1건씩 넣으면 지나치게 느려서다(실측
+  전체 시딩 약 4초).
+- **회귀 발견 및 수정**: 실제 지점 데이터가 들어오면서 한 은행 아래
+  Branch Code가 여러 개 등재되는 경우가 흔해졌고, 기존
+  `SwiftService.lookup()`의 8자리 BIC 조회(섹션 22)가 `ORDER BY
+  swift_code`만 쓰던 탓에 숫자 지점코드(`0`~`9`)가 알파벳상 `XXX`보다
+  앞서 정렬되어 **본점이 아닌 임의 지점이 매칭**되는 문제가
+  `tests/test_swift.py::test_8_digit_bic_resolves_to_11_digit_record`에서
+  드러났다. SWIFT 관례상 지점코드 없는 8자리 BIC는 본점(`XXX`)을
+  가리키므로, `services/swift/service.py`에 우선순위(`0`=정확히 일치,
+  `1`=`{code}XXX`, `2`=그 외 지점)를 매기는 `CASE` 정렬을 추가해 고쳤다.
+- **개발 환경**: 이 변경 검증을 macOS에서 진행하면서 `.claude/launch.json`
+  이 Windows 경로(`project/Scripts/streamlit.exe`)만 갖고 있어 macOS에서
+  실행이 안 되는 걸 발견했다. `project/bin/streamlit`(macOS/Linux venv
+  경로)을 가리키는 `fx-trade-assistant-ai-streamlit-mac` 항목을 추가하고,
+  기존 Windows 항목은 `fx-trade-assistant-ai-streamlit-windows`로 이름을
+  명확히 했다(41.1의 `project` venv 규칙은 그대로 유지, 실행 파일 경로만
+  OS별로 분리).

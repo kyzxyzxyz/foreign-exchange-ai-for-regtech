@@ -186,6 +186,33 @@ python -m database.seed --reset    # 기존 데이터를 지우고 CSV로 다시
 `data/generate_reason_codes.py` 로 생성된 약 100건의 테스트용 사유코드입니다
 (실제 은행 사유코드 체계가 아닌 프로토타입 시연용 데이터입니다).
 
+`data/swift_sanction_master.csv`(총 109,037건)는 두 부분으로 구성됩니다.
+
+- **수기 큐레이션 29건** (파일 상단): 데모 시나리오용으로 직접 작성한
+  데이터로, 정상 은행 23건과 제재 은행 6건(러시아 2·이란 2·북한·쿠바,
+  OFAC/UN 제재 케이스)이 예상 소요시간·처리 유의사항까지 채워져 있습니다.
+  `services/ocr/mock_ocr.py` 데모 시나리오, `tests/test_swift.py`,
+  `tests/test_integration_flow.py`가 이 데이터를 사용합니다.
+- **외부 SWIFT/BIC 데이터 109,008건** (파일 나머지): 공개 저장소
+  [`maranemil/swift-bic-codes-allinone`](https://github.com/maranemil/swift-bic-codes-allinone)의
+  `AllCountries_v1` 데이터(232개국)를 가져와, BIC 코드에서 직접 국가코드를
+  재계산하고(원본 CSV의 국가 컬럼은 스크래핑 오류로 신뢰할 수 없어 사용하지
+  않음 - 전체 행의 약 37%에서 국가 컬럼이 실제 코드가 가리키는 국가와
+  달랐음) 코드 기준 중복 2.5만여 건을 제거해 적재했습니다. **이 부분은
+  은행명/국가만 채워져 있고 `is_sanctioned`는 전부 `false`,
+  `estimated_days`/`handling_note`는 비어 있습니다 - 실제 제재 여부를
+  스크리닝한 데이터가 아니므로 제재 판단 근거로 쓰면 안 됩니다.** 예를
+  들어 러시아(RU) 은행만 2,691건, 이란(IR) 330건이 이 안에 섞여 있지만
+  전부 `is_sanctioned=false`로, 실제로 제재 대상인지 여부와 무관하게
+  일괄 "정상"으로 조회됩니다 - 큐레이션 6건(위 목록)을 정확히 조회할 때만
+  제재 경고가 뜹니다. 원본 저장소는 출처가 명확한 라이선스 표기가 없고
+  스냅샷도 2019년 기준으로 오래되었으므로, 실제 은행 정보와 다를 수
+  있습니다(시연/조회 UX 확인용으로만 사용).
+
+8자리 BIC로 조회하면(Branch Code 미포함) `services/swift/service.py`가
+한 은행의 여러 지점 중 관례상 본점을 뜻하는 `XXX` Branch Code를 우선
+매칭하고, 없으면 등재된 지점 중 하나로 폴백합니다.
+
 사유코드/RAG의 Vector 인덱스(Chroma, `data/chroma/`)는 화면에서 검색이 처음
 호출될 때 자동으로 생성됩니다. DB를 재적재한 뒤에는 아래로 강제 재색인할 수
 있습니다.
@@ -264,3 +291,7 @@ tests/                      # pytest
   (Windows `cmd`/PowerShell에서는 `chcp 65001` 실행 권장).
 - Mock 모드의 경량 해시 임베딩은 실제 의미 기반 검색만큼 정교하지 않습니다.
   정확한 검색 품질 확인은 `LLM_MODE=live`(Ollama) 환경에서 확인하세요.
+- SWIFT 마스터 데이터 109,037건 중 실제 제재 스크리닝이 된 것은 수기
+  큐레이션 6건뿐입니다. 나머지 109,008건은 은행 식별 정보만 있고
+  `is_sanctioned`가 전부 `false`라 실제 제재 대상이어도 "정상"으로 조회될
+  수 있습니다. 자세한 내용은 "3. DB 초기화 / 재적재" 참고.
