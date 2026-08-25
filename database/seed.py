@@ -15,7 +15,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select
 
 from config.settings import get_settings
 from database.connection import get_session, init_db
@@ -69,7 +69,15 @@ def seed_reason_codes(reset: bool = False) -> int:
         return count
 
 
-def seed_swift_master(reset: bool = False) -> int:
+def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
+    """SWIFT 마스터 CSV를 적재한다.
+
+    실제 SWIFT/BIC 데이터(``swift-bic-codes-allinone``, 2019년 스냅샷 기준
+    약 10만여 건, 국가 232개국)까지 포함해 건수가 크므로, ORM
+    ``session.add()`` 1건씩이 아니라 ``chunk_size`` 단위로 묶어
+    ``session.execute(insert(...), rows)`` 벌크 삽입한다.
+    """
+
     settings = get_settings()
     csv_path = Path(settings.data_dir) / "swift_sanction_master.csv"
     if not csv_path.exists():
@@ -86,20 +94,28 @@ def seed_swift_master(reset: bool = False) -> int:
                 return 0
 
         count = 0
+        buffer: list[dict] = []
         with csv_path.open(encoding="utf-8") as f:
             for row in csv.DictReader(f):
-                session.add(
-                    SwiftSanctionMaster(
-                        swift_code=row["swift_code"].strip(),
-                        bank_name=row["bank_name"].strip(),
-                        country_code=row["country_code"].strip(),
-                        is_sanctioned=_to_bool(row["is_sanctioned"]),
-                        sanction_reason=row["sanction_reason"].strip() or None,
-                        estimated_days=row["estimated_days"].strip() or None,
-                        handling_note=row["handling_note"].strip() or None,
-                    )
+                buffer.append(
+                    {
+                        "swift_code": row["swift_code"].strip(),
+                        "bank_name": row["bank_name"].strip(),
+                        "country_code": row["country_code"].strip(),
+                        "is_sanctioned": _to_bool(row["is_sanctioned"]),
+                        "sanction_reason": row["sanction_reason"].strip() or None,
+                        "estimated_days": row["estimated_days"].strip() or None,
+                        "handling_note": row["handling_note"].strip() or None,
+                    }
                 )
-                count += 1
+                if len(buffer) >= chunk_size:
+                    session.execute(insert(SwiftSanctionMaster), buffer)
+                    count += len(buffer)
+                    buffer.clear()
+            if buffer:
+                session.execute(insert(SwiftSanctionMaster), buffer)
+                count += len(buffer)
+
         logger.info("SWIFT 마스터 %d건 적재 완료", count)
         return count
 
