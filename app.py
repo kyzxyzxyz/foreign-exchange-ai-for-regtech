@@ -54,6 +54,18 @@ def _model_mode_label(mode: str, model_name: str) -> str:
     return _MODE_LABELS.get(mode, mode)
 
 
+def _rag_mode_label(mode: str, embed_model: str) -> str:
+    """RAG 모드 배지 라벨.
+
+    RAG_MODE(mock/pdf)는 색인하는 원문이 샘플 텍스트냐 실제 PDF냐만
+    결정할 뿐, 검색 자체는 어느 쪽이든 항상 같은 임베딩 모델
+    (``OLLAMA_EMBED_MODEL``)이 담당한다(rag/retriever.py). 그래서 LLM/
+    OCR과 같은 패턴으로 실제 사용 중인 모델명을 보여준다
+    (예: ``bge-m3 (PDF)``).
+    """
+    return f"{embed_model} ({_MODE_LABELS.get(mode, mode)})"
+
+
 def _init_state() -> None:
     defaults = {
         "step": 1,
@@ -96,7 +108,7 @@ def main() -> None:
     mode_badges = [
         ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
         ("OCR", _model_mode_label(settings.ocr_mode, settings.ollama_vision_model)),
-        ("RAG", _MODE_LABELS.get(settings.rag_mode, settings.rag_mode)),
+        ("RAG", _rag_mode_label(settings.rag_mode, settings.ollama_embed_model)),
     ]
     theme.render_sidebar(STEPS, st.session_state.step, mode_badges)
 
