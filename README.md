@@ -1,4 +1,4 @@
-# 외환거래 업무 지원 AI 시스템 (프로토타입)
+# FIXAR (ForeIgn eXchange AI for RegTech) - 외환거래 업무 지원 AI 시스템 (프로토타입)
 
 은행 창구 직원의 외환거래 업무를 지원하는 Streamlit 프로토타입입니다.
 
@@ -385,7 +385,7 @@ Vision은 Ollama가 이미지에서 직접 JSON을 추출).
 | 송금액 - 통화(CURRENCY) | `transaction_request.remittance_currency` |
 | 송금액 - 금액(AMOUNT) | `transaction_request.remittance_amount` |
 | 받으실분 거래은행 - 은행명(BANK NAME) | `recipient_info.beneficiary_bank_name` |
-| 받으실분 거래은행 - 은행코드(BANK CODE) | `recipient_info.swift_bic` |
+| 받으실분 거래은행 - 은행코드(BANK CODE) | `recipient_info.swift_bic` ※ |
 | 받으실분 - 성명(Name) | `recipient_info.recipient_name` |
 | 받으실분 - 국가명(COUNTRY) | `recipient_info.recipient_country` |
 | 송금 목적(PURPOSE OF PAYMENT) | `transaction_request.raw_transaction_purpose` |
@@ -393,6 +393,14 @@ Vision은 Ollama가 이미지에서 직접 JSON을 추출).
 `customer_type`(개인/법인)과 `recipient_type`은 별도 체크박스가 없어서,
 이름/상호 텍스트에 법인 표시("주식회사", "(주)" 등)가 있는지로 추론합니다.
 `residence_status`는 본문에 "비거주자"라는 단어가 있는지로 추론합니다.
+
+※ `swift_bic`은 이 표에서는 **①업로드 단계(OCR)에서 처음 채워지는 출처**를
+가리킵니다 - 이후 **②OCR 결과 확인** 화면에서 은행원이 원본과 대조해 고칠
+수 있고, **⑤SWIFT 조회** 화면([ui/swift.py:59](ui/swift.py:59))은 이 값을
+새로 채우는 게 아니라 `default_code = transaction.recipient_info.swift_bic`로
+입력창에 미리 띄워준 뒤 SWIFT/제재 DB 조회에 그대로 사용합니다(여기서도
+은행원이 고쳐서 다시 조회 가능). 즉 같은 필드 하나가 OCR → 은행원 확인 →
+SWIFT 조회 세 화면을 순서대로 거쳐가는 구조입니다.
 
 ### 서식엔 있지만 쓰지 않는 필드
 
