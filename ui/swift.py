@@ -62,15 +62,25 @@ def render() -> None:
         if code and not is_valid_swift_bic_format(code):
             st.caption("⚠️ 일반적인 SWIFT BIC 형식(8자리 또는 11자리)과 다릅니다. 입력값을 확인해주세요.")
 
+        normalized_code = normalize_swift_bic(code)
+
         if st.button("조회", type="primary"):
-            service = SwiftService()
-            st.session_state.swift_result = service.lookup(normalize_swift_bic(code) or "")
+            try:
+                service = SwiftService()
+                st.session_state.swift_result = service.lookup(normalized_code or "")
+                st.session_state.swift_queried_code = normalized_code
+            except Exception:
+                logger.exception("SWIFT 조회 중 예기치 못한 오류")
+                st.error("SWIFT 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
 
         if st.session_state.swift_result is not None:
             _render_result(st.session_state.swift_result)
 
         st.divider()
-        disabled = st.session_state.swift_result is None
+        stale = normalized_code != st.session_state.get("swift_queried_code")
+        if st.session_state.swift_result is not None and stale:
+            st.caption("⚠️ 조회 이후 SWIFT BIC 입력값이 변경되었습니다. 다시 조회해주세요.")
+        disabled = st.session_state.swift_result is None or stale
         next_clicked = st.button("다음 → 최종 처리 요약", type="primary", disabled=disabled)
         back_clicked = st.button("← 법령/필요서류 다시 보기")
 

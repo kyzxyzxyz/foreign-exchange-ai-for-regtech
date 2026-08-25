@@ -101,9 +101,28 @@ def render() -> None:
             "실제 송금 처리 여부에 대한 최종 판단과 승인은 은행원이 직접 수행합니다."
         )
 
+        sanction_flag = isinstance(swift_result, SwiftLookupResult) and swift_result.is_sanctioned
+        docs_incomplete = bool(required and required.items and not all(item.checked for item in required.items))
+        needs_ack = sanction_flag or docs_incomplete
+
+        ack = True
+        if needs_ack:
+            unresolved = []
+            if sanction_flag:
+                unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
+            if docs_incomplete:
+                unresolved.append("**필요서류 체크리스트**가 모두 확인되지 않았습니다.")
+            st.warning("⚠️ 확인이 필요한 항목이 있습니다.\n\n" + "\n\n".join(f"- {w}" for w in unresolved))
+            ack = st.checkbox("위 사항을 확인했으며, 은행원으로서 처리 완료 여부를 최종 판단합니다.")
+
         c_complete, c_reset = st.columns(2)
         with c_complete:
-            complete_clicked = st.button("✅ 처리 완료", type="primary", use_container_width=True)
+            complete_clicked = st.button(
+                "✅ 처리 완료",
+                type="primary",
+                use_container_width=True,
+                disabled=needs_ack and not ack,
+            )
         with c_reset:
             reset_clicked = st.button("🔄 새 거래 시작", use_container_width=True)
 

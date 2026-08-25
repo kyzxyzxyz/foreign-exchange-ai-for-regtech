@@ -14,24 +14,50 @@
 
 ## 1. 빠른 시작 (API Key / Ollama 없이도 동작)
 
+두 스크립트 모두 동일한 절차를 처리합니다: `project/` 가상환경 생성 →
+`requirements.txt` 설치(PaddleOCR 포함) → `.env` 생성 → 로컬 Ollama 설치
+확인(없으면 설치 여부를 물어봄) → 임베딩 모델(`bge-m3`) pull → DB
+초기화/시딩까지 한 번에 처리합니다.
+
+> **파이썬 버전**: 이 저장소는 특정 Python 버전을 강제로 고정하지 않습니다
+> (`pyproject.toml`/`.python-version` 없음). 아래 스크립트는 그냥 PATH에 있는
+> `python`(Windows) 또는 `python3`(macOS/Linux) 명령을 그대로 써서 `project/`
+> 가상환경을 만듭니다. 이 세션에서는 macOS + **Python 3.13.13**으로 전체
+> 플로우(PaddleOCR 실기 인식 + Ollama Live + 실제 법령 PDF RAG)까지 정상
+> 동작하는 것을 확인했습니다 - 다만 강제된 버전은 아니므로, 사용하시는
+> Python이 너무 오래된 버전(3.9 이하 등)이면 문제가 생길 수 있습니다. 미리
+> `python3 --version`으로 확인해주세요(3.10 이상 권장).
+
 ### Windows - 원클릭 셋업 (권장)
 
 ```powershell
 .\setup.ps1
 ```
 
-`project/` 가상환경 생성 → `requirements.txt` 설치(PaddleOCR 포함) →
-`.env` 생성 → 로컬 Ollama 설치 확인(없으면 설치 여부를 물어봄) → 임베딩
-모델(`bge-m3`) pull → DB 초기화/시딩까지 한 번에 처리합니다.
-
 - Ollama 설치를 건너뛰려면: `.\setup.ps1 -SkipOllama`
 - 모든 확인 프롬프트 없이 바로 진행하려면: `.\setup.ps1 -Yes`
+
+### macOS/Linux - 원클릭 셋업 (권장)
+
+```bash
+chmod +x setup.sh   # 최초 1회만
+./setup.sh
+```
+
+- Ollama 설치를 건너뛰려면: `./setup.sh --skip-ollama`
+- 모든 확인 프롬프트 없이 바로 진행하려면: `./setup.sh --yes`
+
+`setup.ps1`을 macOS/Linux용 Bash로 그대로 옮긴 스크립트입니다 - 가상환경
+경로만 `project/bin/...`로 다르고 나머지 단계는 동일합니다. Ollama가 없으면
+[공식 설치 스크립트](https://ollama.com/install.sh)를 실행할지 물어보고,
+pull 전에 로컬 Ollama 서버(`ollama serve`)가 안 떠 있으면 백그라운드로 잠깐
+띄워줍니다.
 
 (Ollama는 Python 패키지가 아니라 백그라운드 서비스가 딸린 시스템 프로그램이라
 `requirements.txt`/pip로는 설치할 수 없어, 스크립트가 공식 설치 스크립트를
 별도로 실행합니다. Ollama 없이도 앱은 Mock 모드로 정상 동작합니다.)
 
-### 수동 설치 (macOS/Linux 또는 직접 제어하고 싶을 때)
+### 수동 설치 (직접 단계별로 제어하고 싶을 때)
 
 ```bash
 python -m venv project
@@ -48,8 +74,10 @@ streamlit run app.py
 ```
 
 가상환경 폴더명은 `project` 로 통일했습니다 (활성화 없이 바로 실행하려면
-`project\Scripts\streamlit.exe run app.py` 처럼 실행 파일을 직접 호출해도
-됩니다 - Windows PowerShell 실행 정책 때문에 `activate.ps1`이 막힐 때 유용합니다).
+`project\Scripts\streamlit.exe run app.py`(Windows) 또는
+`project/bin/streamlit run app.py`(macOS/Linux)처럼 실행 파일을 직접
+호출해도 됩니다 - Windows PowerShell 실행 정책 때문에 `activate.ps1`이
+막힐 때 특히 유용합니다).
 
 브라우저에서 `http://localhost:8501` 로 접속합니다. `.env`의 기본값
 (`LLM_MODE=mock`, `OCR_MODE=mock`, `RAG_MODE=mock`)만으로 Ollama/PDF 없이
@@ -74,17 +102,17 @@ streamlit run app.py
 |---|---|---|
 | `.env` | 개인 Ollama Cloud API 키 등 민감정보가 들어있음 | `.env.example`의 기본값(`LLM_MODE=mock`, `OCR_MODE=mock`, `RAG_MODE=mock`)으로 동작 - **앱 자체는 정상 실행됨** |
 | `static/fonts/*.ttf` (하나은행 서체) | 라이선스 서체라 재배포 금지 | 브라우저 기본 폰트로 대체 표시, 앱 동작에는 지장 없음 |
-| `project/` 가상환경 | 애초에 커밋 대상이 아님 | `setup.ps1` 또는 수동 설치로 각자 생성 |
+| `project/` 가상환경 | 애초에 커밋 대상이 아님 | `setup.ps1`/`setup.sh` 또는 수동 설치로 각자 생성 |
 
 **작성자(이 프로젝트를 처음 만든 사람)와 완전히 동일한 상태**(PaddleOCR 실제
 인식 + Ollama Cloud LLM + 로컬 bge-m3 임베딩 + 하나체)로 맞추려면:
 
-1. `copy .env.example .env` 후, 본인의 Ollama 설정/API 키를 채운다
+1. `copy .env.example .env` 후, 본인의 Ollama 설정/API 키를 채워주세요
    (`OCR_MODE=paddle`, `LLM_MODE=live`, `OLLAMA_BASE_URL`/`OLLAMA_MODEL`/
    `OLLAMA_API_KEY` 등 - 자세한 값은 "2. 실행 모드" 섹션 참고)
-2. `static/fonts/`에 하나은행 서체(Hana2) TTF 파일 6종을 직접 받아 넣는다
-   (사내 배포 경로 등을 통해 별도로 구해야 함 - 이 저장소에는 포함되어
-   있지 않음)
+2. `static/fonts/`에 하나은행 서체(Hana2) TTF 파일 6종을 직접 받아 넣어주세요
+   (사내 배포 경로 등을 통해 별도로 구해야 합니다 - 이 저장소에는 포함되어
+   있지 않습니다)
 
 이 두 가지를 안 해도 **Mock 모드로 전체 업무 흐름(OCR→분석→사유코드→법령
 →SWIFT→요약)을 처음부터 끝까지 시연하는 데는 전혀 문제가 없습니다.**
@@ -106,18 +134,18 @@ streamlit run app.py
 | 모드 | 방식 | 지원 파일 | 비고 |
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
-| `paddle` | PaddleOCR로 실제 텍스트 인식 후 규칙 기반으로 필드 매핑 | JPG/PNG | `requirements.txt`에 포함되어 `pip install`만으로 사용 가능. 최초 실행 시 모델 가중치(수백MB)를 자동 다운로드한다(인터넷 필요) |
+| `paddle` | PaddleOCR로 실제 텍스트 인식 후 규칙 기반으로 필드 매핑 | JPG/PNG | `requirements.txt`에 포함되어 `pip install`만으로 사용 가능. 최초 실행 시 모델 가중치(수백MB)를 자동 다운로드합니다(인터넷 필요) |
 | `vision` | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG | Ollama + Vision 모델(`llava` 등) 설치 필요 |
 
 `paddle` 모드는 실제 텍스트를 인식하지만, 신청서 레이아웃을 이해하는 것이
 아니라 "성명/SWIFT/금액" 같은 라벨 주변 텍스트를 규칙으로 찾는 방식이라
-완벽하지 않다. 인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서
-은행원이 직접 채우거나 고치면 된다(원래 그 화면의 목적이다).
+완벽하지 않습니다. 인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서
+은행원이 직접 채우거나 고치면 됩니다(원래 그 화면의 목적입니다).
 
 > **Windows 참고**: 이 프로젝트를 확인한 환경(Windows CPU)에서는 PaddleOCR의
 > oneDNN 가속 경로가 일부 모델 조합에서 크래시하는 문제가 있어
 > (`NotImplementedError: ConvertPirAttribute2RuntimeAttribute...`),
-> `services/ocr/paddle_ocr.py`에서 `enable_mkldnn=False`로 우회 처리했다.
+> `services/ocr/paddle_ocr.py`에서 `enable_mkldnn=False`로 우회 처리했습니다.
 
 세 모드는 서로 섞어 쓸 수 있습니다 (예: OCR은 Mock, LLM은 실제 Ollama).
 
@@ -253,7 +281,8 @@ pytest
 
 ```text
 app.py                      # Streamlit 진입점 (Wizard 라우팅)
-setup.ps1                   # 원클릭 셋업 (pip install + Ollama 설치 확인 + 모델 pull + DB seed)
+setup.ps1                   # 원클릭 셋업 - Windows (pip install + Ollama 설치 확인 + 모델 pull + DB seed)
+setup.sh                    # 원클릭 셋업 - macOS/Linux (setup.ps1과 동일한 절차)
 config/settings.py          # 환경변수 기반 전역 설정
 database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조 (고객/거래/사유코드/SWIFT/분석)
@@ -266,7 +295,7 @@ services/
   rag/                      # PDF 로더 · Chunker · Embedder · Retriever
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
-data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스
+data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스, 참고용 실제 서식(forms/)
 ui/
   theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
@@ -275,7 +304,36 @@ tests/                      # pytest
 
 ---
 
-## 6. 범위 밖 (구현하지 않음)
+## 6. 화면 흐름의 은행원 확인 장치
+
+Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의 확인을 실제로
+강제하는 장치를 화면에 넣어두었습니다.
+
+- **필요서류 체크리스트**: 하나라도 체크하지 않으면 "다음 → SWIFT 조회"
+  버튼이 비활성화됩니다.
+- **최종 처리 완료**: SWIFT 조회 결과가 제재 데이터 등재 은행이거나 필요서류
+  체크가 남아있으면, "위 사항을 확인했으며..." 체크박스를 직접 눌러야만
+  "✅ 처리 완료" 버튼이 활성화됩니다(자동으로 막지는 않고, 은행원이 명시적으로
+  확인하도록 요구합니다 - 섹션 6의 "자동 확정하지 않음" 원칙과 일치).
+- **SWIFT 재조회 강제**: SWIFT BIC를 조회한 뒤 입력값을 다시 수정하면, 새로
+  조회하기 전까지는 "다음" 버튼이 비활성화됩니다(이전 코드의 결과가 화면에
+  남아있는 상태로 다음 단계로 넘어가는 것을 방지).
+- **OCR 데이터 재확정 시 이후 단계 초기화**: 사이드바로 되돌아가 OCR 결과를
+  고쳐서 다시 제출하면, 이전에 만들어진 AI 분석/사유코드/법령 검색/SWIFT
+  조회 결과가 전부 초기화됩니다 - 수정 전 데이터를 기준으로 만들어진 참고
+  정보가 수정 후 화면에 그대로 남아있지 않도록 합니다.
+- **Mock 시스템 조회 데이터 라벨링**: 신용정보원/금융결제원 연동을 흉내 낸
+  Mock 데이터(`services/system_lookup/mock_service.py`)는 "🧪 Mock 데이터"로
+  명확히 표시됩니다 - 실제 신용정보 조회 결과처럼 보이지 않도록 하기
+  위함입니다.
+- **임베딩 폴백 표시**: `LLM_MODE=live`인데 Ollama 임베딩 연결이 실패해
+  경량 해시 임베딩으로 자동 전환된 경우, 사유코드/법령 검색 화면에 경고
+  캡션이 표시됩니다 - 사이드바의 "Live" 배지만 보고 검색 품질까지 Live라고
+  오해하지 않도록 하기 위함입니다.
+
+---
+
+## 7. 범위 밖 (구현하지 않음)
 
 - 증빙서류 OCR / 자동 분류 / 자동 진위 판정 (실제 서류는 은행원이 직접 확인합니다)
 - OCR/사유코드에 대한 자동 승인·거절, confidence 임계치 기반 자동 통과
@@ -283,7 +341,7 @@ tests/                      # pytest
 - SWIFT/제재 데이터 조회만으로의 송금 가능 여부 자동 확정
 - 실제 금융결제원 / 은행 Core DB / 신용정보원 연동 (Mock Service로 대체)
 
-## 7. 알려진 제약
+## 8. 알려진 제약
 
 - Vision OCR(`OCR_MODE=vision`)은 이미지(JPG/PNG)만 지원하며 PDF는 지원하지
   않습니다.
@@ -295,3 +353,72 @@ tests/                      # pytest
   큐레이션 6건뿐입니다. 나머지 109,008건은 은행 식별 정보만 있고
   `is_sanctioned`가 전부 `false`라 실제 제재 대상이어도 "정상"으로 조회될
   수 있습니다. 자세한 내용은 "3. DB 초기화 / 재적재" 참고.
+- PaddleOCR 텍스트 매퍼(`text_field_mapper.py`)는 "라벨 다음에 오는 텍스트"를
+  줄 단위로 찾는 방식이라, 라벨/괄호 설명/다음 라벨이 한 줄에 밀집된
+  레이아웃(예: `받으실분 (Beneficiary) 수취인 계좌번호 (BNF's A/C No.)`처럼
+  여러 항목이 한 줄에 이어 붙은 경우)에서는 성명/송금목적 같은 필드가
+  깨질 수 있습니다. 실제 하나은행 서식으로 시뮬레이션해 확인된 한계이며,
+  "9. OCR 필드 매핑"의 SWIFT/계좌번호 오인식 문제와는 별개로 아직
+  고치지 않았습니다.
+
+---
+
+## 9. OCR 필드 매핑 (실제 은행 서식 기준)
+
+`OCR_MODE=paddle`(`services/ocr/text_field_mapper.py`)이 실제 은행 서식
+([하나은행 외화송금신청서, 서식번호 3-09-0131](data/forms/하나은행_외화송금신청서_3-09-0131.pdf))
+에서 어떤 필드를 인식해서 쓰고, 어떤 필드는 그냥 버리는지 정리합니다.
+Mock/Vision 모드는 이 표와 무관합니다(Mock은 파일명 기반 고정 시나리오,
+Vision은 Ollama가 이미지에서 직접 JSON을 추출).
+
+### 실제로 인식해서 쓰는 필드
+
+| 서식 필드 | 매핑되는 스키마 필드 |
+|---|---|
+| 성명/상호 - 영문(English) / 국문(Korean) | `customer_profile.name_eng` / `name_ko` |
+| 주민(사업자)번호 (I.D No. / Passport No.) | `customer_profile.identification_no` |
+| 보내는분 계좌번호 (A/C NO) | `customer_profile.account_number` |
+| 송금액 - 통화(CURRENCY) | `transaction_request.remittance_currency` |
+| 송금액 - 금액(AMOUNT) | `transaction_request.remittance_amount` |
+| 받으실분 거래은행 - 은행명(BANK NAME) | `recipient_info.beneficiary_bank_name` |
+| 받으실분 거래은행 - 은행코드(BANK CODE) | `recipient_info.swift_bic` |
+| 받으실분 - 성명(Name) | `recipient_info.recipient_name` |
+| 받으실분 - 국가명(COUNTRY) | `recipient_info.recipient_country` |
+| 송금 목적(PURPOSE OF PAYMENT) | `transaction_request.raw_transaction_purpose` |
+
+`customer_type`(개인/법인)과 `recipient_type`은 별도 체크박스가 없어서,
+이름/상호 텍스트에 법인 표시("주식회사", "(주)" 등)가 있는지로 추론합니다.
+`residence_status`는 본문에 "비거주자"라는 단어가 있는지로 추론합니다.
+
+### 서식엔 있지만 쓰지 않는 필드
+
+송금방법 체크박스, 송금정보등록(신규/변경/해지), 보내는분 주소/전화번호,
+과거송금번호, 수수료 납부 방법/부담 주체, **결제은행**(중계은행) 섹션 전체,
+지점명/도시명, 신청인과의 관계, HAPPY E-MAIL 서비스, 적요(DETAILS OF
+PAYMENT), 약관 동의 문구·서명란·대리인 정보·지점장 확인 전체, 2페이지
+(자동화기기 이용 신청, 사전송금방식 수입대금 지급) 전체.
+
+### 스키마에 아예 없는 정보
+
+**수취인 계좌번호(BNF's A/C No.)** - `RecipientInfo`에 계좌번호 필드가
+없어서 이 값은 인식해도 저장할 곳이 없습니다.
+
+### 같은 라벨이 여러 번 나오는 문제 (수정 완료)
+
+이 서식은 라벨은 같지만 의미가 다른 필드가 두 번씩 나옵니다.
+
+- **SWIFT/은행코드**: "결제은행"(송금인이 지정 안 하면 은행이 임의로 정하는
+  중계은행) 섹션에도 `은행코드(SWIFT BIC)` 라벨이 있고, 정작 원하는
+  "받으실분 거래은행"(수취은행) 섹션에는 `은행코드(BANK CODE)` 라벨이
+  있습니다. 결제은행 쪽이 문서에서 더 먼저 나와서, 문맥 구분 없이 라벨만
+  보면 엉뚱한 중계은행 코드가 수취은행 SWIFT로 잘못 채워집니다.
+- **계좌번호**: "보내는분 계좌번호"와 "수취인 계좌번호"에 똑같이 "계좌번호"
+  라벨이 쓰입니다. 수취인 계좌번호가 먼저 인식되면, 스키마에 자리가 없는
+  그 값이 송금인 본인 계좌번호 자리에 잘못 들어갈 수 있습니다.
+
+`_find_after_label()`에 `exclude_context` 옵션을 추가해, 라벨과 같은 줄
+(또는 바로 위 줄)에 "결제은행"/"중계은행"/"REIMBURS"가 있으면 SWIFT 라벨
+매치를 건너뛰고, "수취인"/"BNF"/"BENEFICIARY"가 있으면 계좌번호 라벨
+매치를 건너뛰도록 고쳤습니다. 또한 "계좌번호(A/C NO)"처럼 라벨 뒤에 괄호
+영문 약어만 붙어있는 경우 그걸 실제 값으로 잘못 반환하던 부분도 함께
+고쳤습니다(값은 그 다음 줄에서 찾도록 폴백).
