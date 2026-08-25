@@ -34,7 +34,7 @@ def render() -> None:
         settings = get_settings()
         mode_label = {
             "mock": "Mock OCR",
-            "vision": "Vision OCR (Ollama)",
+            "vision": f"Vision OCR - {settings.ollama_vision_model} (Ollama)",
         }.get(settings.ocr_mode, settings.ocr_mode)
         st.info(
             f"현재 OCR 모드: **{mode_label}**  \n"

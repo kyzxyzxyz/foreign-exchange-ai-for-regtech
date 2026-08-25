@@ -6,6 +6,9 @@ python-dotenv>=1.0
 ollama>=0.3
 chromadb>=0.5
 pypdf>=4.3
+# Vision OCR(OCR_MODE=vision)에서 PDF 첫 페이지를 이미지로 변환하는 데 사용
+# (PDFium 바이너리를 함께 배포하므로 poppler 등 시스템 패키지가 따로 필요 없음).
+pypdfium2>=4.30
 pandas>=2.2
 pillow>=10.4
 pytest>=8.3

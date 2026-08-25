@@ -321,8 +321,9 @@ class OCRService:
 
 API Key가 없는 환경에서도 전체 프로젝트를 실행할 수 있도록 Mock OCR 구현을 반드시 제공합니다.
 
-> **[구현 변경, 41.18에서 재변경]** OCR_MODE 두 가지 지원: `mock`(기본) /
-> `vision`(Ollama Vision 모델이 이미지에서 구조화 JSON 직접 추출, JPG/PNG).
+> **[구현 변경, 41.18/41.23에서 재변경]** OCR_MODE 두 가지 지원: `mock`(기본) /
+> `vision`(Ollama Vision 모델이 이미지/PDF에서 구조화 JSON 직접 추출,
+> JPG/PNG/PDF - PDF는 첫 페이지만 인식에 사용, 41.23 참고).
 > **`vision`(모델 `qwen2.5vl`)이 유일한 실사용 모드입니다.** 한때 규칙
 > 기반 `paddle`(PaddleOCR) 모드도 있었으나, 실제 손글씨 서식으로 직접
 > 비교한 결과 `paddle`은 라벨 주변 텍스트를 패턴/키워드로 찾는 방식이라
@@ -1221,9 +1222,7 @@ fx-remittance-ai/
 │   ├── ocr/
 │   │   ├── base.py
 │   │   ├── mock_ocr.py
-│   │   ├── paddle_ocr.py        # 실제 구현: PaddleOCR (기본, PDF/JPG/PNG 지원)
-│   │   ├── text_field_mapper.py # PaddleOCR 텍스트 → 필드 매핑 규칙
-│   │   └── vision_ocr.py        # 실제 구현: Ollama Vision
+│   │   └── vision_ocr.py        # 실제 구현: Ollama Vision (JPG/PNG/PDF, PDF는 첫 페이지만 - 41.23)
 │   │
 │   ├── llm/
 │   │   ├── base.py
@@ -2380,3 +2379,93 @@ fixar로 바꿀 수 있나?"라고 요청했습니다. 프로젝트가 FIXAR로 
 ai-for-regtech-mac` 프리뷰 설정으로 Streamlit을 재시작해 `fixar/bin/
 streamlit`으로 정상 기동하고 사이드바까지 정상 렌더링되는 것을
 확인했습니다(서버 에러 로그 없음).
+
+## 41.23 Vision OCR에 PDF 지원 추가 + Ollama 타임아웃 부족 버그 수정
+
+README "8. 알려진 제약"의 "Vision OCR은 이미지(JPG/PNG)만 지원하며 PDF는
+지원하지 않습니다" 문구를 사용자가 보고 "PDF도 안 되냐"고 물어봤습니다.
+문구 자체는 정확했지만(`services/ocr/vision_ocr.py`의
+`_SUPPORTED_SUFFIXES`가 실제로 PDF를 막고 있었음), 확인하다가 더 큰
+문제를 하나 발견했습니다: [frontend/upload.py](frontend/upload.py)의
+업로드 위젯이 `OCR_MODE`와 무관하게 `_ALLOWED_TYPES = ["pdf", "jpg",
+"jpeg", "png"]`로 고정돼 있어서, vision 모드에서도 PDF 업로드 자체는
+받아지고 "OCR 분석 시작"을 누른 뒤에야 `OCRError`로 실패하는 뒤늦은
+실패(late failure) 구조였습니다.
+
+두 가지 해결책(업로드 위젯에서 PDF를 막기 vs Vision OCR이 PDF를 실제로
+처리하게 만들기) 중, 사용자가 "pdf도 가능하게 하면 되는거 아니야?"라고
+결정해 **후자로 구현**했습니다.
+
+**구현**
+
+- `pypdfium2`를 다시 추가했습니다(41.18에서 PaddleOCR과 함께 제거된
+  전이 의존성 - poppler 등 시스템 패키지 없이 PDFium 바이너리를 직접
+  배포하므로 추가 설치 부담이 없음).
+- `services/ocr/vision_ocr.py`:
+  - `_SUPPORTED_SUFFIXES`에 `.pdf`를 추가했습니다.
+  - `_rasterize_first_page()`를 새로 만들었습니다: PDF **첫 페이지만**
+    약 144DPI(스케일 2.0배)로 PNG 렌더링해 임시 파일로 저장하고, (경로,
+    전체 페이지 수)를 반환합니다. Vision 모델은 한 번의 대화 호출에
+    이미지 1장만 넘기는 구조라, PaddleOCR처럼 여러 페이지 텍스트를
+    합치는 방식이 아니라 "필요한 정보가 다 있는 첫 페이지만 쓴다"는
+    단순한 접근을 택했습니다 - 외화송금신청서는 실제로 1페이지에 필요한
+    정보가 다 있고 2페이지는 자동화기기 이용 신청 등 무관한 내용이라
+    (41.12 참고) 실사용에 문제가 없습니다.
+  - `extract()`가 PDF면 임시 이미지로 변환 후 그 경로를 Ollama에
+    넘기고, 호출이 끝나면(성공/실패 무관) `finally`에서 임시 파일을
+    삭제합니다.
+  - 페이지가 2장 이상이면 결과 `warnings`에 "N페이지 중 1페이지만
+    인식에 사용했습니다" 경고를 추가해, 은행원이 OCR 결과 확인 화면에서
+    바로 알 수 있게 했습니다.
+- `tests/test_vision_ocr.py`를 새로 만들었습니다: 실제 Ollama 모델 호출
+  없이 확인 가능한 두 가지만 테스트합니다(`.pdf`가 `_SUPPORTED_SUFFIXES`에
+  있는지, `_rasterize_first_page()`가 저장소에 커밋된 실제 빈 서식 PDF
+  (`data/forms/하나은행_외화송금신청서_3-09-0131.pdf`, 2페이지)로 유효한
+  이미지 파일과 정확한 페이지 수(2)를 반환하는지). `VisionOCRService.
+  extract()` 전체 흐름은 여전히 무거운 실제 Ollama 호출이 필요해 자동
+  테스트 대상에서 제외했습니다(`test_integration_flow.py`와 같은 원칙).
+
+**버그 발견 및 수정: `OLLAMA_TIMEOUT` 부족**
+
+실제 PDF(`data/forms/..._예시.pdf`)로 첫 end-to-end 테스트를 돌렸더니
+`httpx.ReadTimeout`으로 실패했습니다. 41.20에서 이미 "Vision OCR 콜드
+스타트는 70~90초 걸릴 수 있다"는 걸 실측해놓고도, `OLLAMA_TIMEOUT`
+기본값이 여전히 `config/settings.py`는 30초, `.env.example`/`.env`는
+60초로 남아있어서 실제로 재현된 것입니다 - 41.20의 발견을 타임아웃
+설정에 반영하지 않았던 게 이번에 드러난 셈입니다.
+
+- `config/settings.py`: `ollama_timeout` 기본값 `30` → `120`.
+- `.env.example`/`.env`: `OLLAMA_TIMEOUT=60` → `120`, 콜드 스타트 근거를
+  주석에 명시했습니다.
+- LLM(Cloud) 호출은 0.9초로 매우 빠르므로(41.20/41.21) 타임아웃을
+  늘려도 실사용에 지연이 생기지 않습니다 - "얼마나 기다릴지"의 상한선만
+  올린 것이라 안전한 변경입니다.
+
+**검증**: 타임아웃을 120초로 올린 뒤 `VisionOCRService().extract()`로
+`data/forms/하나은행_외화송금신청서_3-09-0131_예시.pdf`를 직접
+처리했습니다. 성명(최기영/Kiyoung Choi)·주민등록번호(980317-1234567)·
+계좌번호(123-456-1890)·수취인(SANGWOO HAHM)·수취은행
+(BANK OF AMERICA/BOFAUS3N)·송금액(30000)·송금목적(해외 법인 설립)까지
+사용자가 직접 확인한 원본 값과 **전부 정확히 일치**했습니다(소요 20초 -
+모델이 직전 테스트로 메모리에 남아있어 캐시 재사용 케이스에 가까웠음).
+1페이지짜리 PDF라 다중 페이지 경고는 뜨지 않는 것도 확인했습니다.
+`tests/test_vision_ocr.py` 2건을 포함해 `pytest tests/ -q` 41건 전체
+통과했습니다. README "2. 실행 모드"의 OCR 모드 표(지원 파일 컬럼)와
+"8. 알려진 제약"의 PDF 미지원 문구를 PDF 지원(첫 페이지만)으로
+갱신했습니다. 또한 이 파일 섹션 34의 디렉토리 트리에 41.18에서
+지웠어야 할 `paddle_ocr.py`/`text_field_mapper.py` 항목이 그대로
+남아있던 것을 발견해 함께 제거했습니다.
+
+**놓친 부분 - `frontend/upload.py`의 별도 라벨 표시**: 사용자가 업로드
+화면의 "현재 OCR 모드: Vision OCR (Ollama)" 안내 문구가 사이드바(41.20
+에서 "qwen2.5vl (Ollama)"로 고친 부분)와 다르게 아직도 모델명 없이
+"Vision OCR (Ollama)"로만 뜬다고 지적했습니다. `frontend/upload.py`가
+`app.py`의 `_model_mode_label()`과는 완전히 별개인 자체 `mode_label`
+딕셔너리(`{"mock": "Mock OCR", "vision": "Vision OCR (Ollama)"}`)를
+쓰고 있어서, 41.20에서 사이드바만 고치고 이 화면은 놓쳤던 것입니다.
+`"vision"` 값을 `f"Vision OCR - {settings.ollama_vision_model}
+(Ollama)"`로 바꿔 "Vision OCR - qwen2.5vl (Ollama)"로 표시되도록
+고쳤습니다. `grep`으로 "Vision OCR (Ollama)"/"Live(Ollama)" 등 같은
+패턴의 하드코딩이 다른 곳에 더 없는지 전수 확인했고(문서/독스트링
+설명 문구 제외), 없는 것을 확인했습니다. 프리뷰 재기동으로 화면
+반영과 서버 에러 없음을 확인했고, `pytest` 41건 재통과시켰습니다.
