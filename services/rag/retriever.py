@@ -36,6 +36,14 @@ class RagRetriever:
             metadata={"hnsw:space": "cosine"},
         )
 
+    @property
+    def embedding_backend(self) -> str:
+        """실제 사용 중인 임베딩 백엔드("ollama"/"hash"). services/reason_code/mapper.py의
+        동일 프로퍼티 참고 - Ollama 연결 실패 시 조용히 해시 임베딩으로 폴백하는 것을
+        화면에 노출하기 위함이다."""
+
+        return self._embedder.backend_name
+
     # ------------------------------------------------------------------
     # 색인
     # ------------------------------------------------------------------

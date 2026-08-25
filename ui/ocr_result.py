@@ -201,14 +201,35 @@ def render() -> None:
                 ),
             )
 
-            customer_id, transaction_id = _persist_confirmed_transaction(
-                updated_customer, updated_transaction
-            )
+            try:
+                customer_id, transaction_id = _persist_confirmed_transaction(
+                    updated_customer, updated_transaction
+                )
+            except Exception:
+                logger.exception("거래정보 확정(DB 저장) 중 예기치 못한 오류")
+                st.error(
+                    "거래정보를 저장하는 중 오류가 발생했습니다. 죄송하지만 방금 입력한 "
+                    "내용을 다시 입력한 뒤 재시도해주세요."
+                )
+                return
 
             st.session_state.customer_profile = updated_customer
             st.session_state.transaction_request = updated_transaction
             st.session_state.db_customer_id = customer_id
             st.session_state.db_transaction_id = transaction_id
+
+            # 거래정보가 (재)확정되었으므로, 이전 확정 내용을 기준으로 만들어진
+            # 이후 단계 결과는 더 이상 유효하지 않다 - 사이드바로 되돌아와 OCR
+            # 데이터를 고쳐서 다시 제출한 경우, 옛 분석/사유코드/법령/SWIFT
+            # 결과가 화면에 남아있지 않도록 전부 초기화한다.
+            st.session_state.analysis = None
+            st.session_state.reason_code_candidates = []
+            st.session_state.confirmed_reason_code = None
+            st.session_state.regulation_matches = []
+            st.session_state.required_documents = None
+            st.session_state.swift_result = None
+            st.session_state.swift_queried_code = None
+
             st.session_state.step = 3
             st.rerun()
 

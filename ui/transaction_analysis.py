@@ -16,6 +16,15 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+@st.cache_resource
+def _get_reason_code_mapper() -> ReasonCodeMapper:
+    """ReasonCodeMapper(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
+    한 번만 만들어 재사용한다. 이게 없으면 "AI 거래 문맥 분석 시작"을 누를 때마다
+    디스크의 Vector 인덱스를 다시 읽고 Ollama 연결까지 재확인해 불필요하게 느려진다."""
+
+    return ReasonCodeMapper()
+
+
 def _run_analysis() -> None:
     transaction = st.session_state.transaction_request
     customer = st.session_state.customer_profile
@@ -48,8 +57,14 @@ def _run_analysis() -> None:
             [analysis.normalized_purpose, transaction.raw_transaction_purpose, *analysis.important_facts],
         )
     )
-    mapper = ReasonCodeMapper()
-    st.session_state.reason_code_candidates = mapper.search(query_text, top_k=5)
+    try:
+        mapper = _get_reason_code_mapper()
+        st.session_state.reason_code_candidates = mapper.search(query_text, top_k=5)
+        st.session_state.reason_code_embedding_backend = mapper.embedding_backend
+    except Exception:
+        logger.exception("사유코드 Vector Search 중 예기치 못한 오류")
+        st.error("사유코드 검색 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
+        return
 
 
 def render() -> None:
@@ -73,14 +88,19 @@ def render() -> None:
         st.text_area("송금 목적", value=transaction.raw_transaction_purpose or "", height=70, disabled=True)
 
         if system_lookup is not None:
-            with st.expander("🔎 시스템 조회 정보 (참고)", expanded=system_lookup.is_delinquent_borrower):
+            with st.expander("🔎 시스템 조회 정보 (참고) · 🧪 Mock 데이터", expanded=system_lookup.is_delinquent_borrower):
+                st.caption(
+                    "🧪 실제 금융결제원/신용정보원 연동이 아닌, 고객 식별정보를 해시하여 "
+                    "생성한 프로토타입 시연용 Mock 데이터입니다. 실제 신용/제재 조회 결과가 "
+                    "아니므로 업무 판단 근거로 사용하지 마세요."
+                )
                 l1, l2, l3, l4 = st.columns(4)
                 l1.metric("당해연도 누적 미제출 송금액(USD)", f"{system_lookup.annual_accumulated_usd:,.0f}")
                 l2.metric("거래외국환은행 지정", "예" if system_lookup.is_bank_designated else "아니오")
                 l3.metric("기존 지정 거래목적", system_lookup.designated_purpose or "-")
                 l4.metric("신용불량/체납 여부", "⚠️ 해당" if system_lookup.is_delinquent_borrower else "해당없음")
                 if system_lookup.is_delinquent_borrower:
-                    st.warning("신용정보원 조회 결과 신용불량/체납 이력이 있습니다. 은행원 확인이 필요합니다.")
+                    st.warning("🧪 Mock 데이터 기준 신용불량/체납 이력이 있습니다(실제 신용정보원 조회 아님). 은행원이 별도로 확인해주세요.")
 
         st.divider()
 
@@ -104,6 +124,11 @@ def render() -> None:
         st.caption("※ 이 분석 결과는 참고 정보이며 법률적 최종 판단이 아닙니다.")
 
         st.markdown("##### 📋 추천 사유코드 (은행원 확인 필요)")
+        if st.session_state.get("reason_code_embedding_backend") == "hash":
+            st.caption(
+                "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
+                "사이드바가 'Live'로 표시되어도 이 검색 결과의 정확도는 낮을 수 있습니다."
+            )
         candidates = st.session_state.reason_code_candidates
         if not candidates:
             st.warning("일치하는 사유코드 후보를 찾지 못했습니다. 사유코드 DB를 확인하세요.")

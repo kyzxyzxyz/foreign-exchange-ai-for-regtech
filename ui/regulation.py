@@ -20,6 +20,15 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+@st.cache_resource
+def _get_rag_retriever() -> RagRetriever:
+    """RagRetriever(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
+    한 번만 만들어 재사용한다 - ui/transaction_analysis.py의
+    _get_reason_code_mapper()와 동일한 이유."""
+
+    return RagRetriever()
+
+
 def render() -> None:
     reason_code = st.session_state.confirmed_reason_code
     if reason_code is None:
@@ -31,7 +40,13 @@ def render() -> None:
     analysis = st.session_state.analysis
     transaction = st.session_state.transaction_request
 
-    if not st.session_state.regulation_matches:
+    # regulation_matches/required_documents는 확정된 사유코드 기준으로 만들어진다.
+    # 캐시가 비어있는지만 볼 게 아니라, 마지막으로 만들어진 사유코드와 지금
+    # 확정된 사유코드가 같은지도 확인해야 한다 - 사이드바로 되돌아가 사유코드를
+    # 다른 걸로 다시 선택한 경우, 옛 사유코드 기준 결과가 그대로 남아있으면
+    # 안 되기 때문이다.
+    stale_cache = st.session_state.get("regulation_matches_for_code") != reason_code.code
+    if not st.session_state.regulation_matches or stale_cache:
         query_text = " ".join(
             filter(
                 None,
@@ -43,11 +58,21 @@ def render() -> None:
                 ],
             )
         )
-        retriever = RagRetriever()
-        with st.spinner("관련 법령/규정을 검색하는 중입니다..."):
-            st.session_state.regulation_matches = retriever.search(
-                query_text, top_k=3, regulation_tags=reason_code.regulation_tags
-            )
+        try:
+            retriever = _get_rag_retriever()
+            with st.spinner("관련 법령/규정을 검색하는 중입니다..."):
+                st.session_state.regulation_matches = retriever.search(
+                    query_text, top_k=3, regulation_tags=reason_code.regulation_tags
+                )
+            st.session_state.regulation_matches_for_code = reason_code.code
+            st.session_state.regulation_embedding_backend = retriever.embedding_backend
+        except Exception:
+            logger.exception("법령 RAG 검색 중 예기치 못한 오류")
+            st.error("법령/규정 검색 중 오류가 발생했습니다. 새로고침 후 다시 시도해주세요.")
+
+    if st.session_state.required_documents is not None:
+        if st.session_state.get("required_documents_for_code") != reason_code.code:
+            st.session_state.required_documents = None
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
@@ -59,6 +84,7 @@ def render() -> None:
 
             if st.session_state.required_documents is None:
                 st.session_state.required_documents = build_required_documents_result(reason_code)
+                st.session_state.required_documents_for_code = reason_code.code
 
             required: RequiredDocumentsResult = st.session_state.required_documents
             st.caption(required.source_note or "")
@@ -69,12 +95,17 @@ def render() -> None:
                 updated_items.append(RequiredDocumentItem(name=item.name, checked=checked))
             required.items = updated_items
 
-            all_checked = bool(updated_items) and all(i.checked for i in updated_items)
-            if not all_checked:
+            all_checked = all(item.checked for item in updated_items)
+            if updated_items and not all_checked:
                 st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
 
         with col_law:
             st.markdown("##### 📚 관련 법령")
+            if st.session_state.get("regulation_embedding_backend") == "hash":
+                st.caption(
+                    "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
+                    "사이드바가 'Live'로 표시되어도 이 검색 결과의 정확도는 낮을 수 있습니다."
+                )
             matches = st.session_state.regulation_matches
             if not matches:
                 st.warning("관련 법령 또는 규정 정보를 찾지 못했습니다. 최신 내부 규정 확인이 필요합니다.")
@@ -93,7 +124,9 @@ def render() -> None:
                     )
 
         st.divider()
-        next_clicked = st.button("다음 → SWIFT 조회", type="primary")
+        if not all_checked:
+            st.caption("⚠️ 필요서류를 모두 체크해야 다음 단계로 진행할 수 있습니다.")
+        next_clicked = st.button("다음 → SWIFT 조회", type="primary", disabled=not all_checked)
         back_clicked = st.button("← 사유코드 다시 확인")
 
     if next_clicked:

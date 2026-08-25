@@ -50,6 +50,18 @@ class ReasonCodeMapper:
             metadata={"hnsw:space": "cosine"},
         )
 
+    @property
+    def embedding_backend(self) -> str:
+        """실제 사용 중인 임베딩 백엔드("ollama"/"hash").
+
+        ``LLM_MODE=live`` 여도 Ollama 연결에 실패하면 ``EmbeddingClient``가
+        조용히 경량 해시 임베딩으로 폴백한다(섹션 14 원칙). 화면에서 이
+        값을 실제로 노출해, 사이드바의 "Live" 배지만 보고 검색 품질까지
+        Live라고 오해하지 않도록 한다.
+        """
+
+        return self._embedder.backend_name
+
     def build_index(self, force: bool = False) -> int:
         """DB의 활성 사유코드를 임베딩하여 Vector DB에 색인한다."""
 
