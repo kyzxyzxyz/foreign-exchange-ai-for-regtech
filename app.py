@@ -13,7 +13,7 @@ import streamlit as st
 
 from config.settings import get_settings
 from database.connection import init_db
-from ui import ocr_result, regulation, summary, swift, theme, transaction_analysis, upload
+from frontend import ocr_result, regulation, summary, swift, theme, transaction_analysis, upload
 from utils.logging import get_logger
 
 logger = get_logger(__name__)

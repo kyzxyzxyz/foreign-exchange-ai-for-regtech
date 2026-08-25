@@ -2,13 +2,13 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "fx-trade-assistant-ai-streamlit-mac",
+      "name": "foreign-exchange-ai-for-regtech-mac",
       "runtimeExecutable": "project/bin/streamlit",
       "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
       "port": 8501
     },
     {
-      "name": "fx-trade-assistant-ai-streamlit-windows",
+      "name": "foreign-exchange-ai-for-regtech-windows",
       "runtimeExecutable": "project/Scripts/streamlit.exe",
       "runtimeArgs": ["run", "app.py", "--server.headless", "true"],
       "port": 8501

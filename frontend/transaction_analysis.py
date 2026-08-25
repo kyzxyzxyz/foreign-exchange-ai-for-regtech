@@ -10,7 +10,7 @@ from schemas.analysis import TransactionAnalysisInput
 from services.llm import get_llm_service
 from services.llm.base import LLMServiceError
 from services.reason_code.mapper import ReasonCodeMapper
-from ui import theme
+from frontend import theme
 from utils.logging import get_logger
 
 logger = get_logger(__name__)

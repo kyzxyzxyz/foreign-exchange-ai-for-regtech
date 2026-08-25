@@ -12,7 +12,7 @@ from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from database.models import TransactionStatus
 from schemas.swift import SwiftLookupResult
-from ui import theme
+from frontend import theme
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
 from utils.logging import get_logger
 

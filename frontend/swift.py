@@ -6,7 +6,7 @@ import streamlit as st
 
 from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
 from services.swift.service import SwiftService
-from ui import theme
+from frontend import theme
 from utils.logging import get_logger
 from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 

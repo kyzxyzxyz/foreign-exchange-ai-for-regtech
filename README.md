@@ -137,12 +137,26 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 | 모드 | 방식 | 지원 파일 | 비고 |
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
-| `paddle` | PaddleOCR로 실제 텍스트 인식 후 규칙 기반으로 필드 매핑 | JPG/PNG | `requirements.txt`에 포함되어 `pip install`만으로 사용 가능. 최초 실행 시 모델 가중치(수백MB)를 자동 다운로드합니다(인터넷 필요) |
-| `vision` | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG | Ollama + Vision 모델(`llava` 등) 설치 필요 |
+| `vision` **(권장)** | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요. 아래 실측 비교 참고 |
+| `paddle` | PaddleOCR로 실제 텍스트 인식 후 규칙 기반으로 필드 매핑 | JPG/PNG/PDF | `requirements.txt`에 포함되어 `pip install`만으로 사용 가능(Ollama 불필요). 최초 실행 시 모델 가중치(수백MB)를 자동 다운로드합니다(인터넷 필요) |
 
-`paddle` 모드는 실제 텍스트를 인식하지만, 신청서 레이아웃을 이해하는 것이
-아니라 "성명/SWIFT/금액" 같은 라벨 주변 텍스트를 규칙으로 찾는 방식이라
-완벽하지 않습니다. 인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서
+**실제 손글씨 신청서 예시(`data/forms/`)로 두 실사용 모드를 직접
+비교했습니다:**
+
+| 모드 | 소요 시간 | 정확도 |
+|---|---|---|
+| `paddle` | 약 5분(2480×3507px 이미지 1장 기준) | 라벨이 밀집된 레이아웃에서 다수 필드가 깨짐(성명·목적 등) |
+| `vision` (`qwen2.5vl`) | 약 17초 | 이름·주민번호·계좌번호·SWIFT·금액 등 거의 전부 정확히 추출 |
+| `vision` (`llava`) | 약 29초 | ❌ 이미지를 읽지 않고 프롬프트의 필드 설명 문구를 그대로 베낌 - **사용 비권장** |
+
+`paddle` 모드는 신청서 레이아웃을 이해하는 게 아니라 "성명/SWIFT/금액"
+같은 라벨 주변 텍스트를 규칙으로 찾는 방식이라, 라벨이 밀집된 실제 서식
+에서는 부정확합니다. `vision` 모드는 모델이 이미지 전체를 한 번에
+이해해서 JSON을 바로 뽑아내므로 이런 문제가 없지만, **모델 자체의
+성능 차이가 결과에 큰 영향을 줍니다** - 작고 영어 위주로 학습된 모델
+(`llava`)은 한글이 섞인 조밀한 문서에서 거의 못 씁니다.
+
+두 모드 모두 인식이 틀리거나 비어 있는 필드는 OCR 결과 확인 화면에서
 은행원이 직접 채우거나 고치면 됩니다(원래 그 화면의 목적입니다).
 
 > **Windows 참고**: 이 프로젝트를 확인한 환경(Windows CPU)에서는 PaddleOCR의
@@ -179,8 +193,12 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 **Vision OCR (`OLLAMA_VISION_MODEL`, `OCR_MODE=vision`일 때만)**
 
 ```bash
-ollama pull llava
+ollama pull qwen2.5vl
 ```
+
+`llava`도 선택은 가능하지만, 실제 한글 손글씨 서식으로 검증한 결과
+이미지를 제대로 읽지 못하고 프롬프트의 필드 설명 문구를 그대로 베끼는
+문제가 있어 **권장하지 않습니다**(위 "OCR 모드" 실측 비교 참고).
 
 Ollama(로컬/Cloud 모두) 연결이 실패하면 LLM 분석은 화면에 오류 메시지가
 표시되고, 임베딩(사유코드/RAG 검색)은 자동으로 경량 해시 기반 임베딩으로
@@ -250,7 +268,7 @@ python -m database.seed --reset    # 기존 데이터를 지우고 CSV로 다시
 
 ```bash
 python -c "from services.reason_code.mapper import ReasonCodeMapper; ReasonCodeMapper().build_index(force=True)"
-python -c "from services.rag.retriever import RagRetriever; RagRetriever().build_index(force=True)"
+python -c "from rag.retriever import RagRetriever; RagRetriever().build_index(force=True)"
 ```
 
 > 임베딩 백엔드(Mock 해시 ↔ Ollama)를 바꾸면(=`.env`의 `LLM_MODE` 변경) 벡터
@@ -282,6 +300,11 @@ pytest
 
 ## 5. 프로젝트 구조
 
+팀 작업 분담에 맞춰 **RAG(`rag/`)와 프론트엔드(`frontend/`)를 프로젝트 최상위
+디렉토리로 분리**했습니다 - 원래 각각 `services/rag/`, `ui/` 안에 있던
+것을 그대로 옮긴 것으로, 파일 내용이나 동작은 바뀌지 않았습니다(내부 import
+경로만 `services.rag.*` → `rag.*`, `ui.*` → `frontend.*`로 갱신).
+
 ```text
 app.py                      # Streamlit 진입점 (Wizard 라우팅)
 setup.ps1                   # 원클릭 셋업 - Windows (pip install + Ollama 설치 확인 + 모델 pull + DB seed)
@@ -289,22 +312,29 @@ setup.sh                    # 원클릭 셋업 - macOS/Linux (setup.ps1과 동�
 config/settings.py          # 환경변수 기반 전역 설정
 database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조 (고객/거래/사유코드/SWIFT/분석)
+rag/                        # [팀 담당: RAG] PDF 로더 · Chunker · Embedder · Retriever
 services/
   ollama_client.py          # LLM·임베딩 공용 Ollama Client 헬퍼 (로컬/Cloud, API Key)
   embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트
   ocr/                      # OCR Service (Mock / PaddleOCR / Ollama Vision)
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search
-  rag/                      # PDF 로더 · Chunker · Embedder · Retriever
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
 data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스, 참고용 실제 서식(forms/)
 static/fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.toml의 [[theme.fontFaces]]가 참조
-ui/
+frontend/                   # [팀 담당: 프론트엔드] Streamlit 화면
   theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
 tests/                      # pytest
 ```
+
+> `rag/`는 `services/` 바깥에 있지만 여전히 일반 Python 패키지라서
+> `from rag.retriever import RagRetriever`처럼 그냥 임포트하면 됩니다.
+> 마찬가지로 `frontend/`도 `from frontend import theme`처럼 씁니다.
+> `services/embedding_client.py`(임베딩 공용 클라이언트)와
+> `services/reason_code/`(사유코드 검색)는 RAG 전용이 아니라 다른
+> 서비스와도 공유되는 인프라라 `rag/`로 옮기지 않고 그대로 뒀습니다.
 
 ---
 
@@ -364,6 +394,22 @@ Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의
   깨질 수 있습니다. 실제 하나은행 서식으로 시뮬레이션해 확인된 한계이며,
   "9. OCR 필드 매핑"의 SWIFT/계좌번호 오인식 문제와는 별개로 아직
   고치지 않았습니다.
+- **`project/` 가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면
+  (`mv`/Finder 이름 변경) `project/bin/streamlit`, `pytest`, `pip` 등
+  pip이 만든 실행 스크립트가 전부 깨집니다** - 이 스크립트들의 첫 줄
+  (셔뱅)에 파이썬 절대경로가 하드코딩되어 있어서입니다. 증상: 폴더명을
+  바꾼 뒤 `streamlit run app.py`는 되는데 `project/bin/streamlit run
+  app.py`나 `pytest`가 "Command not found"/"No such file or directory"로
+  실패합니다. 해결: 가장 간단한 방법은 `project/`를 지우고
+  `setup.sh`/`setup.ps1`을 다시 실행해 새로 만드는 것입니다. 가상환경을
+  다시 만들기 번거로우면 아래처럼 셔뱅과 `pyvenv.cfg`의 경로를 일괄
+  치환해도 됩니다(macOS/Linux 기준):
+  ```bash
+  OLD=/절대/경로/옛폴더명
+  NEW=/절대/경로/새폴더명
+  grep -rl "$OLD" project/bin/ | xargs sed -i '' "s|$OLD|$NEW|g"
+  sed -i '' "s|$OLD|$NEW|g" project/pyvenv.cfg
+  ```
 
 ---
 
@@ -373,7 +419,9 @@ Wizard가 다음 단계로 넘어가거나 처리를 완료할 때, 은행원의
 ([하나은행 외화송금신청서, 서식번호 3-09-0131](data/forms/하나은행_외화송금신청서_3-09-0131.pdf))
 에서 어떤 필드를 인식해서 쓰고, 어떤 필드는 그냥 버리는지 정리합니다.
 Mock/Vision 모드는 이 표와 무관합니다(Mock은 파일명 기반 고정 시나리오,
-Vision은 Ollama가 이미지에서 직접 JSON을 추출).
+Vision은 Ollama가 이미지에서 직접 JSON을 추출 - 아래에서 다루는 라벨
+중복/밀집 레이아웃 문제 자체가 Vision 모드에는 해당하지 않습니다. "2. 실행
+모드"의 실측 비교 참고).
 
 ### 실제로 인식해서 쓰는 필드
 
@@ -396,7 +444,7 @@ Vision은 Ollama가 이미지에서 직접 JSON을 추출).
 
 ※ `swift_bic`은 이 표에서는 **①업로드 단계(OCR)에서 처음 채워지는 출처**를
 가리킵니다 - 이후 **②OCR 결과 확인** 화면에서 은행원이 원본과 대조해 고칠
-수 있고, **⑤SWIFT 조회** 화면([ui/swift.py:59](ui/swift.py:59))은 이 값을
+수 있고, **⑤SWIFT 조회** 화면([frontend/swift.py:59](frontend/swift.py:59))은 이 값을
 새로 채우는 게 아니라 `default_code = transaction.recipient_info.swift_bic`로
 입력창에 미리 띄워준 뒤 SWIFT/제재 DB 조회에 그대로 사용합니다(여기서도
 은행원이 고쳐서 다시 조회 가능). 즉 같은 필드 하나가 OCR → 은행원 확인 →

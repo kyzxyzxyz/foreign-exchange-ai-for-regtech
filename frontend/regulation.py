@@ -12,9 +12,9 @@ import streamlit as st
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
-from services.rag.retriever import RagRetriever
+from rag.retriever import RagRetriever
 from services.reason_code.mapper import build_required_documents_result
-from ui import theme
+from frontend import theme
 from utils.logging import get_logger
 
 logger = get_logger(__name__)

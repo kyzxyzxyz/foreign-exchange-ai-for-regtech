@@ -9,7 +9,7 @@ import streamlit as st
 from config.settings import get_settings
 from services.ocr import get_ocr_service
 from services.ocr.base import OCRError
-from ui import theme
+from frontend import theme
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
