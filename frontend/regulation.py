@@ -104,7 +104,8 @@ def render() -> None:
             if st.session_state.get("regulation_embedding_backend") == "hash":
                 st.caption(
                     "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
-                    "사이드바가 'Live'로 표시되어도 이 검색 결과의 정확도는 낮을 수 있습니다."
+                    "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
+                    "정확도는 낮을 수 있습니다."
                 )
             matches = st.session_state.regulation_matches
             if not matches:
