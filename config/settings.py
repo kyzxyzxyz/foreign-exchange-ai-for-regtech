@@ -45,7 +45,10 @@ class Settings(BaseSettings):
     # `ollama pull llama3.1`로 로컬에서 무료로 쓸 수 있다.
     ollama_base_url: str = "https://ollama.com"
     ollama_model: str = "gpt-oss:120b-cloud"
-    ollama_timeout: int = 30
+    # Vision OCR 콜드 스타트(모델이 메모리에서 내려간 뒤 첫 호출)가 이미지
+    # 인코딩만으로 약 50초, 전체는 70~90초까지 걸릴 수 있어(섹션 41.20) 60초
+    # 미만이면 타임아웃이 실제로 발생한다. 120초로 여유를 둔다.
+    ollama_timeout: int = 120
     # Ollama Cloud 등 인증이 필요한 엔드포인트용 API Key. 설정되면 LLM 분석
     # 호출에 "Authorization: Bearer <key>" 헤더로 자동 첨부된다. 로컬
     # Ollama는 비워두면 된다.

@@ -1,7 +1,7 @@
 """Ollama Vision 모델 기반 실제 OCR 구현.
 
 별도의 상용 OCR API 대신, LLM과 동일하게 Ollama의 이미지 인식 모델
-(``OLLAMA_VISION_MODEL``)을 사용하여 외화송금신청서 이미지를 구조화된
+(``OLLAMA_VISION_MODEL``)을 사용하여 외화송금신청서 이미지/PDF를 구조화된
 JSON으로 추출한다.
 
 권장 모델: ``qwen2.5vl``. 실제 한글 손글씨 서식(빈칸에 직접 작성한 예시)으로
@@ -14,10 +14,12 @@ JSON으로 추출한다.
 참고.
 
 제약:
-    - 현재는 이미지 파일(JPG/PNG)만 지원한다. PDF는 페이지 래스터화를 위한
-      별도 의존성(poppler 등)이 필요하여 프로토타입 범위에서는 지원하지
-      않는다. PDF 신청서는 Mock 모드를 사용하거나 이미지로 변환 후
-      업로드해야 한다.
+    - 이미지 파일(JPG/PNG) 또는 PDF를 지원한다. PDF는 ``pypdfium2``로 첫
+      페이지만 이미지로 변환한 뒤 Vision 모델에 넘긴다(poppler 등 시스템
+      패키지 불필요 - PDFium 바이너리를 함께 배포함). 여러 페이지가 있으면
+      1페이지 외 내용은 인식에 반영되지 않으므로 경고를 덧붙인다(외화송금
+      신청서는 1페이지에 필요한 정보가 모두 있고 2페이지는 무관한 내용이라
+      - 섹션 9 참고 - 실사용에는 문제가 없다).
     - Vision 모델의 인식 결과는 참고용이며, 은행원이 원본과 반드시 대조
       해야 한다(섹션 3의 OCR 처리 원칙과 동일).
 """
@@ -26,6 +28,8 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
+import uuid
 from pathlib import Path
 
 from config.settings import get_settings
@@ -37,7 +41,30 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-_SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".png"}
+_SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".png", ".pdf"}
+
+# PDF 첫 페이지를 렌더링할 배율. PDFium 기본 좌표계는 72DPI 기준이라 2.0배면
+# 약 144DPI - 손글씨 인식에 충분하면서 과도하게 큰 이미지는 아니다.
+_PDF_RENDER_SCALE = 2.0
+
+
+def _rasterize_first_page(pdf_path: Path) -> tuple[Path, int]:
+    """PDF 첫 페이지를 임시 PNG 파일로 렌더링하고 (경로, 전체 페이지 수)를 반환한다."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        page_count = len(pdf)
+        page = pdf[0]
+        bitmap = page.render(scale=_PDF_RENDER_SCALE)
+        image = bitmap.to_pil()
+    finally:
+        pdf.close()
+
+    tmp_path = Path(tempfile.gettempdir()) / f"fixar_vision_ocr_{uuid.uuid4().hex}.png"
+    image.save(tmp_path)
+    return tmp_path, page_count
+
 
 _PROMPT = """\
 당신은 은행 창구에서 사용하는 외화송금신청서 OCR 보조 도구입니다.
@@ -92,24 +119,39 @@ class VisionOCRService(OCRService):
         path = Path(file_path)
         if path.suffix.lower() not in _SUPPORTED_SUFFIXES:
             raise OCRError(
-                f"Vision OCR은 이미지 파일(JPG/PNG)만 지원합니다: {path.suffix}. "
-                "PDF는 Mock 모드를 사용하거나 이미지로 변환해 업로드하세요."
+                f"Vision OCR은 이미지 파일(JPG/PNG) 또는 PDF만 지원합니다: {path.suffix}. "
+                "다른 형식이면 Mock 모드를 사용하거나 지원되는 형식으로 변환해 업로드하세요."
             )
 
+        image_path = path
+        temp_image_path: Path | None = None
+        page_count = 1
+        if path.suffix.lower() == ".pdf":
+            try:
+                temp_image_path, page_count = _rasterize_first_page(path)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("PDF 래스터화 실패")
+                raise OCRError(f"PDF를 이미지로 변환하지 못했습니다: {exc}") from exc
+            image_path = temp_image_path
+
         try:
-            response = self._client.chat(
-                model=self._model,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": _PROMPT,
-                        "images": [str(path)],
-                    }
-                ],
-            )
-        except Exception as exc:  # noqa: BLE001 - Ollama 클라이언트 예외를 통일된 오류로 변환
-            logger.exception("Vision OCR 호출 실패")
-            raise OCRError(f"Ollama Vision 모델 호출에 실패했습니다: {exc}") from exc
+            try:
+                response = self._client.chat(
+                    model=self._model,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": _PROMPT,
+                            "images": [str(image_path)],
+                        }
+                    ],
+                )
+            except Exception as exc:  # noqa: BLE001 - Ollama 클라이언트 예외를 통일된 오류로 변환
+                logger.exception("Vision OCR 호출 실패")
+                raise OCRError(f"Ollama Vision 모델 호출에 실패했습니다: {exc}") from exc
+        finally:
+            if temp_image_path is not None:
+                temp_image_path.unlink(missing_ok=True)
 
         content = response["message"]["content"]
         data = _extract_json(content)
@@ -135,10 +177,17 @@ class VisionOCRService(OCRService):
             ),
         )
 
+        warnings = ["Vision 모델 인식 결과입니다. 반드시 원본 신청서와 대조 후 확정하세요."]
+        if page_count > 1:
+            warnings.append(
+                f"PDF {page_count}페이지 중 1페이지만 인식에 사용했습니다. "
+                "2페이지 이후 내용은 반영되지 않았으니 필요하면 원본을 직접 확인하세요."
+            )
+
         return OCRExtractionResult(
             customer_profile=customer,
             transaction_request=transaction,
             field_confidence={},
-            warnings=["Vision 모델 인식 결과입니다. 반드시 원본 신청서와 대조 후 확정하세요."],
+            warnings=warnings,
             source_file_name=path.name,
         )
