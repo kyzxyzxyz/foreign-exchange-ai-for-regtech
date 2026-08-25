@@ -2487,3 +2487,75 @@ OCR은 "모델명 (Ollama)"로 뜨는데 RAG만 그냥 "PDF"라고만 뜬다고
   쓰도록 변경했습니다.
 - **검증**: `pytest` 41건 통과, 프리뷰 스크린샷으로 사이드바에 "RAG:
   bge-m3 (PDF)"로 정확히 표시되는 것을 확인했습니다(서버 에러 없음).
+
+사용자가 이어서 "bge-m3는 텍스트를 벡터로 바꾸는 역할인데, 그 벡터로
+검색하는 건 어떤 기능이냐"고 물어봐서 `rag/retriever.py`를 다시
+확인했습니다. bge-m3(임베딩)와 실제 벡터 검색(유사도 계산 + 최근접
+검색)은 별개 구성요소였습니다 - 검색은 **ChromaDB**
+(`chromadb.PersistentClient`, `data/chroma/`에 저장, `hnsw:space:
+cosine`로 코사인 유사도 기준 HNSW 인덱스 검색)가 담당합니다. 사용자가
+"그러면 bge-m3 + ChromaDB (PDF)로 표시했어야지"라고 해서 라벨을 그렇게
+바꿨습니다.
+
+- `_rag_mode_label()`이 `f"{embed_model} ({label})"` 대신
+  `f"{embed_model} + ChromaDB ({label})"`을 반환하도록 수정했습니다.
+- **검증**: `pytest` 41건 재통과, 프리뷰 스크린샷으로 사이드바에 "RAG:
+  bge-m3 + ChromaDB (PDF)"로 정확히 표시되고 레이아웃이 깨지지 않는
+  것을 확인했습니다(서버 에러 없음).
+
+## 41.24 프론트엔드 전체의 "지금 어떤 기능 사용중인지" 표시 하드코딩 전수 점검
+
+사용자가 "프론트엔드 전체에서 LLM/OCR/RAG 지금 어떤 기능 사용중인지
+표시하는 거 하드코딩된 거 없는지 확인해줘 - 로컬 환경에서 목업으로만
+돌리는데도 qwen2.5vl 이렇게 나오면 안 되잖아"라고 요청해 `frontend/`
+전체를 훑었습니다. 실제로 두 가지를 더 찾았습니다(사이드바는 41.20/
+41.24-RAG 파트에서 이미 손봄).
+
+**① RAG 배지가 진짜 사용 중인 임베딩 방식을 반영하지 못함**: 방금 만든
+`_rag_mode_label()`이 `RAG_MODE`만 보고 항상 "bge-m3 + ChromaDB"를
+보여주고 있었는데, `services/embedding_client.py`를 다시 확인하니
+Ollama 임베딩을 시도하는 조건이 `RAG_MODE`가 아니라 **`LLM_MODE ==
+"live"`** 였습니다(`RAG_MODE`는 색인 원문 - 샘플 텍스트 vs 실제 PDF -
+만 결정). 즉 `LLM_MODE=mock`이면 `RAG_MODE`가 뭐든 임베딩은 항상 경량
+해시 폴백인데, 배지는 그 상태에서도 "bge-m3"라고 거짓 표시하고
+있었습니다.
+  - `_rag_mode_label(rag_mode, llm_mode, embed_model)`로 시그니처를
+    바꿔, `llm_mode == "live"`일 때만 `"{embed_model} + ChromaDB"`를,
+    아니면 `"해시 임베딩 + ChromaDB"`를 앞부분에 쓰도록 고쳤습니다.
+  - 4가지 조합(`rag_mode`×`llm_mode`)을 직접 호출해 각각 "해시 임베딩 +
+    ChromaDB (Mock)" / "해시 임베딩 + ChromaDB (PDF)" / "bge-m3 +
+    ChromaDB (Mock)" / "bge-m3 + ChromaDB (PDF)"로 정확히 나오는 것을
+    확인했습니다.
+  - 다만 이 배지도 "설정값 기준"이라는 한계는 LLM/OCR 배지와 동일합니다
+    - `LLM_MODE=live`인데 Ollama 연결이 런타임에 실패해 해시로 폴백하는
+      경우까지는 배지가 못 잡아냅니다(그건 아래 화면별 경고 문구가
+      담당).
+- **② `frontend/transaction_analysis.py`의 스피너/제목이 `LLM_MODE`와
+  무관하게 항상 "Ollama"라고 표시**: "🤖 AI 거래 문맥 분석 시작" 버튼을
+  누르면 `LLM_MODE`와 무관하게 스피너가 "Ollama LLM으로 거래 목적을
+  분석하는 중입니다..."라고 뜨고, 결과 제목도 "🤖 Ollama 분석
+  결과"였습니다. 실제로는 `_run_analysis()`가 `get_llm_service()`로
+  `llm_mode`에 따라 `MockLLMService`(규칙 기반 키워드 매칭, Ollama
+  호출 없음)와 `OllamaLLMService`를 갈라 쓰는데, 화면 문구는 그 구분을
+  전혀 안 하고 있었습니다.
+  - `llm_mode == "live"`면 `f"Ollama({settings.ollama_model})"`, 아니면
+    `"Mock 규칙 기반"`이 되는 `llm_label`을 만들어 스피너/제목 둘 다에
+    반영했습니다(예: "Mock 규칙 기반으로 거래 목적을 분석하는
+    중입니다...", "🤖 Mock 규칙 기반 분석 결과").
+- **③ 두 화면의 폴백 경고 문구가 옛 사이드바 표기를 가리킴**:
+  `frontend/transaction_analysis.py`와 `frontend/regulation.py` 둘 다
+  "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 -
+  사이드바가 'Live'로 표시되어도..."라는 문구가 있었는데, 41.20에서
+  사이드바 라벨을 "Live(Ollama)"에서 실제 모델명으로 바꾼 뒤로 이제
+  존재하지 않는 표기("Live")를 가리키고 있었습니다. "사이드바의 RAG
+  배지가 'bge-m3 + ChromaDB'로 표시되어도..."로 두 파일 모두 고쳤습니다.
+- `grep`으로 `frontend/summary.py`/`swift.py`/`ocr_result.py`에는 같은
+  패턴의 하드코딩이 없는 것을 확인했습니다.
+- **검증**: `_model_mode_label()`/`_rag_mode_label()`을 직접 호출해
+  mock/live 조합 8가지 출력을 전부 확인했고, `frontend.transaction_
+  analysis`/`frontend.regulation`/`app` import가 정상인지 확인했으며,
+  `pytest tests/ -q` 41건 전체 통과, 프리뷰 재기동으로 현재 설정
+  (`LLM_MODE=live`) 기준 사이드바가 "RAG: bge-m3 + ChromaDB (PDF)"로
+  올바르게 나오는 것을 확인했습니다(서버 에러 없음). ③ 화면(거래 문맥
+  분석)의 Mock 분기 문구는 실제 Mock 서비스 호출 없이 로직만 별도로
+  검증했습니다(실제 화면 클릭 시연은 OCR 단계부터 거쳐야 해서 생략).

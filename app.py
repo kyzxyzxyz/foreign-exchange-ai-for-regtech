@@ -54,16 +54,25 @@ def _model_mode_label(mode: str, model_name: str) -> str:
     return _MODE_LABELS.get(mode, mode)
 
 
-def _rag_mode_label(mode: str, embed_model: str) -> str:
+def _rag_mode_label(rag_mode: str, llm_mode: str, embed_model: str) -> str:
     """RAG 모드 배지 라벨.
 
     RAG_MODE(mock/pdf)는 색인하는 원문이 샘플 텍스트냐 실제 PDF냐만
-    결정할 뿐, 검색 자체는 어느 쪽이든 항상 같은 임베딩 모델
-    (``OLLAMA_EMBED_MODEL``)이 담당한다(rag/retriever.py). 그래서 LLM/
-    OCR과 같은 패턴으로 실제 사용 중인 모델명을 보여준다
-    (예: ``bge-m3 (PDF)``).
+    결정할 뿐, 검색 자체는 어느 쪽이든 항상 같은 두 구성요소가 담당한다
+    (rag/retriever.py): 임베딩(텍스트→벡터 변환)과 ChromaDB
+    (``chromadb.PersistentClient``, 벡터 저장/검색)다.
+
+    다만 임베딩 쪽은 ``OLLAMA_EMBED_MODEL``이 아니라 **``LLM_MODE``**에
+    따라 갈린다(``services/embedding_client.py``가 ``llm_mode == "live"``
+    일 때만 Ollama를 시도하고, 아니면 곧장 경량 해시 임베딩으로
+    폴백한다 - ``RAG_MODE``와는 무관). 그래서 배지도 ``llm_mode``를 보고
+    "bge-m3 + ChromaDB (PDF)" 또는 "해시 임베딩 + ChromaDB (PDF)"처럼
+    실제로 쓰일 임베딩 방식을 반영한다. (Ollama가 설정상 live여도 연결
+    실패 시 런타임에 해시로 폴백하는 경우까지는 배지가 반영하지 못한다 -
+    그건 화면별 폴백 경고 문구가 담당한다.)
     """
-    return f"{embed_model} ({_MODE_LABELS.get(mode, mode)})"
+    embedding = f"{embed_model} + ChromaDB" if llm_mode == "live" else "해시 임베딩 + ChromaDB"
+    return f"{embedding} ({_MODE_LABELS.get(rag_mode, rag_mode)})"
 
 
 def _init_state() -> None:
@@ -108,7 +117,7 @@ def main() -> None:
     mode_badges = [
         ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
         ("OCR", _model_mode_label(settings.ocr_mode, settings.ollama_vision_model)),
-        ("RAG", _rag_mode_label(settings.rag_mode, settings.ollama_embed_model)),
+        ("RAG", _rag_mode_label(settings.rag_mode, settings.llm_mode, settings.ollama_embed_model)),
     ]
     theme.render_sidebar(STEPS, st.session_state.step, mode_badges)
 

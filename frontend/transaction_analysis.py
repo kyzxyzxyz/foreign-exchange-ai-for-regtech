@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from config.settings import get_settings
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import TransactionAnalysisInput
@@ -104,8 +105,11 @@ def render() -> None:
 
         st.divider()
 
+        settings = get_settings()
+        llm_label = f"Ollama({settings.ollama_model})" if settings.llm_mode == "live" else "Mock 규칙 기반"
+
         if st.button("🤖 AI 거래 문맥 분석 시작", type="primary"):
-            with st.spinner("Ollama LLM으로 거래 목적을 분석하는 중입니다..."):
+            with st.spinner(f"{llm_label}으로 거래 목적을 분석하는 중입니다..."):
                 _run_analysis()
 
         analysis = st.session_state.analysis
@@ -113,7 +117,7 @@ def render() -> None:
             st.info("AI 분석을 실행하면 거래 유형과 사유코드 후보를 확인할 수 있습니다.")
             return
 
-        st.markdown("##### 🤖 Ollama 분석 결과")
+        st.markdown(f"##### 🤖 {llm_label} 분석 결과")
         a1, a2, a3, a4 = st.columns(4)
         a1.metric("거래 유형", analysis.transaction_category)
         a2.metric("거래 행위", analysis.transaction_action)
@@ -127,7 +131,8 @@ def render() -> None:
         if st.session_state.get("reason_code_embedding_backend") == "hash":
             st.caption(
                 "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
-                "사이드바가 'Live'로 표시되어도 이 검색 결과의 정확도는 낮을 수 있습니다."
+                "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
+                "정확도는 낮을 수 있습니다."
             )
         candidates = st.session_state.reason_code_candidates
         if not candidates:
