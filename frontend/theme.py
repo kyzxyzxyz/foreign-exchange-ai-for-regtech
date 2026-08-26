@@ -29,7 +29,22 @@ _CSS = """
    [theme].font 로 Streamlit 앱 전체 기본 폰트로 등록되어 있다. 여기서는
    우리가 직접 만든 커스텀 HTML(사이드바, 카드 헤더 등)에도 동일하게
    적용되도록 폰트 패밀리명을 맞춰서 한 번 더 명시한다. */
-html, body, [class*="css"] { font-family: "hana2", "Noto Sans KR", Arial, sans-serif; }
+/* 이모지(🤖, 🔎 등)는 하나체(Hana2)에 글리프가 없어 깨진 대체 글리프로
+   보인다. body 하나에만 걸면 안 되는 게, Streamlit이 h1~h6 등 요소에
+   font-family: hana2, "Source Sans", sans-serif 를 직접(상속이 아니라)
+   지정해버려서 - 직접 지정된 값은 상속보다 항상 우선하므로 !important를
+   건 body 규칙조차 못 이긴다. 그래서 전체 요소(*)에 이모지 폴백 폰트를
+   포함해 직접 강제한다. 다만 Streamlit 아이콘(사이드바 화살표, 알림
+   아이콘 등)과 우리가 만든 .fx-notice-icon은 "Material Symbols Rounded"
+   리거처 폰트로 글자 텍스트를 아이콘 모양으로 그리는 방식이라, 여기 걸리면
+   아이콘이 깨지므로 별도로 그 폰트를 다시 지정해 제외한다. */
+* {
+  font-family: "hana2", "Noto Sans KR", "Segoe UI Emoji", "Apple Color Emoji",
+    "Noto Color Emoji", Arial, sans-serif !important;
+}
+[data-testid="stIconMaterial"], [data-testid="stAlertDynamicIcon"], .fx-notice-icon {
+  font-family: "Material Symbols Rounded" !important;
+}
 
 /* 전체 배경 (테스트id는 태그가 버전마다 달라질 수 있어 태그명을 지정하지 않는다) */
 [data-testid="stAppViewContainer"], [data-testid="stMain"] { background: var(--bg); }
@@ -52,7 +67,7 @@ section[data-testid="stSidebar"] [data-testid="stButton"] button:hover:not(:disa
   background: var(--brand-darker) !important; color: white !important;
 }
 section[data-testid="stSidebar"] [data-testid="stButton"] button:disabled {
-  opacity: 0.4 !important; cursor: not-allowed; color: #AFD6CD !important;
+  opacity: 0.4 !important; cursor: default; color: #AFD6CD !important;
 }
 section[data-testid="stSidebar"] [data-testid="stButton"] button p { font-size: 16px; margin: 0; }
 
@@ -64,11 +79,15 @@ section[data-testid="stSidebar"] [data-testid="stButton"] button p { font-size: 
   border-radius: 12px !important; box-shadow: 0 2px 8px rgba(0,69,61,0.06);
 }
 
-/* 메인 영역 버튼 */
-[data-testid="stMain"] button[data-testid="stBaseButton-primary"] {
-  background: var(--brand); border-color: var(--brand); border-radius: 7px; font-weight: 700;
+/* 메인 영역 버튼. st.form_submit_button(type="primary")은 일반
+   st.button(type="primary")과 testid가 달라서(stBaseButton-primaryFormSubmit)
+   두 testid를 모두 선택해야 폼 안의 제출 버튼도 같은 색으로 나온다. */
+[data-testid="stMain"] button[data-testid="stBaseButton-primary"],
+[data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] {
+  background: var(--brand); border-color: var(--brand); border-radius: 7px; font-weight: 700; color: white;
 }
-[data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover {
+[data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
   background: var(--brand-mid); border-color: var(--brand-mid);
 }
 [data-testid="stMain"] button[data-testid="stBaseButton-secondary"] {
@@ -77,6 +96,43 @@ section[data-testid="stSidebar"] [data-testid="stButton"] button p { font-size: 
 [data-testid="stMain"] button[data-testid="stBaseButton-secondary"]:hover:not(:disabled) {
   border-color: var(--brand); color: var(--brand);
 }
+
+/* OCR 결과 화면의 이전/다음 버튼 - 다른 화면의 primary 버튼(예: "AI 거래
+   문맥 분석 시작")과 동일한 브랜드 그린으로 통일. "이전" 버튼 컨테이너는
+   margin-top:auto로 좌측 열(원본 미리보기) 안에서 맨 아래로 밀어붙여,
+   우측 열 맨 아래에 있는 "다음"(form_submit_button)과 높이를 맞춘다 -
+   Streamlit의 컬럼은 같은 행에서 높이가 늘어나므로(stretch) 가능하다. */
+.st-key-fx_ocr_next button[data-testid="stBaseButton-primaryFormSubmit"],
+.st-key-fx_ocr_prev button[data-testid="stBaseButton-secondary"] {
+  background: var(--brand) !important; border-color: var(--brand) !important; color: white !important;
+}
+.st-key-fx_ocr_next button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+.st-key-fx_ocr_prev button[data-testid="stBaseButton-secondary"]:hover:not(:disabled) {
+  background: var(--brand-mid) !important; border-color: var(--brand-mid) !important; color: white !important;
+}
+.st-key-fx_ocr_prev { margin-top: auto; }
+/* "다음"은 폼 안에서 자연스럽게 왼쪽에 붙으므로, 컨테이너를 폭 전체로
+   펼친 뒤 그 안에서 오른쪽 끝으로 밀어 카드 우측 끝에 맞춘다(법령 화면의
+   fx_reg_next와 동일한 방식 - 버튼 자체 크기는 그대로 유지). */
+.st-key-fx_ocr_next {
+  width: 100% !important; display: flex !important; justify-content: flex-end !important;
+}
+.st-key-fx_ocr_next > div { width: auto !important; }
+
+/* 법령·필요서류 화면의 "다음" - 둘 다 type="primary"라 색은 이미 기본
+   규칙(var(--brand))으로 통일되어 있고, 버튼 자체 크기는 그대로 두고
+   wrapper만 오른쪽 끝에 붙여서 카드 우측 끝에 맞춘다("이전"은 기본
+   정렬이 이미 왼쪽 끝이라 손댈 필요 없음). */
+.st-key-fx_reg_next {
+  width: 100% !important; display: flex !important; justify-content: flex-end !important;
+}
+.st-key-fx_reg_next [data-testid="stButton"] { width: auto !important; }
+
+/* SWIFT 조회 화면의 이전/다음도 동일한 방식(버튼 크기 유지 + 우측 정렬). */
+.st-key-fx_swift_next {
+  width: 100% !important; display: flex !important; justify-content: flex-end !important;
+}
+.st-key-fx_swift_next [data-testid="stButton"] { width: auto !important; }
 
 /* 비활성 버튼: Streamlit이 disabled 상태에서는 primary도 secondary 스타일로
    내려버려서, primary/secondary 규칙과 무관하게 항상 회색으로 보이도록
@@ -89,19 +145,30 @@ section[data-testid="stSidebar"] [data-testid="stButton"] button p { font-size: 
   color: #a3adbd !important; cursor: not-allowed; font-weight: 600;
 }
 
-/* 입력 요소 (포커스 시 기본 하늘색 테두리 대신 브랜드 그린) */
+/* 입력 요소 (포커스 시 기본 하늘색 테두리 대신 브랜드 그린).
+   Streamlit 기본 배경(#F0F2F6 회색)은 입력 가능한 필드도 비활성처럼
+   보이게 해서, 수정 가능하다는 걸 분명히 하려고 흰 배경으로 덮어쓴다.
+   실제로 disabled=True인 필드(예: 거래 문맥 분석 화면의 원문 참고용
+   텍스트)는 아래 :disabled 규칙에서 다시 회색으로 되돌려 구분한다. */
 [data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea,
 [data-testid="stNumberInput"] input {
   border-radius: 7px !important; border: 1px solid #ced7e4 !important;
+  background: white !important; color: var(--ink) !important;
 }
 [data-testid="stTextInput"]:focus-within input, [data-testid="stTextArea"]:focus-within textarea,
 [data-testid="stNumberInput"]:focus-within input {
   border-color: var(--brand) !important; box-shadow: 0 0 0 1px var(--brand) !important;
 }
-[data-testid="stSelectbox"] > div > div { border-radius: 7px !important; border: 1px solid #ced7e4 !important; }
+[data-testid="stTextInput"] input:disabled, [data-testid="stTextArea"] textarea:disabled,
+[data-testid="stNumberInput"] input:disabled {
+  background: #eef1f5 !important; color: #8b93a3 !important;
+  -webkit-text-fill-color: #8b93a3 !important; opacity: 1 !important;
+}
+[data-testid="stSelectbox"] > div > div { border-radius: 7px !important; border: 1px solid #ced7e4 !important; background: white !important; }
 [data-testid="stSelectbox"]:focus-within > div > div {
   border-color: var(--brand) !important; box-shadow: 0 0 0 1px var(--brand) !important;
 }
+[data-testid="stSelectbox"] div[aria-disabled="true"] { background: #eef1f5 !important; }
 
 /* 체크박스/라디오(필요서류 체크, 사유코드 선택 등) 기본 하늘색 대신 브랜드 그린 */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--brand) !important; }
@@ -120,8 +187,9 @@ a[href^="#"] { color: var(--brand) !important; }
 }
 [data-testid="stAlertContentInfo"] {
   background: var(--brand-light) !important; color: var(--brand-light-text) !important;
+  font-size: 12px !important;
 }
-[data-testid="stAlertContentInfo"] * { color: var(--brand-light-text) !important; }
+[data-testid="stAlertContentInfo"] * { color: var(--brand-light-text) !important; font-size: 12px !important; }
 
 /* 메트릭 */
 [data-testid="stMetric"] { background: #f7f9fc; border-radius: 8px; padding: 10px 14px; }
@@ -158,8 +226,12 @@ a[href^="#"] { color: var(--brand) !important; }
 .fx-page-title{font-size:25px;margin:0;color:var(--ink);}
 
 /* AI 참고정보 안내 배너 */
-.fx-notice{display:flex;gap:14px;align-items:center;background:var(--brand-light);border:1px solid var(--brand-light-border);color:var(--brand-light-text);padding:12px 16px;border-radius:8px;font-size:12px;margin:18px 0;}
+.fx-notice{display:flex;gap:14px;align-items:center;background:var(--brand-light);border:1px solid var(--brand-light-border);color:var(--brand-light-text);padding:12px 16px;border-radius:8px;font-size:16px;margin:18px 0;}
 .fx-notice b{color:var(--brand-dark);}
+/* st.info() 박스와 똑같은 원형 테두리 정보 아이콘(Material Symbols Rounded
+   폰트의 "info" 리거처)을 그대로 재사용해 아이콘 스타일을 통일한다 -
+   Streamlit이 이미 이 폰트를 전역으로 로드해두므로 폰트만 지정하면 된다. */
+.fx-notice-icon{font-family:"Material Symbols Rounded";font-size:20px;line-height:1;flex-shrink:0;}
 </style>
 """
 
@@ -170,6 +242,7 @@ _STEP_HEADERS: dict[int, tuple[str, str]] = {
     4: ("법령 · 필요서류", "관련 법령 및 필요서류 확인"),
     5: ("SWIFT 조회", "수취은행 SWIFT · 제재 조회"),
     6: ("최종 처리 요약", "외환거래 처리 요약"),
+    7: ("처리 로그", "처리 완료 거래 이력"),
 }
 
 
@@ -198,7 +271,7 @@ def render_page_header(step: int) -> None:
 
 def render_notice() -> None:
     st.markdown(
-        '<div class="fx-notice"><span>ℹ</span><div>'
+        '<div class="fx-notice"><span class="fx-notice-icon">info</span><div>'
         "<b>이 화면의 AI 분석/검색 결과는 은행원의 업무 참고 정보입니다.</b><br>"
         "법률적 최종 판단과 송금 승인 여부는 은행원이 직접 결정합니다."
         "</div></div>",
@@ -206,7 +279,9 @@ def render_notice() -> None:
     )
 
 
-def render_sidebar(steps: list[tuple[int, str]], current_step: int, mode_badges: list[tuple[str, str]]) -> None:
+def render_sidebar(
+    steps: list[tuple[int, str]], current_step: int, max_step_reached: int, mode_badges: list[tuple[str, str]]
+) -> None:
     with st.sidebar:
         st.markdown(
             '<div class="fx-brand"><div class="fx-brand-mark">FIXAR</div>'
@@ -233,21 +308,40 @@ def render_sidebar(steps: list[tuple[int, str]], current_step: int, mode_badges:
             unsafe_allow_html=True,
         )
 
-        # 이미 완료(방문)한 단계만 되돌아갈 수 있다. 아직 도달하지 못한 단계로
-        # 보내면 각 화면의 안전장치가 앞 단계로 되돌려버려 "눌렀는데 딴 데로
-        # 튕기는" 부자연스러운 경험이 되므로, 애초에 갈 수 없는 단계는
-        # 비활성으로 표시한다. 현재 위치("▶")도 눌러봐야 의미가 없으므로
-        # 비활성으로 둔다.
+        # 모든 단계를 자유롭게 오갈 수 있다. 아직 도달하지 못한 단계로 가면
+        # 그 화면이 이전 단계 데이터가 없는 채로(빈 서식) 렌더링한다 - 예전엔
+        # 안전장치가 앞 단계로 강제로 되돌려버려 "눌렀는데 딴 데로 튕기는"
+        # 경험이라 막아뒀었지만, 실제로는 은행원이 정보를 미리 알고 있어
+        # 특정 단계를 먼저 확인/입력하고 싶은 경우가 많아 각 화면 쪽의
+        # 안전장치를 제거하고 이동 자체는 항상 허용하는 쪽으로 바꿨다.
+        # 현재 위치("▶")만 눌러봐야 의미가 없으므로 비활성으로 둔다.
+        #
+        # "✅ 완료" 표시는 current_step(지금 보고 있는 화면 번호)이 아니라
+        # max_step_reached(각 화면의 실제 제출/확정 액션을 거쳐 도달한 가장
+        # 마지막 단계) 기준으로 판단한다 - 사이드바로 번호만 옮겨 다닌
+        # 단계까지 완료로 잘못 표시되는 걸 막기 위함이다.
         for num, label in steps:
+            if num == 7:
+                # 처리 로그는 ①~⑥ 마법사 흐름과 별개인 조회 화면이라
+                # 시각적으로도 구분되도록 구분선을 넣는다.
+                st.divider()
             with st.container(key=f"fx_nav_{num}"):
-                if num < current_step:
-                    if st.button(f"✅  {label}", key=f"fx_navbtn_{num}", use_container_width=True):
-                        st.session_state.step = num
-                        st.rerun()
+                if num < max_step_reached and num != current_step:
+                    btn_label = f"✅  {label}"
                 elif num == current_step:
-                    st.button(f"▶  {label}", key=f"fx_navbtn_{num}", use_container_width=True, disabled=True)
+                    btn_label = f"▶  {label}"
+                elif num == 7:
+                    # 처리 로그(⑦)는 "다음"으로 순서대로 도달하는 마법사
+                    # 단계가 아니라 언제든 들어가 조회하는 별도 화면이라
+                    # 번호를 안 붙인다.
+                    btn_label = label
                 else:
-                    st.button(f"{num}. {label}", key=f"fx_navbtn_{num}", use_container_width=True, disabled=True)
+                    btn_label = f"{num}. {label}"
+                if st.button(
+                    btn_label, key=f"fx_navbtn_{num}", use_container_width=True, disabled=(num == current_step)
+                ):
+                    st.session_state.step = num
+                    st.rerun()
 
         rows = "".join(f'<div class="fx-vc-row"><span>{k}</span><b>{v}</b></div>' for k, v in mode_badges)
         st.markdown(

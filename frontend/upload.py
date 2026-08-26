@@ -76,4 +76,5 @@ def render() -> None:
         st.session_state.customer_profile = result.customer_profile.model_copy()
         st.session_state.transaction_request = result.transaction_request.model_copy()
         st.session_state.step = 2
+        st.session_state.max_step_reached = max(st.session_state.max_step_reached, 2)
         st.rerun()

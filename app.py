@@ -1,7 +1,8 @@
 """FIXAR(ForeIgn eXchange AI for RegTech) - Streamlit 진입점 (섹션 25).
 
 은행원 업무 화면을 Wizard 방식(① 업로드 → ② OCR 확인 → ③ 거래 문맥 분석 →
-④ 법령/필요서류 → ⑤ SWIFT 조회 → ⑥ 최종 처리 요약)으로 구성한다.
+④ 법령/필요서류 → ⑤ SWIFT 조회 → ⑥ 최종 처리 요약)으로 구성하고,
+⑦ 처리 로그에서 완료된 거래 이력을 조회한다.
 
 이 시스템은 은행원의 업무를 지원하는 도구이며, AI가 법률적 최종 판단이나
 실제 송금 승인 여부를 자동으로 결정하지 않는다.
@@ -13,7 +14,16 @@ import streamlit as st
 
 from config.settings import get_settings
 from database.connection import init_db
-from frontend import ocr_result, regulation, summary, swift, theme, transaction_analysis, upload
+from frontend import (
+    ocr_result,
+    processing_log,
+    regulation,
+    summary,
+    swift,
+    theme,
+    transaction_analysis,
+    upload,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -25,6 +35,7 @@ STEPS: list[tuple[int, str]] = [
     (4, "법령 · 필요서류"),
     (5, "SWIFT 조회"),
     (6, "최종 처리 요약"),
+    (7, "처리 로그"),
 ]
 
 _STEP_RENDERERS = {
@@ -34,6 +45,7 @@ _STEP_RENDERERS = {
     4: regulation.render,
     5: swift.render,
     6: summary.render,
+    7: processing_log.render,
 }
 
 _MODE_LABELS = {
@@ -78,6 +90,11 @@ def _rag_mode_label(rag_mode: str, llm_mode: str, embed_model: str) -> str:
 def _init_state() -> None:
     defaults = {
         "step": 1,
+        # 사이드바에서 실제로 완료(제출/확정)한 가장 마지막 단계 번호. 사이드바
+        # 목차를 눌러 자유롭게 이동해도 이 값은 안 바뀌고, 각 화면의 "다음"류
+        # 액션이 실제로 성공했을 때만 갱신된다 - "✅ 완료" 표시가 단순히
+        # 지금 보고 있는 단계보다 번호가 작다는 이유만으로 뜨지 않게 하기 위함.
+        "max_step_reached": 1,
         "uploaded_file_path": None,
         "ocr_result": None,
         "customer_profile": None,
@@ -119,7 +136,7 @@ def main() -> None:
         ("OCR", _model_mode_label(settings.ocr_mode, settings.ollama_vision_model)),
         ("RAG", _rag_mode_label(settings.rag_mode, settings.llm_mode, settings.ollama_embed_model)),
     ]
-    theme.render_sidebar(STEPS, st.session_state.step, mode_badges)
+    theme.render_sidebar(STEPS, st.session_state.step, st.session_state.max_step_reached, mode_badges)
 
     theme.render_page_header(st.session_state.step)
     theme.render_notice()
