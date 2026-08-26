@@ -21,9 +21,12 @@ CATEGORIES``/``_MIDDLE_CATEGORIES``, 4개 대분류 x 5개 중분류 x 5개
 
 거래외국환은행 지정 상태(``designated_bank_status``)는 실제 "거래외국환은행
 지정제도"를 반영해 3단계로 나눈다 - 당행 지정(SELF, 70%) / 타행 지정(OTHER,
-20%) / 미지정(NONE, 10%). 기존지정목적 코드는 SELF·OTHER(지정이 있는
-경우)에만 배정하고, NONE(지정 자체가 없는 경우)에는 비워둔다 - 지정이
-없는데 지정목적 코드만 있는 건 앞뒤가 안 맞기 때문이다.
+20%) / 미지정(NONE, 10%). 기존지정목적 코드는 **SELF인 경우에만** 배정하고,
+OTHER·NONE에는 비워둔다 - 이 마스터는 "당행이 보유한" 고객 정보를 흉내낸
+것이라, 고객이 타행을 지정거래은행으로 등록했다면 그 지정목적은 타행에
+등록된 정보이지 당행이 알 수 있는 정보가 아니다(OTHER인데 지정목적이
+채워져 있으면 당행이 타행 내부 정보를 알고 있는 것처럼 보여 앞뒤가 안
+맞는다).
 """
 
 from __future__ import annotations
@@ -177,16 +180,17 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
                 return name_ko
 
     # 기존지정목적 100가지 코드 중 고정 데모 고객이 이미 쓴 걸 빼고 나머지를
-    # 섞어서, 지정 상태가 SELF/OTHER인 고객에게만 하나씩 순서대로 나눠준다
-    # (NONE인 고객은 지정 자체가 없으니 코드도 비워둔다) - 코드가 99개 있고
-    # 실제 배정 대상은 그보다 적으므로(NONE 비율만큼 빠짐) 모자랄 일은 없다.
+    # 섞어서, 지정 상태가 SELF인 고객에게만 하나씩 순서대로 나눠준다(OTHER/
+    # NONE인 고객은 당행이 알 수 있는 지정목적이 없으니 코드도 비워둔다) -
+    # 코드가 99개 있고 실제 배정 대상(SELF, 약 70%)은 그보다 훨씬 적으므로
+    # 모자랄 일은 없다.
     used_purpose_codes = {c["designated_purpose"] for c in _FIXED_DEMO_CUSTOMERS}
     remaining_purpose_codes = [c for c in _all_designated_purpose_codes() if c not in used_purpose_codes]
     rng.shuffle(remaining_purpose_codes)
     purpose_code_iter = iter(remaining_purpose_codes)
 
     def _purpose_code_for(bank_status: str) -> str:
-        return next(purpose_code_iter) if bank_status != "NONE" else ""
+        return next(purpose_code_iter) if bank_status == "SELF" else ""
 
     for _ in range(n_individual):
         name_ko, name_eng = _unique_individual_name()
