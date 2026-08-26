@@ -117,6 +117,7 @@ def _init_state() -> None:
         "regulation_matches": [],
         "regulation_matches_for_code": None,
         "regulation_embedding_backend": None,
+        "payment_procedure_citations": None,
         "required_documents": None,
         "required_documents_for_code": None,
         "swift_result": None,
