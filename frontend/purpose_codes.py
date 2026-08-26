@@ -33,7 +33,7 @@ def _load_purpose_codes() -> list[dict]:
 def render() -> None:
     theme.widen_main_container()
     with st.container(border=True, key="fx_card_purpose_codes"):
-        theme.section_title("🏷️", "지정목적코드", "⑧ 고객 데이터의 \"기존지정목적\" 코드 체계(🧪 시연용 임의 정의) 전체를 조회합니다.")
+        theme.section_title("🏷️", "지정목적코드", "고객 데이터의 \"기존지정목적\" 코드 체계(🧪 시연용 임의 정의) 전체를 조회합니다.")
 
         records = _load_purpose_codes()
         df = pd.DataFrame.from_records(records)[_COLUMNS]
