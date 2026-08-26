@@ -39,7 +39,7 @@ def _load_reason_codes() -> list[dict]:
 def render() -> None:
     theme.widen_main_container()
     with st.container(border=True, key="fx_card_reason_codes"):
-        theme.section_title("📖", "사유코드", "③ 거래 문맥 분석에서 후보로 쓰이는 사유코드 마스터를 조회합니다.")
+        theme.section_title("📖", "사유코드", "거래 문맥 분석에서 후보로 쓰이는 사유코드 마스터를 조회합니다.")
 
         records = _load_reason_codes()
 
