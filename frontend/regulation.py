@@ -86,6 +86,14 @@ def render() -> None:
             if st.session_state.get("required_documents_for_code") != reason_code.code:
                 st.session_state.required_documents = None
 
+    # 아래 "필요서류 체크 = 다음 버튼 게이팅" 조건에 쓰인다. 지급 절차
+    # 판정에서 은행원이 "무증빙"을 선택하면(제4-3조 예외 적용) 애초에
+    # 증빙서류 자체가 필요 없는 거래이므로, 사유코드의 필요서류 체크를
+    # 강제하지 않는다 - True(증빙)를 기본값으로 둬 사유코드가 없거나
+    # 지급 절차 판정 섹션이 아직 렌더링되지 않은 경우에는 기존과 동일하게
+    # 체크를 요구한다.
+    is_documented = True
+
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
 
@@ -224,6 +232,13 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 이 사유코드에 필요한 서류 목록이 여기에 표시됩니다.")
             else:
+                if not is_documented:
+                    st.caption(
+                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조 예외에 "
+                        "해당하는 거래는 증빙서류 없이 처리할 수 있으므로, 아래 체크는 "
+                        "참고용이며 전부 체크하지 않아도 다음 단계로 진행할 수 있습니다."
+                    )
+
                 if st.session_state.required_documents is None:
                     st.session_state.required_documents = build_required_documents_result(reason_code)
                     st.session_state.required_documents_for_code = reason_code.code
@@ -237,7 +252,7 @@ def render() -> None:
                 required.items = updated_items
 
                 all_checked = all(item.checked for item in updated_items)
-                if updated_items and not all_checked:
+                if updated_items and not all_checked and is_documented:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
 
         with col_law:
@@ -267,8 +282,12 @@ def render() -> None:
                             "실제 업무에는 최신 법령 원문을 확인하세요."
                         )
 
+        # 무증빙(제4-3조 예외)을 선택했으면 애초에 증빙서류가 필요 없는
+        # 거래이므로, 사유코드의 필요서류 체크는 게이팅 조건에서 뺀다.
+        require_doc_check = reason_code is not None and is_documented
+
         st.divider()
-        if reason_code is not None and not all_checked:
+        if require_doc_check and not all_checked:
             st.caption("⚠️ 필요서류를 모두 체크해야 다음 단계로 진행할 수 있습니다.")
 
         foot_left, foot_right = st.columns([1.08, 0.92])
@@ -279,7 +298,7 @@ def render() -> None:
             # CSS로 이 버튼의 wrapper만 오른쪽 끝에 붙인다.
             next_clicked = st.button(
                 "다음", type="primary", key="fx_reg_next",
-                disabled=(reason_code is not None and not all_checked),
+                disabled=(require_doc_check and not all_checked),
             )
 
     if next_clicked:
