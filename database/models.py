@@ -11,12 +11,13 @@ customer_profile, transaction_request, system_lookup_data 는 실제 업무
 from __future__ import annotations
 
 import enum
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     Enum as SAEnum,
     ForeignKey,
@@ -90,6 +91,45 @@ class CustomerProfile(Base):
 
 
 # ---------------------------------------------------------------------------
+# registered_customer_master
+# ---------------------------------------------------------------------------
+
+
+class RegisteredCustomerMaster(Base):
+    """당행에 이미 등록되어 있는 고객 마스터 (Mock, ``data/registered_customers.csv`` 시딩).
+
+    위 ``CustomerProfile``(신청서를 낼 때마다 새로 생기는 레코드)과 달리
+    이 테이블은 은행이 사전에 보유한 고정 데이터다. ②단계에서 거래정보를
+    확정할 때 ``identification_no``로 이 테이블을 조회해 신용도/송금한도를
+    참고 정보로 보여준다(``services/system_lookup``). 신청서의 고객이
+    항상 여기 있는 건 아니다 - 없으면 당행 미등록/신규 고객으로 취급한다.
+    """
+
+    __tablename__ = "registered_customer_master"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    identification_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    name_ko: Mapped[str] = mapped_column(String(100))
+    name_eng: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    customer_type: Mapped[CustomerType] = mapped_column(SAEnum(CustomerType))
+    residence_status: Mapped[ResidenceStatus] = mapped_column(SAEnum(ResidenceStatus))
+
+    credit_rating: Mapped[int] = mapped_column()
+    annual_remittance_limit_usd: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    annual_accumulated_usd: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    # 거래외국환은행 지정 상태 - "SELF"(당행 지정) / "OTHER"(타행 지정) /
+    # "NONE"(미지정) 3단계 (utils/labels.py의 DESIGNATED_BANK_STATUS_LABELS).
+    # is_bank_designated(레거시 불리언 컬럼)는 이전 스키마와의 호환을 위해
+    # 남겨두고 저장 시점에 designated_bank_status로부터 자동 계산한다 -
+    # 화면/서비스 로직에서는 더 이상 직접 읽지 않는다.
+    designated_bank_status: Mapped[str] = mapped_column(String(10), default="NONE")
+    is_bank_designated: Mapped[bool] = mapped_column(Boolean, default=False)
+    designated_purpose: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    is_delinquent_borrower: Mapped[bool] = mapped_column(Boolean, default=False)
+    registered_since: Mapped[date] = mapped_column(Date)
+
+
+# ---------------------------------------------------------------------------
 # system_lookup_data
 # ---------------------------------------------------------------------------
 
@@ -108,6 +148,10 @@ class SystemLookupData(Base):
     )
 
     annual_accumulated_usd: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    # RegisteredCustomerMaster.designated_bank_status와 동일한 3단계값
+    # ("SELF"/"OTHER"/"NONE"). is_bank_designated는 레거시 호환용으로 남겨두고
+    # 저장 시점에 자동 계산한다.
+    designated_bank_status: Mapped[str] = mapped_column(String(10), default="NONE")
     is_bank_designated: Mapped[bool] = mapped_column(Boolean, default=False)
     designated_purpose: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_delinquent_borrower: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -150,6 +194,12 @@ class TransactionRequest(Base):
 
     # 필요서류 체크 상태: {"부동산 매매계약서": true, "자금 증빙서류": false, ...}
     required_documents_checked: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # 은행원이 ②단계에서 OCR 원본 인식값을 고쳐 확정한 필드만 기록한다:
+    # {"고객명(한글)": {"ocr": "최기영", "confirmed": "최기영2"}, ...}. OCR을
+    # 거치지 않고 처음부터 직접 입력한 경우(빈 서식)나 고친 필드가 없으면
+    # null. 처리 로그(⑦)에서 OCR 정확도 참고용으로 보여준다.
+    ocr_corrections: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(

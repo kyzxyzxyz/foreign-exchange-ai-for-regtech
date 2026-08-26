@@ -15,6 +15,7 @@ from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
+from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -33,6 +34,7 @@ def render() -> None:
     reason_code = st.session_state.confirmed_reason_code
     analysis = st.session_state.analysis
     transaction = st.session_state.transaction_request
+    system_lookup = st.session_state.system_lookup
 
     # 이 화면의 법령 검색/필요서류는 확정된 사유코드를 기준으로 만들어지므로,
     # 사유코드가 없으면(③단계를 건너뛰고 바로 온 경우) 검색 자체를 실행하지
@@ -74,6 +76,52 @@ def render() -> None:
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
+
+        # ②단계 거래정보 확정 시 이미 조회해둔 system_lookup(당행 등록
+        # 고객 마스터 또는 미등록 시 해시 Mock)을 그대로 재사용한다 - DB를
+        # 다시 조회하지 않는다. 필요서류 판단 시 "이 고객이 이 목적으로
+        # 이미 지정거래은행 등록이 돼 있는지" 참고하라는 의도.
+        if system_lookup is not None:
+            st.markdown("##### 🔎 시스템 조회 정보")
+            with st.container(border=True, key="fx_card_reg_lookup"):
+                st.caption(
+                    "실제 금융결제원/신용정보원/은행 Core DB 연동이 아닌 프로토타입 시연용 "
+                    "Mock 데이터입니다(당행 등록 고객 마스터 100건 또는 식별정보 해시 기반). "
+                    "실제 신용/제재 조회 결과가 아니므로 업무 판단 근거로 사용하지 마세요."
+                )
+
+                # getattr로 읽는 이유는 transaction_analysis.py와 동일 -
+                # 세션에 남은 옛 system_lookup 객체가 새 필드를 아직 갖고
+                # 있지 않을 수 있어 방어적으로 접근한다.
+                is_registered = getattr(system_lookup, "is_registered_customer", False)
+                if is_registered:
+                    st.caption("✅ 당행 등록 고객입니다.")
+                else:
+                    st.caption("🆕 당행 등록 고객 마스터에서 조회되지 않는 고객입니다(미등록/신규).")
+
+                accumulated = system_lookup.annual_accumulated_usd
+                limit = getattr(system_lookup, "annual_remittance_limit_usd", None)
+                remaining = (limit - accumulated) if limit else None
+
+                r1, r2, r3 = st.columns(3)
+                r1.metric("연간한도(USD)", f"{limit:,.0f}" if limit else "-")
+                r2.metric("연간누계액(USD)", f"{accumulated:,.0f}")
+                r3.metric("잔여한도액(USD)", f"{remaining:,.0f}" if remaining is not None else "-")
+                if remaining is not None and remaining < 0:
+                    st.warning("🧪 Mock 데이터 기준 연간 송금 한도를 초과했습니다.")
+
+                bank_status = getattr(system_lookup, "designated_bank_status", "NONE")
+
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("지정거래은행", label(DESIGNATED_BANK_STATUS_LABELS, bank_status))
+                c2.metric("기존지정목적", system_lookup.designated_purpose or "-")
+                c3.metric("신용등급", getattr(system_lookup, "credit_rating", None) or "-")
+                c4.metric("체납여부", "⚠️ 해당" if system_lookup.is_delinquent_borrower else "해당없음")
+                if bank_status == "OTHER":
+                    st.warning(
+                        "⚠️ 타행이 지정거래은행입니다 - 당행에서 이 거래를 처리하려면 "
+                        "지정거래외국환은행 변경 절차가 필요할 수 있습니다."
+                    )
 
         if reason_code is None:
             st.info("아직 확인된 사유코드가 없습니다. 아래는 빈 상태로 표시되며, ③단계에서 사유코드를 확인하면 관련 법령/필요서류가 채워집니다.")
@@ -123,8 +171,7 @@ def render() -> None:
                 else:
                     for idx, m in enumerate(matches):
                         badge = " · 🧪 샘플 데이터" if m.is_sample else ""
-                        with st.container(border=True, key=f"fx_card_reg_match_{idx}"):
-                            st.markdown(f"**{m.law_name}** {m.article or ''}{badge}")
+                        with st.expander(f"{m.law_name} {m.article or ''}{badge}", expanded=False):
                             st.write(m.content)
                             page_info = f", p.{m.page_number}" if m.page_number else ""
                             st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")

@@ -144,7 +144,7 @@ def render() -> None:
                     saved = True
         if saved:
             st.session_state.max_step_reached = max(st.session_state.max_step_reached, 7)
-            st.success("거래 처리가 완료 처리되었습니다. ⑦ 처리 로그에서 확인할 수 있습니다.")
+            st.success("거래 처리가 완료 처리되었습니다. 처리 로그에서 확인할 수 있습니다.")
         else:
             st.error("거래정보를 찾지 못해 완료 처리하지 못했습니다. ②단계에서 거래정보를 다시 확정해주세요.")
 

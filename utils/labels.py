@@ -14,6 +14,11 @@ RESIDENCE_STATUS_LABELS = {
     "FOREIGN_RESIDENT": "외국인거주자",
 }
 RECIPIENT_TYPE_LABELS = {"INDIVIDUAL": "개인", "CORPORATE": "법인"}
+# 거래외국환은행 지정 상태 - 외국환거래규정상 "거래외국환은행 지정제도"를
+# 반영한 3단계다. SELF(당행 지정)만 당행에서 바로 처리 가능하고, OTHER(타행
+# 지정)는 지정거래외국환은행 변경 절차가 필요할 수 있으며, NONE(미지정)은
+# 이 거래를 계기로 당행을 신규 지정할 수 있다.
+DESIGNATED_BANK_STATUS_LABELS = {"SELF": "당행", "OTHER": "타행", "NONE": "없음"}
 
 
 def label(mapping: dict[str, str], value: object) -> str:
