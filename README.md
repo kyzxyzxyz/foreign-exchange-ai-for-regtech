@@ -101,7 +101,7 @@ pip install -r requirements.txt
 
 copy .env.example .env         # Windows (또는 cp .env.example .env)
 
-python -m database.seed        # 사유코드 100건 + SWIFT 마스터 데이터 적재
+python -m database.seed        # 사유코드 100건 + SWIFT 마스터 + 등록 고객 마스터 100건 적재
 
 streamlit run app.py
 ```
@@ -283,32 +283,49 @@ python -m database.seed --reset    # 기존 데이터를 지우고 CSV로 다시
 `data/generate_reason_codes.py` 로 생성된 약 100건의 테스트용 사유코드입니다
 (실제 은행 사유코드 체계가 아닌 프로토타입 시연용 데이터입니다).
 
-`data/swift_sanction_master.csv`(총 109,037건)는 두 부분으로 구성됩니다.
+`data/swift_sanction_master.csv`(총 29건)는 데모 시나리오용으로 직접
+작성한 수기 큐레이션 데이터입니다 - 정상 은행 23건과 제재 은행 6건
+(러시아 2·이란 2·북한·쿠바, OFAC/UN 제재 케이스)이 예상 소요시간·처리
+유의사항까지 채워져 있습니다. `services/ocr/mock_ocr.py` 데모 시나리오,
+`tests/test_swift.py`, `tests/test_integration_flow.py`가 이 데이터를
+사용합니다.
 
-- **수기 큐레이션 29건** (파일 상단): 데모 시나리오용으로 직접 작성한
-  데이터로, 정상 은행 23건과 제재 은행 6건(러시아 2·이란 2·북한·쿠바,
-  OFAC/UN 제재 케이스)이 예상 소요시간·처리 유의사항까지 채워져 있습니다.
-  `services/ocr/mock_ocr.py` 데모 시나리오, `tests/test_swift.py`,
-  `tests/test_integration_flow.py`가 이 데이터를 사용합니다.
-- **외부 SWIFT/BIC 데이터 109,008건** (파일 나머지): 공개 저장소
-  [`maranemil/swift-bic-codes-allinone`](https://github.com/maranemil/swift-bic-codes-allinone)의
-  `AllCountries_v1` 데이터(232개국)를 가져와, BIC 코드에서 직접 국가코드를
-  재계산하고(원본 CSV의 국가 컬럼은 스크래핑 오류로 신뢰할 수 없어 사용하지
-  않음 - 전체 행의 약 37%에서 국가 컬럼이 실제 코드가 가리키는 국가와
-  달랐음) 코드 기준 중복 2.5만여 건을 제거해 적재했습니다. **이 부분은
-  은행명/국가만 채워져 있고 `is_sanctioned`는 전부 `false`,
-  `estimated_days`/`handling_note`는 비어 있습니다 - 실제 제재 여부를
-  스크리닝한 데이터가 아니므로 제재 판단 근거로 쓰면 안 됩니다.** 예를
-  들어 러시아(RU) 은행만 2,691건, 이란(IR) 330건이 이 안에 섞여 있지만
-  전부 `is_sanctioned=false`로, 실제로 제재 대상인지 여부와 무관하게
-  일괄 "정상"으로 조회됩니다 - 큐레이션 6건(위 목록)을 정확히 조회할 때만
-  제재 경고가 뜹니다. 원본 저장소는 출처가 명확한 라이선스 표기가 없고
-  스냅샷도 2019년 기준으로 오래되었으므로, 실제 은행 정보와 다를 수
-  있습니다(시연/조회 UX 확인용으로만 사용).
+> 한때는 공개 저장소([`maranemil/swift-bic-codes-allinone`](https://github.com/maranemil/swift-bic-codes-allinone))에서
+> 가져온 실제 SWIFT/BIC 데이터 109,008건을 은행명/국가 조회용으로 추가
+> 적재했었지만, `is_sanctioned`가 전부 `false`로만 채워져 있어 실제 제재
+> 여부와 무관하게 일괄 "정상"으로 조회되는 문제가 있었고(예: 러시아(RU)
+> 은행만 2,691건이 섞여 있었음), 출처 라이선스도 불명확하고 2019년
+> 스냅샷이라 오래되어 제거했습니다. 지금은 데모 시나리오와 정확히 맞는
+> 수기 큐레이션 29건만 남아있습니다.
 
 8자리 BIC로 조회하면(Branch Code 미포함) `services/swift/service.py`가
 한 은행의 여러 지점 중 관례상 본점을 뜻하는 `XXX` Branch Code를 우선
 매칭하고, 없으면 등재된 지점 중 하나로 폴백합니다.
+
+`data/registered_customers.csv`(총 100건, `data/generate_registered_
+customers.py`로 생성)는 **당행에 이미 등록되어 있는 고객 마스터** Mock
+데이터입니다. 신청서 OCR로 매번 새로 생기는 `customer_profile`(거래
+이력)과는 완전히 별개로, 은행이 사전에 보유한 고정 고객 목록을 흉내낸
+것입니다. ②단계에서 거래정보를 확정하면 `services/system_lookup`이
+신청서의 식별번호로 이 마스터를 먼저 조회합니다 - 있으면 그 고객의
+신용등급(1~10)·연간 송금한도(USD)를 그대로 쓰고, 없으면(당행 미등록/
+신규 고객) 신용등급/한도는 비운 채 나머지 항목(거래외국환은행 지정 등)만
+식별정보를 해시한 결정론적 Mock 값으로 채웁니다. ⑧ 고객 데이터 화면에서
+전체 100건을 조회할 수 있습니다(식별번호는 마스킹 표시).
+
+거래외국환은행 지정(`designated_bank_status`)은 단순 Y/N이 아니라 실제
+"거래외국환은행 지정제도"를 반영해 **당행(SELF) 70% · 타행(OTHER) 20% ·
+미지정(NONE) 10%** 3단계로 Mock 배정했습니다. 미지정 고객은 지정 자체가
+없으므로 기존지정목적 코드도 비워둡니다. ④ 법령·필요서류 화면에서 타행
+지정 고객을 조회하면 "지정거래외국환은행 변경 절차가 필요할 수 있습니다"
+경고가 함께 뜹니다. 기존지정목적 3자리 코드 체계(대분류/중분류/소분류,
+`services/designated_purpose_codes.py`)는 실제 외국환거래 목적코드가
+아니라 이 프로젝트에서 임의로 만든 것이며, ⑩ 지정목적코드 화면에서 전체
+100가지 조합을 조회할 수 있습니다.
+
+③ 거래 문맥 분석에서 후보로 추천되는 사유코드 마스터(`ReasonCode`, DB
+`reason_codes` 테이블) 전체는 ⑨ 사유코드 화면에서 검색해 조회할 수
+있습니다.
 
 사유코드/RAG의 Vector 인덱스(Chroma, `data/chroma/`)는 화면에서 검색이 처음
 호출될 때 자동으로 생성됩니다. DB를 재적재한 뒤에는 아래로 강제 재색인할 수
@@ -368,12 +385,16 @@ services/
   reason_code/              # 사유코드 Vector Search
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
+  designated_purpose_codes.py  # 기존지정목적 3자리 코드 체계 (대분류/중분류/소분류, 시연용 임의 정의)
 data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스, 참고용 실제 서식(forms/)
 static/fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.toml의 [[theme.fontFaces]]가 참조
 frontend/                   # [팀 담당: 프론트엔드] Streamlit 화면
   theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
   processing_log.py         # ⑦ 처리 로그 - COMPLETED 처리된 거래를 DB에서 조회(마법사 순번 아님)
+  customer_data.py          # ⑧ 고객 데이터 - 당행 등록 고객 마스터 100건 조회(마법사 순번 아님)
+  reason_codes.py           # ⑨ 사유코드 - 사유코드 마스터 100건 조회(마법사 순번 아님)
+  purpose_codes.py          # ⑩ 지정목적코드 - 기존지정목적 코드 100가지 조회(마법사 순번 아님)
 tests/                      # pytest
 ```
 
@@ -388,7 +409,7 @@ tests/                      # pytest
 
 ## 6. 화면 흐름의 은행원 확인 장치
 
-- **사이드바 자유 이동**: ①~⑦ 어느 단계든 사이드바에서 바로 클릭해 이동할
+- **사이드바 자유 이동**: ①~⑥ 마법사와 ⑦~⑩ 조회 화면 어느 단계든 사이드바에서 바로 클릭해 이동할
   수 있습니다 - 이전엔 아직 도달하지 못한 단계로 가면 안전장치가 앞 단계로
   강제로 되돌려버렸지만, 은행원이 정보를 미리 알고 있어 특정 단계를 먼저
   확인/입력하고 싶은 경우가 많아 이동 자체는 항상 허용하도록 바꿨습니다.
@@ -424,6 +445,9 @@ tests/                      # pytest
   시작"을 눌러도 DB 기록이라 사라지지 않습니다. 다만 SWIFT 제재 조회
   결과처럼 세션에만 있고 DB 컬럼이 없는 일부 정보는 로그에 포함되지
   않습니다.
+- **⑧~⑩ 조회 화면**: 고객 데이터/사유코드/지정목적코드도 ⑦ 처리 로그와
+  같은 성격의 조회 전용 화면입니다(마법사 순번 아님, 사이드바에 번호 없이
+  표시). 각각 검색창으로 필터링할 수 있습니다.
 - **원본 신청서 PDF 미리보기**: ② OCR 결과 확인 화면에서 PDF를 업로드하면
   Vision OCR과 동일하게 `pypdfium2`로 1페이지를 이미지로 렌더링해
   보여줍니다(여러 페이지가 있어도 1페이지만).
@@ -459,10 +483,11 @@ tests/                      # pytest
   (Windows `cmd`/PowerShell에서는 `chcp 65001` 실행 권장).
 - Mock 모드의 경량 해시 임베딩은 실제 의미 기반 검색만큼 정교하지 않습니다.
   정확한 검색 품질 확인은 `LLM_MODE=live`(Ollama) 환경에서 확인하세요.
-- SWIFT 마스터 데이터 109,037건 중 실제 제재 스크리닝이 된 것은 수기
-  큐레이션 6건뿐입니다. 나머지 109,008건은 은행 식별 정보만 있고
-  `is_sanctioned`가 전부 `false`라 실제 제재 대상이어도 "정상"으로 조회될
-  수 있습니다. 자세한 내용은 "3. DB 초기화 / 재적재" 참고.
+- SWIFT 마스터 데이터는 데모 시나리오용 수기 큐레이션 29건(정상 23 ·
+  제재 6)만 있습니다. 그 외 실제 은행 BIC 코드는 등록되어 있지 않아
+  조회하면 "등록되지 않은 SWIFT Code"로 뜹니다 - 실제 은행 DB 조회를
+  대체하는 게 아니라 제재 조회 UX/로직 시연용입니다. 자세한 내용은
+  "3. DB 초기화 / 재적재" 참고.
 - **`fixar/` 가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면
   (`mv`/Finder 이름 변경) `fixar/bin/streamlit`, `pytest`, `pip` 등
   pip이 만든 실행 스크립트가 전부 깨집니다** - 이 스크립트들의 첫 줄

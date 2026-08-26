@@ -2,7 +2,8 @@
 
 은행원 업무 화면을 Wizard 방식(① 업로드 → ② OCR 확인 → ③ 거래 문맥 분석 →
 ④ 법령/필요서류 → ⑤ SWIFT 조회 → ⑥ 최종 처리 요약)으로 구성하고,
-⑦ 처리 로그에서 완료된 거래 이력을 조회한다.
+⑦ 처리 로그 / ⑧ 고객 데이터 / ⑨ 사유코드 / ⑩ 지정목적코드에서 DB에 쌓인
+이력과 각종 코드 마스터를 조회한다.
 
 이 시스템은 은행원의 업무를 지원하는 도구이며, AI가 법률적 최종 판단이나
 실제 송금 승인 여부를 자동으로 결정하지 않는다.
@@ -15,8 +16,11 @@ import streamlit as st
 from config.settings import get_settings
 from database.connection import init_db
 from frontend import (
+    customer_data,
     ocr_result,
     processing_log,
+    purpose_codes,
+    reason_codes,
     regulation,
     summary,
     swift,
@@ -36,6 +40,9 @@ STEPS: list[tuple[int, str]] = [
     (5, "SWIFT 조회"),
     (6, "최종 처리 요약"),
     (7, "처리 로그"),
+    (8, "고객 데이터"),
+    (9, "사유코드"),
+    (10, "지정목적코드"),
 ]
 
 _STEP_RENDERERS = {
@@ -46,6 +53,9 @@ _STEP_RENDERERS = {
     5: swift.render,
     6: summary.render,
     7: processing_log.render,
+    8: customer_data.render,
+    9: reason_codes.render,
+    10: purpose_codes.render,
 }
 
 _MODE_LABELS = {

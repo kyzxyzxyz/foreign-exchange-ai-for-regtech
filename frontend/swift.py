@@ -61,10 +61,21 @@ def render() -> None:
         # submit 버튼("조회")이 눌린 것으로 처리된다 - 폼 밖에 있는
         # "이전"/"다음" 버튼과는 무관하게 동작한다.
         with st.form("fx_swift_lookup_form"):
-            code = st.text_input("수취은행 SWIFT BIC", value=default_code or "")
+            st.caption("수취은행 SWIFT BIC")
+            with st.container(key="fx_swift_bic_row"):
+                col_input, col_btn = st.columns([4, 1])
+                with col_input:
+                    code = st.text_input(
+                        "수취은행 SWIFT BIC", value=default_code or "", label_visibility="collapsed"
+                    )
+                with col_btn:
+                    # 버튼 크기(이전/다음과 동일)는 그대로 두고, 입력창 열이
+                    # 남는 공간을 다 채우도록(flex-grow) CSS로 늘려서, 버튼
+                    # 바로 앞까지 입력창이 이어지고 버튼은 카드 우측 끝에
+                    # 딱 붙게 만든다(theme.py의 fx_swift_bic_row 규칙 참고).
+                    lookup_clicked = st.form_submit_button("조회", type="primary", key="fx_swift_lookup")
             if code and not is_valid_swift_bic_format(code):
                 st.caption("⚠️ 일반적인 SWIFT BIC 형식(8자리 또는 11자리)과 다릅니다. 입력값을 확인해주세요.")
-            lookup_clicked = st.form_submit_button("조회", type="primary")
 
         normalized_code = normalize_swift_bic(code)
 

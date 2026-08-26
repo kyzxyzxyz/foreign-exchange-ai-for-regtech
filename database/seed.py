@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import delete, insert, select
 
 from config.settings import get_settings
 from database.connection import get_session, init_db
-from database.models import ReasonCode, SwiftSanctionMaster
+from database.models import ReasonCode, RegisteredCustomerMaster, SwiftSanctionMaster
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -70,12 +71,14 @@ def seed_reason_codes(reset: bool = False) -> int:
 
 
 def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
-    """SWIFT 마스터 CSV를 적재한다.
+    """SWIFT 마스터 CSV(수기 큐레이션 29건)를 적재한다.
 
-    실제 SWIFT/BIC 데이터(``swift-bic-codes-allinone``, 2019년 스냅샷 기준
-    약 10만여 건, 국가 232개국)까지 포함해 건수가 크므로, ORM
-    ``session.add()`` 1건씩이 아니라 ``chunk_size`` 단위로 묶어
-    ``session.execute(insert(...), rows)`` 벌크 삽입한다.
+    한때는 공개 저장소(``swift-bic-codes-allinone``, 2019년 스냅샷 기준
+    약 10만여 건)를 함께 적재했지만 제재 스크리닝이 안 된 데이터라 제거했다
+    (README "3. DB 초기화 / 재적재" 참고). 지금은 건수가 적지만, 나중에
+    실제 데이터를 다시 붙일 가능성을 감안해 ORM ``session.add()`` 1건씩이
+    아니라 ``chunk_size`` 단위로 묶어 ``session.execute(insert(...), rows)``
+    벌크 삽입하는 방식은 그대로 유지한다.
     """
 
     settings = get_settings()
@@ -120,11 +123,58 @@ def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
         return count
 
 
+def seed_registered_customers(reset: bool = False) -> int:
+    """당행 등록 고객 마스터 CSV(``data/generate_registered_customers.py``로 생성)를 적재한다."""
+
+    settings = get_settings()
+    csv_path = Path(settings.data_dir) / "registered_customers.csv"
+    if not csv_path.exists():
+        logger.warning("등록 고객 마스터 CSV가 없습니다: %s", csv_path)
+        return 0
+
+    with get_session() as session:
+        if reset:
+            session.execute(delete(RegisteredCustomerMaster))
+        else:
+            existing = session.execute(select(RegisteredCustomerMaster.id).limit(1)).first()
+            if existing:
+                logger.info("registered_customer_master 테이블에 이미 데이터가 있어 건너뜁니다.")
+                return 0
+
+        count = 0
+        with csv_path.open(encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                session.add(
+                    RegisteredCustomerMaster(
+                        identification_no=row["identification_no"].strip(),
+                        name_ko=row["name_ko"].strip(),
+                        name_eng=row["name_eng"].strip() or None,
+                        customer_type=row["customer_type"].strip(),
+                        residence_status=row["residence_status"].strip(),
+                        credit_rating=int(row["credit_rating"]),
+                        annual_remittance_limit_usd=row["annual_remittance_limit_usd"],
+                        annual_accumulated_usd=row["annual_accumulated_usd"],
+                        designated_bank_status=row["designated_bank_status"].strip(),
+                        is_bank_designated=_to_bool(row["is_bank_designated"]),
+                        designated_purpose=row["designated_purpose"].strip() or None,
+                        is_delinquent_borrower=_to_bool(row["is_delinquent_borrower"]),
+                        registered_since=date.fromisoformat(row["registered_since"].strip()),
+                    )
+                )
+                count += 1
+        logger.info("등록 고객 마스터 %d건 적재 완료", count)
+        return count
+
+
 def run(reset: bool = False) -> None:
     init_db()
     n_reason = seed_reason_codes(reset=reset)
     n_swift = seed_swift_master(reset=reset)
-    logger.info("Seed 완료: reason_codes=%d, swift_sanction_master=%d", n_reason, n_swift)
+    n_customers = seed_registered_customers(reset=reset)
+    logger.info(
+        "Seed 완료: reason_codes=%d, swift_sanction_master=%d, registered_customer_master=%d",
+        n_reason, n_swift, n_customers,
+    )
 
 
 def main() -> None:

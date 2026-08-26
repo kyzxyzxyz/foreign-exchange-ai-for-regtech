@@ -25,9 +25,15 @@ from utils.validation import normalize_swift_bic, parse_amount
 
 logger = get_logger(__name__)
 
-_CUSTOMER_TYPES = ["INDIVIDUAL", "CORPORATE"]
-_RESIDENCE_STATUSES = ["RESIDENT", "NON_RESIDENT", "FOREIGN_RESIDENT"]
-_RECIPIENT_TYPES = ["INDIVIDUAL", "CORPORATE"]
+_PLACEHOLDER = "-"
+
+# 맨 앞의 빈 문자열이 은행원이 아무것도 안 고른 기본 상태를 뜻한다 - OCR이
+# 추정한 값이 있어도 자동으로 선택해두지 않고, 은행원이 원본 신청서를 보고
+# 직접 골라야만 값이 채워지도록 한다(고객유형/거주자구분은 이후 필요서류
+# 판단에 직접 영향을 주는 항목이라 AI 추정을 그대로 믿지 않게 하기 위함).
+_CUSTOMER_TYPES = ["", "INDIVIDUAL", "CORPORATE"]
+_RESIDENCE_STATUSES = ["", "RESIDENT", "NON_RESIDENT", "FOREIGN_RESIDENT"]
+_RECIPIENT_TYPES = ["", "INDIVIDUAL", "CORPORATE"]
 
 
 def _confidence_badge(field_confidence: dict[str, float], field: str) -> str:
@@ -81,8 +87,72 @@ def _render_original_preview(file_path: str | None) -> None:
         st.info(f"📄 {path.name}")
 
 
+_CORRECTION_FIELD_LABELS = {
+    "customer_type": "고객유형",
+    "residence_status": "거주자구분",
+    "name_ko": "고객명(한글)",
+    "name_eng": "고객명(영문)",
+    "identification_no": "식별번호",
+    "account_number": "출금 계좌번호",
+    "raw_transaction_purpose": "송금 목적/적요",
+    "remittance_currency": "송금 통화",
+    "remittance_amount": "송금 금액",
+    "recipient_type": "수취인 유형",
+    "recipient_name": "수취인명",
+    "recipient_country": "수취 국가",
+    "beneficiary_bank_name": "수취은행명",
+    "swift_bic": "SWIFT BIC",
+}
+
+
+def _display_value(value: object) -> str:
+    if value is None:
+        return ""
+    return str(value.value if hasattr(value, "value") else value)
+
+
+def _diff_ocr_corrections(
+    ocr_customer: CustomerProfile,
+    ocr_transaction: TransactionRequest,
+    confirmed_customer: CustomerProfile,
+    confirmed_transaction: TransactionRequest,
+) -> dict[str, dict[str, str]]:
+    """OCR이 처음 인식한 값과 은행원이 최종 확정한 값을 필드별로 비교한다.
+
+    은행원이 실제로 고친 필드만(값이 그대로면 제외) ``{한글라벨:
+    {"ocr": 원래값, "confirmed": 확정값}}`` 형태로 돌려준다 - OCR 정확도를
+    나중에 처리 로그(⑦)에서 참고할 수 있도록 하기 위함이다.
+    """
+
+    pairs: list[tuple[str, object, object]] = [
+        ("customer_type", ocr_customer.customer_type, confirmed_customer.customer_type),
+        ("residence_status", ocr_customer.residence_status, confirmed_customer.residence_status),
+        ("name_ko", ocr_customer.name_ko, confirmed_customer.name_ko),
+        ("name_eng", ocr_customer.name_eng, confirmed_customer.name_eng),
+        ("identification_no", ocr_customer.identification_no, confirmed_customer.identification_no),
+        ("account_number", ocr_customer.account_number, confirmed_customer.account_number),
+        ("raw_transaction_purpose", ocr_transaction.raw_transaction_purpose, confirmed_transaction.raw_transaction_purpose),
+        ("remittance_currency", ocr_transaction.remittance_currency, confirmed_transaction.remittance_currency),
+        ("remittance_amount", ocr_transaction.remittance_amount, confirmed_transaction.remittance_amount),
+        ("recipient_type", ocr_transaction.recipient_info.recipient_type, confirmed_transaction.recipient_info.recipient_type),
+        ("recipient_name", ocr_transaction.recipient_info.recipient_name, confirmed_transaction.recipient_info.recipient_name),
+        ("recipient_country", ocr_transaction.recipient_info.recipient_country, confirmed_transaction.recipient_info.recipient_country),
+        ("beneficiary_bank_name", ocr_transaction.recipient_info.beneficiary_bank_name, confirmed_transaction.recipient_info.beneficiary_bank_name),
+        ("swift_bic", ocr_transaction.recipient_info.swift_bic, confirmed_transaction.recipient_info.swift_bic),
+    ]
+
+    corrections: dict[str, dict[str, str]] = {}
+    for field, ocr_value, confirmed_value in pairs:
+        before, after = _display_value(ocr_value), _display_value(confirmed_value)
+        if before != after:
+            corrections[_CORRECTION_FIELD_LABELS[field]] = {"ocr": before, "confirmed": after}
+    return corrections
+
+
 def _persist_confirmed_transaction(
-    customer: CustomerProfile, transaction: TransactionRequest
+    customer: CustomerProfile,
+    transaction: TransactionRequest,
+    ocr_corrections: dict[str, dict[str, str]] | None,
 ) -> tuple[int, int]:
     """확정된 고객/거래정보를 DB에 저장하고 (customer_id, transaction_id)를 반환한다."""
 
@@ -109,6 +179,7 @@ def _persist_confirmed_transaction(
             beneficiary_bank_name=transaction.recipient_info.beneficiary_bank_name,
             swift_bic=transaction.recipient_info.swift_bic,
             status=TransactionStatus.CONFIRMED,
+            ocr_corrections=ocr_corrections or None,
         )
         session.add(transaction_row)
         session.flush()
@@ -121,7 +192,8 @@ def _persist_confirmed_transaction(
             SystemLookupORM(
                 customer_id=customer_row.id,
                 annual_accumulated_usd=lookup_data.annual_accumulated_usd,
-                is_bank_designated=lookup_data.is_bank_designated,
+                designated_bank_status=lookup_data.designated_bank_status,
+                is_bank_designated=lookup_data.designated_bank_status != "NONE",
                 designated_purpose=lookup_data.designated_purpose,
                 is_delinquent_borrower=lookup_data.is_delinquent_borrower,
             )
@@ -164,13 +236,11 @@ def render() -> None:
                 c1, c2 = st.columns(2)
                 customer_type = c1.selectbox(
                     "고객유형", _CUSTOMER_TYPES,
-                    index=_CUSTOMER_TYPES.index(customer.customer_type.value if hasattr(customer.customer_type, "value") else customer.customer_type),
-                    format_func=lambda v: CUSTOMER_TYPE_LABELS.get(v, v),
+                    format_func=lambda v: CUSTOMER_TYPE_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 residence_status = c2.selectbox(
                     "거주자구분", _RESIDENCE_STATUSES,
-                    index=_RESIDENCE_STATUSES.index(customer.residence_status.value if hasattr(customer.residence_status, "value") else customer.residence_status),
-                    format_func=lambda v: RESIDENCE_STATUS_LABELS.get(v, v),
+                    format_func=lambda v: RESIDENCE_STATUS_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 name_ko = st.text_input("고객명(한글)" + _confidence_badge(fc, "name_ko"), value=customer.name_ko or "")
                 name_eng = st.text_input("고객명(영문)" + _confidence_badge(fc, "name_eng"), value=customer.name_eng or "")
@@ -196,8 +266,7 @@ def render() -> None:
                 c5, c6 = st.columns(2)
                 recipient_type = c5.selectbox(
                     "수취인 유형", _RECIPIENT_TYPES,
-                    index=_RECIPIENT_TYPES.index(recipient.recipient_type.value if hasattr(recipient.recipient_type, "value") else (recipient.recipient_type or "CORPORATE")),
-                    format_func=lambda v: RECIPIENT_TYPE_LABELS.get(v, v),
+                    format_func=lambda v: RECIPIENT_TYPE_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 recipient_country = c6.text_input("수취 국가(ISO 2자리)", value=recipient.recipient_country or "")
                 recipient_name = st.text_input("수취인명", value=recipient.recipient_name or "")
@@ -208,7 +277,10 @@ def render() -> None:
 
                 submitted = st.form_submit_button("다음", type="primary", key="fx_ocr_next")
 
-        if submitted:
+        if submitted and (not customer_type or not residence_status or not recipient_type):
+            st.error("고객유형, 거주자구분, 수취인 유형은 반드시 선택해야 합니다.")
+
+        elif submitted:
             updated_customer = CustomerProfile(
                 customer_type=customer_type,
                 residence_status=residence_status,
@@ -222,7 +294,7 @@ def render() -> None:
                 remittance_currency=currency or None,
                 remittance_amount=parse_amount(amount_str),
                 recipient_info=RecipientInfo(
-                    recipient_type=recipient_type,
+                    recipient_type=recipient_type or None,
                     recipient_name=recipient_name or None,
                     recipient_country=recipient_country or None,
                     beneficiary_bank_name=beneficiary_bank_name or None,
@@ -230,9 +302,20 @@ def render() -> None:
                 ),
             )
 
+            # OCR을 거치지 않고(빈 서식에 직접 입력) 확정한 경우엔 비교할
+            # "원래 OCR 인식값"이 없으므로 수정 내역을 남기지 않는다.
+            corrections = (
+                _diff_ocr_corrections(
+                    ocr_result.customer_profile, ocr_result.transaction_request,
+                    updated_customer, updated_transaction,
+                )
+                if ocr_result is not None
+                else None
+            )
+
             try:
                 customer_id, transaction_id = _persist_confirmed_transaction(
-                    updated_customer, updated_transaction
+                    updated_customer, updated_transaction, corrections
                 )
             except Exception:
                 logger.exception("거래정보 확정(DB 저장) 중 예기치 못한 오류")

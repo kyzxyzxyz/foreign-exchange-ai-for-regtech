@@ -72,7 +72,6 @@ def _run_analysis() -> None:
 
 def render() -> None:
     transaction = st.session_state.transaction_request or TransactionRequest()
-    system_lookup = st.session_state.system_lookup
 
     with st.container(border=True, key="fx_card_analysis"):
         theme.section_title("③", "거래 문맥 분석 / 사유코드", "AI가 송금 목적을 구조화하고, 사유코드 후보를 은행원이 확인합니다.")
@@ -81,26 +80,19 @@ def render() -> None:
             st.info("아직 확정된 거래정보가 없습니다. ②단계에서 거래정보를 입력/확정하면 여기서 더 정확하게 분석됩니다 - 지금 바로 분석을 실행할 수도 있습니다.")
 
         recipient = transaction.recipient_info
+        amount_display = (
+            f"{transaction.remittance_currency or ''} {transaction.remittance_amount or ''}".strip()
+            if transaction.remittance_currency or transaction.remittance_amount
+            else "-"
+        )
         c1, c2, c3 = st.columns(3)
-        c1.metric("송금금액", f"{transaction.remittance_currency or ''} {transaction.remittance_amount or ''}")
+        c1.metric("송금금액", amount_display)
         c2.metric("수취국가", recipient.recipient_country or "-")
         c3.metric("수취은행", recipient.beneficiary_bank_name or "-")
         st.text_area("송금 목적", value=transaction.raw_transaction_purpose or "", height=70, disabled=True)
 
-        if system_lookup is not None:
-            with st.expander("🔎 시스템 조회 정보 (참고) · 🧪 Mock 데이터", expanded=system_lookup.is_delinquent_borrower):
-                st.caption(
-                    "🧪 실제 금융결제원/신용정보원 연동이 아닌, 고객 식별정보를 해시하여 "
-                    "생성한 프로토타입 시연용 Mock 데이터입니다. 실제 신용/제재 조회 결과가 "
-                    "아니므로 업무 판단 근거로 사용하지 마세요."
-                )
-                l1, l2, l3, l4 = st.columns(4)
-                l1.metric("당해연도 누적 미제출 송금액(USD)", f"{system_lookup.annual_accumulated_usd:,.0f}")
-                l2.metric("거래외국환은행 지정", "예" if system_lookup.is_bank_designated else "아니오")
-                l3.metric("기존 지정 거래목적", system_lookup.designated_purpose or "-")
-                l4.metric("신용불량/체납 여부", "⚠️ 해당" if system_lookup.is_delinquent_borrower else "해당없음")
-                if system_lookup.is_delinquent_borrower:
-                    st.warning("🧪 Mock 데이터 기준 신용불량/체납 이력이 있습니다(실제 신용정보원 조회 아님). 은행원이 별도로 확인해주세요.")
+        # 시스템 조회 정보(신용등급/한도 등)는 ④ 법령·필요서류 화면에서만
+        # 보여준다 - 같은 내용을 두 화면에 중복 표시하지 않는다.
 
         st.divider()
 
@@ -149,7 +141,7 @@ def render() -> None:
             if selected.matched_keywords:
                 st.caption("일치 키워드: " + " / ".join(selected.matched_keywords))
 
-        confirm_clicked = st.button("✅ 사유코드 확인 → 다음", type="primary")
+        confirm_clicked = st.button("사유코드 확인", type="primary")
 
     if confirm_clicked:
         st.session_state.confirmed_reason_code = selected.reason_code

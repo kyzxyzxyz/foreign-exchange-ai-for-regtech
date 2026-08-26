@@ -134,6 +134,46 @@ section[data-testid="stSidebar"] [data-testid="stButton"] button p { font-size: 
 }
 .st-key-fx_swift_next [data-testid="stButton"] { width: auto !important; }
 
+/* SWIFT BIC 입력창 옆 "조회" 버튼도 크기는 이전/다음과 동일하게 두고,
+   자신이 속한 좁은 열의 오른쪽 끝(= 카드 우측 끝)으로 밀어붙인다.
+   form_submit_button이라 stButton이 아니라 바로 아래 div가 wrapper다
+   (fx_ocr_next와 동일한 구조). */
+.st-key-fx_swift_lookup {
+  width: 100% !important; display: flex !important; justify-content: flex-end !important;
+}
+.st-key-fx_swift_lookup > div { width: auto !important; }
+
+/* 검색창 옆 "조회" 버튼 공용 레이아웃(처리 로그 ⑦ / 고객 데이터 ⑧) -
+   입력창은 남는 공간을 채우고(flex-grow) 버튼은 크기 그대로 우측 끝에
+   붙는다(SWIFT 조회 화면의 fx_swift_bic_row/fx_swift_lookup과 동일한
+   방식). 화면마다 검색창이 하나뿐이라 이 키를 여러 화면이 공유해도
+   안전하다(같은 스크립트 실행에서 한 화면만 렌더링되므로 충돌 없음). */
+.st-key-fx_search_row [data-testid="stHorizontalBlock"] { gap: 0.5rem !important; }
+.st-key-fx_search_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+  flex: 1 1 auto !important; width: auto !important; min-width: 0 !important;
+}
+.st-key-fx_search_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+  flex: 0 0 auto !important; width: auto !important;
+}
+.st-key-fx_search_btn {
+  width: 100% !important; display: flex !important; justify-content: flex-end !important;
+}
+.st-key-fx_search_btn > div { width: auto !important; }
+
+/* SWIFT BIC 입력창은 남는 공간을 전부 채우도록(flex-grow) 늘리고, "조회"
+   버튼 열은 버튼 크기만큼만 차지하도록(flex-shrink-to-content) 줄여서
+   둘 사이에 빈 틈이 안 남게 한다 - 위 fx_swift_lookup의 우측 정렬 규칙과
+   같이 써서 버튼은 카드 우측 끝, 입력창은 그 바로 앞까지 이어지게 한다. */
+.st-key-fx_swift_bic_row [data-testid="stHorizontalBlock"] {
+  gap: 0.5rem !important;
+}
+.st-key-fx_swift_bic_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+  flex: 1 1 auto !important; width: auto !important; min-width: 0 !important;
+}
+.st-key-fx_swift_bic_row [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+  flex: 0 0 auto !important; width: auto !important;
+}
+
 /* 비활성 버튼: Streamlit이 disabled 상태에서는 primary도 secondary 스타일로
    내려버려서, primary/secondary 규칙과 무관하게 항상 회색으로 보이도록
    별도 규칙을 :disabled 전용으로 둔다 (특이도를 위해 위 규칙들과 동일하게
@@ -243,11 +283,37 @@ _STEP_HEADERS: dict[int, tuple[str, str]] = {
     5: ("SWIFT 조회", "수취은행 SWIFT · 제재 조회"),
     6: ("최종 처리 요약", "외환거래 처리 요약"),
     7: ("처리 로그", "처리 완료 거래 이력"),
+    8: ("고객 데이터", "등록된 고객 정보 조회"),
+    9: ("사유코드", "사유코드 마스터 조회"),
+    10: ("지정목적코드", "지정목적코드 마스터 조회"),
 }
+
+# ①~⑥ 마법사 순번이 아니라, 사이드바에서 구분선 아래에 번호 없이 언제든
+# 들어가는 조회 전용 화면들 (⑦ 처리 로그, ⑧ 고객 데이터, ⑨ 사유코드,
+# ⑩ 지정목적코드).
+_UTILITY_STEPS = {7, 8, 9, 10}
 
 
 def inject_theme() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
+
+
+def widen_main_container(max_width: str = "1600px") -> None:
+    """이 함수를 호출한 화면에서만 메인 콘텐츠 폭 상한을 넓힌다(기본 1200px).
+
+    Streamlit은 사이드바에서 다른 단계로 이동할 때마다 스크립트를 처음부터
+    다시 실행하고 그 화면의 렌더 함수만 호출하므로, 여기서 넣는 `<style>`
+    태그는 이 함수를 호출한 화면이 떠 있는 동안만 DOM에 존재한다 - 다른
+    화면(마법사 ①~⑥)의 폭은 그대로 1200px로 남는다. 표(컬럼 수가 많은
+    ⑦ 처리 로그 / ⑧ 고객 데이터)처럼 좁으면 내용이 심하게 잘리는 화면에서
+    쓴다. 창을 좁히면 이 상한과 무관하게 뷰포트 폭에 맞춰 그대로 줄어든다
+    (고정폭이 아니라 상한일 뿐이라, 표 셀은 여전히 말줄임표로 처리됨).
+    """
+
+    st.markdown(
+        f'<style>[data-testid="stMainBlockContainer"] {{ max-width: {max_width} !important; }}</style>',
+        unsafe_allow_html=True,
+    )
 
 
 def section_title(icon: str, title: str, subtitle: str | None = None) -> None:
@@ -321,19 +387,19 @@ def render_sidebar(
         # 마지막 단계) 기준으로 판단한다 - 사이드바로 번호만 옮겨 다닌
         # 단계까지 완료로 잘못 표시되는 걸 막기 위함이다.
         for num, label in steps:
-            if num == 7:
-                # 처리 로그는 ①~⑥ 마법사 흐름과 별개인 조회 화면이라
-                # 시각적으로도 구분되도록 구분선을 넣는다.
+            if num == min(_UTILITY_STEPS):
+                # 처리 로그/고객 데이터는 ①~⑥ 마법사 흐름과 별개인 조회
+                # 화면이라 시각적으로도 구분되도록 구분선을 넣는다(맨 처음
+                # 유틸리티 화면 앞에만 한 번).
                 st.divider()
             with st.container(key=f"fx_nav_{num}"):
                 if num < max_step_reached and num != current_step:
                     btn_label = f"✅  {label}"
                 elif num == current_step:
                     btn_label = f"▶  {label}"
-                elif num == 7:
-                    # 처리 로그(⑦)는 "다음"으로 순서대로 도달하는 마법사
-                    # 단계가 아니라 언제든 들어가 조회하는 별도 화면이라
-                    # 번호를 안 붙인다.
+                elif num in _UTILITY_STEPS:
+                    # 마법사처럼 "다음"으로 순서대로 도달하는 단계가 아니라
+                    # 언제든 들어가 조회하는 화면이라 번호를 안 붙인다.
                     btn_label = label
                 else:
                     btn_label = f"{num}. {label}"
