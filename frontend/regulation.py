@@ -7,16 +7,28 @@ RAG 검색 결과는 은행원의 업무 참고 정보이며 법률적 최종 �
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import streamlit as st
 
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever
+from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
 from utils.logging import get_logger
+
+# 지급 절차 판정(제4-2조/제4-3조/제10-9조/제10-11조) 근거 조문을 찾기 위한
+# 고정 검색어 - 사유코드의 regulation_tags(TRADE/REAL_ESTATE 등 거래 유형
+# 태그)와는 무관하게 항상 같은 절차 조문을 찾아야 하므로 태그 필터 없이
+# 검색한다.
+_PAYMENT_PROCEDURE_QUERY = (
+    "지급등의 절차 예외 증빙서류 연간 누계금액 미화 10만불 5천불 "
+    "거래외국환은행 지정 사후관리"
+)
 
 logger = get_logger(__name__)
 
@@ -122,6 +134,80 @@ def render() -> None:
                         "⚠️ 타행이 지정거래은행입니다 - 당행에서 이 거래를 처리하려면 "
                         "지정거래외국환은행 변경 절차가 필요할 수 있습니다."
                     )
+
+        if reason_code is not None:
+            st.markdown("##### 📐 지급 절차 판정 (증빙/무증빙)")
+            with st.container(border=True, key="fx_card_payment_procedure"):
+                st.caption(
+                    "외국환거래규정 제4-2조/제4-3조(지급등의 절차 및 예외)와 제10-9조/"
+                    "제10-11조(사후관리, 거래외국환은행 지정) 기준 참고 정보입니다. "
+                    "최종 처리 가능 여부는 은행원이 확인하세요."
+                )
+                is_documented = st.radio(
+                    "이 송금에 대해 지급 사유를 입증하는 증빙서류를 제출/확인받습니까?",
+                    options=[True, False],
+                    format_func=lambda v: "예 (증빙)" if v else "아니오 (무증빙)",
+                    horizontal=True,
+                    key="payment_procedure_is_documented",
+                )
+
+                is_capital = reason_code.category == "자본거래"
+                bank_status_pp = getattr(system_lookup, "designated_bank_status", "NONE") if system_lookup else "NONE"
+                accumulated_usd = system_lookup.annual_accumulated_usd if system_lookup else Decimal("0")
+                amount_usd = transaction.remittance_amount if transaction else None
+                currency = (transaction.remittance_currency or "").strip().upper() if transaction else ""
+
+                if currency and currency not in ("USD", "달러", "US DOLLAR"):
+                    st.caption(
+                        f"※ 송금 통화가 '{transaction.remittance_currency}'로 확인되나, "
+                        "이 프로토타입은 환전 기능이 없어 금액을 그대로 USD로 간주해 판정합니다(참고용)."
+                    )
+
+                result = evaluate_payment_procedure(
+                    designated_bank_status=bank_status_pp,
+                    is_capital_transaction=is_capital,
+                    is_documented=is_documented,
+                    amount_usd=amount_usd,
+                    accumulated_usd=accumulated_usd,
+                )
+
+                if result.can_proceed_as_selected:
+                    st.success(f"✅ {result.message}")
+                else:
+                    st.warning(f"⚠️ {result.message}")
+                st.caption(
+                    f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
+                    "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
+                    "재확인하세요.)"
+                )
+
+                with st.expander("📖 관련 조문 원문 확인 (RAG 검색)", expanded=False):
+                    if st.session_state.payment_procedure_citations is None:
+                        try:
+                            retriever = _get_rag_retriever()
+                            st.session_state.payment_procedure_citations = retriever.search(
+                                _PAYMENT_PROCEDURE_QUERY, top_k=3
+                            )
+                        except Exception:
+                            logger.exception("지급 절차 근거 조문 RAG 검색 중 예기치 못한 오류")
+                            st.session_state.payment_procedure_citations = []
+                            st.error("근거 조문 검색 중 오류가 발생했습니다.")
+
+                    proc_matches = st.session_state.payment_procedure_citations
+                    if not proc_matches:
+                        st.caption(
+                            "관련 조문을 찾지 못했습니다. RAG_MODE=mock에서는 샘플 규정 텍스트에 "
+                            "이 조문들이 포함되어 있지 않습니다 - RAG_MODE=pdf로 실제 법령 PDF를 "
+                            "인덱싱하면 확인할 수 있습니다."
+                        )
+                    else:
+                        for m in proc_matches:
+                            badge = " · 🧪 샘플 데이터" if m.is_sample else ""
+                            st.markdown(f"**{m.law_name} {m.article or ''}{badge}**")
+                            st.write(m.content)
+                            page_info = f", p.{m.page_number}" if m.page_number else ""
+                            st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
+                            st.divider()
 
         if reason_code is None:
             st.info("아직 확인된 사유코드가 없습니다. 아래는 빈 상태로 표시되며, ③단계에서 사유코드를 확인하면 관련 법령/필요서류가 채워집니다.")
