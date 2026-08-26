@@ -56,9 +56,11 @@ class MockSystemLookupService(SystemLookupService):
 
         annual_accumulated_usd = _ACCUMULATED_BUCKETS[seed % len(_ACCUMULATED_BUCKETS)]
         bank_status = _BANK_STATUS_POOL[(seed // 10) % len(_BANK_STATUS_POOL)]
+        # 지정목적은 당행이 지정거래은행일 때(SELF)만 안다 - 타행 지정(OTHER)의
+        # 지정목적은 타행에 등록된 정보라 당행 시스템이 알 수 없다.
         designated_purpose = (
             _DESIGNATED_PURPOSE_POOL[(seed // 100) % len(_DESIGNATED_PURPOSE_POOL)]
-            if bank_status != "NONE"
+            if bank_status == "SELF"
             else None
         )
         is_delinquent_borrower = (seed // 1000) % 7 == 0
