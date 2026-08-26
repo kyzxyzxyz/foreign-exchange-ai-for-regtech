@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
+from schemas.transaction import TransactionRequest
 from services.swift.service import SwiftService
 from frontend import theme
 from utils.logging import get_logger
@@ -46,25 +47,28 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> None:
 
 
 def render() -> None:
-    transaction = st.session_state.transaction_request
-    if transaction is None:
-        st.warning("먼저 거래정보를 확정하세요.")
-        st.session_state.step = 1
-        st.rerun()
-        return
+    transaction = st.session_state.transaction_request or TransactionRequest()
 
     with st.container(border=True, key="fx_card_swift"):
         theme.section_title("⑤", "SWIFT 조회", "수취은행 SWIFT BIC로 은행 정보·제재 데이터·예상 소요시간을 조회합니다.")
 
+        if st.session_state.transaction_request is None:
+            st.info("아직 확정된 거래정보가 없습니다. SWIFT BIC를 직접 입력해 바로 조회할 수 있습니다.")
+
         default_code = transaction.recipient_info.swift_bic or ""
 
-        code = st.text_input("수취은행 SWIFT BIC", value=default_code or "")
-        if code and not is_valid_swift_bic_format(code):
-            st.caption("⚠️ 일반적인 SWIFT BIC 형식(8자리 또는 11자리)과 다릅니다. 입력값을 확인해주세요.")
+        # st.form으로 감싸면 입력창에서 Enter를 눌렀을 때 폼 안의 유일한
+        # submit 버튼("조회")이 눌린 것으로 처리된다 - 폼 밖에 있는
+        # "이전"/"다음" 버튼과는 무관하게 동작한다.
+        with st.form("fx_swift_lookup_form"):
+            code = st.text_input("수취은행 SWIFT BIC", value=default_code or "")
+            if code and not is_valid_swift_bic_format(code):
+                st.caption("⚠️ 일반적인 SWIFT BIC 형식(8자리 또는 11자리)과 다릅니다. 입력값을 확인해주세요.")
+            lookup_clicked = st.form_submit_button("조회", type="primary")
 
         normalized_code = normalize_swift_bic(code)
 
-        if st.button("조회", type="primary"):
+        if lookup_clicked:
             try:
                 service = SwiftService()
                 st.session_state.swift_result = service.lookup(normalized_code or "")
@@ -80,12 +84,16 @@ def render() -> None:
         stale = normalized_code != st.session_state.get("swift_queried_code")
         if st.session_state.swift_result is not None and stale:
             st.caption("⚠️ 조회 이후 SWIFT BIC 입력값이 변경되었습니다. 다시 조회해주세요.")
-        disabled = st.session_state.swift_result is None or stale
-        next_clicked = st.button("다음 → 최종 처리 요약", type="primary", disabled=disabled)
-        back_clicked = st.button("← 법령/필요서류 다시 보기")
+
+        foot_left, foot_right = st.columns(2)
+        with foot_left:
+            back_clicked = st.button("이전", type="primary", key="fx_swift_prev")
+        with foot_right:
+            next_clicked = st.button("다음", type="primary", key="fx_swift_next")
 
     if next_clicked:
         st.session_state.step = 6
+        st.session_state.max_step_reached = max(st.session_state.max_step_reached, 6)
         st.rerun()
 
     if back_clicked:

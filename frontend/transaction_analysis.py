@@ -7,6 +7,8 @@ import streamlit as st
 from config.settings import get_settings
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
+from schemas.customer import CustomerProfile
+from schemas.transaction import TransactionRequest
 from schemas.analysis import TransactionAnalysisInput
 from services.llm import get_llm_service
 from services.llm.base import LLMServiceError
@@ -27,8 +29,8 @@ def _get_reason_code_mapper() -> ReasonCodeMapper:
 
 
 def _run_analysis() -> None:
-    transaction = st.session_state.transaction_request
-    customer = st.session_state.customer_profile
+    transaction = st.session_state.transaction_request or TransactionRequest()
+    customer = st.session_state.customer_profile or CustomerProfile()
     recipient = transaction.recipient_info
 
     llm_input = TransactionAnalysisInput(
@@ -69,17 +71,14 @@ def _run_analysis() -> None:
 
 
 def render() -> None:
-    transaction = st.session_state.transaction_request
+    transaction = st.session_state.transaction_request or TransactionRequest()
     system_lookup = st.session_state.system_lookup
-
-    if transaction is None:
-        st.warning("먼저 거래정보를 확정하세요.")
-        st.session_state.step = 2
-        st.rerun()
-        return
 
     with st.container(border=True, key="fx_card_analysis"):
         theme.section_title("③", "거래 문맥 분석 / 사유코드", "AI가 송금 목적을 구조화하고, 사유코드 후보를 은행원이 확인합니다.")
+
+        if st.session_state.transaction_request is None:
+            st.info("아직 확정된 거래정보가 없습니다. ②단계에서 거래정보를 입력/확정하면 여기서 더 정확하게 분석됩니다 - 지금 바로 분석을 실행할 수도 있습니다.")
 
         recipient = transaction.recipient_info
         c1, c2, c3 = st.columns(3)
@@ -108,7 +107,7 @@ def render() -> None:
         settings = get_settings()
         llm_label = f"Ollama({settings.ollama_model})" if settings.llm_mode == "live" else "Mock 규칙 기반"
 
-        if st.button("🤖 AI 거래 문맥 분석 시작", type="primary"):
+        if st.button("분석 시작", type="primary"):
             with st.spinner(f"{llm_label}으로 거래 목적을 분석하는 중입니다..."):
                 _run_analysis()
 
@@ -160,4 +159,5 @@ def render() -> None:
                 if row is not None:
                     row.confirmed_reason_code = selected.reason_code.code
         st.session_state.step = 4
+        st.session_state.max_step_reached = max(st.session_state.max_step_reached, 4)
         st.rerun()

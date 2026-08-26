@@ -38,6 +38,35 @@ def _confidence_badge(field_confidence: dict[str, float], field: str) -> str:
     return f" {icon} `{value:.0%}` (참고용)"
 
 
+def _render_pdf_preview(path: Path) -> None:
+    """PDF 첫 페이지를 이미지로 렌더링해 미리보기로 보여준다.
+
+    Vision OCR(``services/ocr/vision_ocr.py``)과 동일하게 ``pypdfium2``로
+    렌더링한다 - poppler 등 시스템 패키지 불필요(PDFium 바이너리 동봉).
+    여러 페이지가 있어도 1페이지만 보여준다(Vision OCR 인식 범위와 동일).
+    """
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            page_count = len(pdf)
+            image = pdf[0].render(scale=2.0).to_pil()
+        finally:
+            pdf.close()
+    except Exception as exc:  # pragma: no cover - 손상된 PDF 등 예외 상황
+        logger.exception("PDF 미리보기 렌더링 실패: %s", path)
+        st.info(f"📄 {path.name} (PDF 미리보기 생성 실패: {exc})")
+        return
+
+    st.image(image, use_container_width=True)
+    if page_count > 1:
+        st.caption(
+            f"⚠️ 총 {page_count}페이지 중 1페이지만 미리보기로 표시합니다 "
+            "(Vision OCR 인식도 1페이지만 사용합니다)."
+        )
+
+
 def _render_original_preview(file_path: str | None) -> None:
     st.markdown("**원본 신청서**")
     if not file_path:
@@ -47,7 +76,7 @@ def _render_original_preview(file_path: str | None) -> None:
     if path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
         st.image(str(path), use_container_width=True)
     elif path.suffix.lower() == ".pdf":
-        st.info(f"📄 {path.name} (PDF 미리보기는 지원하지 않습니다. 파일명으로 대조하세요.)")
+        _render_pdf_preview(path)
     else:
         st.info(f"📄 {path.name}")
 
@@ -104,28 +133,28 @@ def _persist_confirmed_transaction(
 
 def render() -> None:
     ocr_result = st.session_state.ocr_result
-    if ocr_result is None:
-        st.warning("먼저 신청서를 업로드하세요.")
-        st.session_state.step = 1
-        st.rerun()
-        return
 
     card = st.container(border=True, key="fx_card_ocr")
     with card:
         theme.section_title("②", "OCR 결과 확인", "원본 신청서와 OCR 인식 결과를 대조하고 필요한 항목을 직접 수정하세요.")
 
-        if ocr_result.warnings:
+        if ocr_result is None:
+            st.info("아직 업로드/인식된 신청서가 없습니다. 아래 서식은 비어있는 상태이니 직접 입력해도 되고, ①단계에서 먼저 업로드해도 됩니다.")
+        elif ocr_result.warnings:
             for w in ocr_result.warnings:
                 st.warning(w, icon="⚠️")
 
-        customer: CustomerProfile = st.session_state.customer_profile
-        transaction: TransactionRequest = st.session_state.transaction_request
-        fc = ocr_result.field_confidence
+        # 업로드/OCR을 거치지 않고 이 단계로 바로 온 경우, 두 스키마 모두
+        # 필수값이 없어 인자 없이 만들면 전부 빈 값인 기본 객체가 된다.
+        customer: CustomerProfile = st.session_state.customer_profile or CustomerProfile()
+        transaction: TransactionRequest = st.session_state.transaction_request or TransactionRequest()
+        fc = ocr_result.field_confidence if ocr_result is not None else {}
 
         left, right = st.columns([1, 1.3])
 
         with left:
             _render_original_preview(st.session_state.uploaded_file_path)
+            go_back = st.button("이전", key="fx_ocr_prev")
 
         with right:
             st.markdown("**인식된 거래정보 (수정 가능)**")
@@ -177,7 +206,7 @@ def render() -> None:
                     "SWIFT BIC" + _confidence_badge(fc, "swift_bic"), value=recipient.swift_bic or ""
                 )
 
-                submitted = st.form_submit_button("확인 완료 → 거래정보 확정", type="primary")
+                submitted = st.form_submit_button("다음", type="primary", key="fx_ocr_next")
 
         if submitted:
             updated_customer = CustomerProfile(
@@ -231,8 +260,12 @@ def render() -> None:
             st.session_state.swift_queried_code = None
 
             st.session_state.step = 3
+            # 위에서 이후 단계 결과를 초기화했으므로, "완료" 표시도 함께
+            # 3단계까지로 되돌린다(max로 올리기만 하면 재확정 전의 더 앞선
+            # 진행 상태가 잘못 남아있게 된다).
+            st.session_state.max_step_reached = 3
             st.rerun()
 
-    if st.button("← 다시 업로드"):
-        st.session_state.step = 1
-        st.rerun()
+        if go_back:
+            st.session_state.step = 1
+            st.rerun()
