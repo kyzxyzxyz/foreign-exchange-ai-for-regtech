@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: fixar-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-render.txt && python -m database.seed
+    startCommand: uvicorn render_api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: LLM_MODE
+        value: mock
+      - key: OCR_MODE
+        value: mock
+      - key: RAG_MODE
+        value: mock
+      - key: FRONTEND_ORIGINS
+        sync: false
