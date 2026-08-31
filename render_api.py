@@ -1,0 +1,263 @@
+"""FIXAR Vanilla Web UI용 FastAPI 연결 계층.
+
+이 파일과 web/ 폴더를 기존 프로젝트 루트에 복사한 뒤 uvicorn으로 실행한다.
+기존 services/, schemas/, database/, rag/ 코드는 수정하지 않고 재사용한다.
+"""
+from __future__ import annotations
+
+import re
+import os
+import uuid
+from contextlib import asynccontextmanager
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import or_, select
+
+from config.settings import get_settings
+from database.connection import get_session, init_db
+from database.models import (
+    CustomerProfile as CustomerORM,
+    ReasonCode as ReasonCodeORM,
+    RegisteredCustomerMaster,
+    SwiftSanctionMaster,
+    SystemLookupData as SystemLookupORM,
+    TransactionRequest as TransactionORM,
+    TransactionStatus,
+)
+from rag.retriever import RagRetriever
+from schemas.analysis import TransactionAnalysisInput
+from schemas.customer import CustomerProfile
+from schemas.reason_code import ReasonCode
+from schemas.transaction import TransactionRequest
+from services.designated_purpose_codes import all_purpose_code_entries
+from services.llm import get_llm_service
+from services.payment_procedure import evaluate_payment_procedure
+from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
+from services.swift.service import SwiftService
+from services.system_lookup import get_system_lookup_service
+from services.ocr import get_ocr_service
+from services.ocr.base import OCRError, OCRExtractionResult
+from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+ALLOWED = {".pdf": {"application/pdf"}, ".jpg": {"image/jpeg"}, ".jpeg": {"image/jpeg"}, ".png": {"image/png"}}
+COUNTRIES = {
+    "US":"미국","GB":"영국","JP":"일본","CN":"중국","KR":"대한민국","DE":"독일","FR":"프랑스","CA":"캐나다","AU":"호주","SG":"싱가포르",
+    "HK":"홍콩","IN":"인도","ID":"인도네시아","VN":"베트남","TH":"태국","MY":"말레이시아","PH":"필리핀","TW":"대만","NZ":"뉴질랜드","CH":"스위스",
+    "NL":"네덜란드","BE":"벨기에","ES":"스페인","IT":"이탈리아","AT":"오스트리아","SE":"스웨덴","NO":"노르웨이","DK":"덴마크","FI":"핀란드","IE":"아일랜드",
+    "PL":"폴란드","CZ":"체코","HU":"헝가리","AE":"아랍에미리트","SA":"사우디아라비아","IL":"이스라엘","TR":"튀르키예","BR":"브라질","MX":"멕시코","ZA":"남아프리카공화국",
+    "RU":"러시아","IR":"이란","CU":"쿠바","KP":"북한",
+}
+
+class ConfirmPayload(BaseModel):
+    customer_profile: CustomerProfile
+    transaction_request: TransactionRequest
+    ocr_original: OCRExtractionResult | None = None
+
+class AnalysisPayload(BaseModel):
+    customer_profile: CustomerProfile
+    transaction_request: TransactionRequest
+
+class QueryPayload(BaseModel):
+    query_text: str = Field(min_length=1, max_length=3000)
+
+class ReasonConfirmPayload(BaseModel):
+    code: str = Field(pattern=r"^FX-\d{4}$")
+
+class DocumentsPayload(BaseModel):
+    checked: dict[str, bool]
+
+class RegulationPayload(BaseModel):
+    reason_code: ReasonCode
+    analysis: dict[str, Any] | None = None
+    transaction_request: TransactionRequest | None = None
+
+class ProcedurePayload(BaseModel):
+    designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
+    is_capital_transaction: bool
+    is_documented: bool
+    amount_usd: Decimal | None = None
+    accumulated_usd: Decimal = Decimal("0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan)
+origins=[x.strip().rstrip("/") for x in os.getenv("FRONTEND_ORIGINS","http://localhost:5500,http://127.0.0.1:5500").split(",") if x.strip()]
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT","OPTIONS"],allow_headers=["Content-Type"])
+
+@app.get("/")
+def root(): return {"service":"FIXAR API","status":"ok"}
+
+@app.get("/api/health")
+def health(): return {"status":"ok"}
+
+@app.get("/api/config")
+def config():
+    s=get_settings()
+    llm=s.ollama_model+" (Ollama)" if s.llm_mode=="live" else "Mock"
+    ocr=s.ollama_vision_model+" (Ollama)" if s.ocr_mode=="vision" else "Mock"
+    embed=s.ollama_embed_model+" + ChromaDB" if s.llm_mode=="live" else "해시 임베딩 + ChromaDB"
+    return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"}]}
+
+@app.get("/api/countries")
+def countries(): return [{"code":k,"name":v} for k,v in COUNTRIES.items()]
+
+@app.get("/api/banks")
+def banks(country: str = Query(min_length=2,max_length=2)):
+    code=country.upper()
+    with get_session() as session:
+        rows=session.execute(select(SwiftSanctionMaster).where(SwiftSanctionMaster.country_code==code).order_by(SwiftSanctionMaster.bank_name)).scalars().all()
+        return [{"bank_name":r.bank_name,"swift_code":r.swift_code,"is_sanctioned":r.is_sanctioned} for r in rows]
+
+def _magic_ok(path: Path, suffix: str) -> bool:
+    head=path.read_bytes()[:8]
+    return (suffix==".pdf" and head.startswith(b"%PDF-")) or (suffix in {".jpg",".jpeg"} and head.startswith(b"\xff\xd8\xff")) or (suffix==".png" and head.startswith(b"\x89PNG\r\n\x1a\n"))
+
+@app.post("/api/ocr")
+def ocr(file: UploadFile = File(...)):
+    suffix=Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED or (file.content_type and file.content_type not in ALLOWED[suffix]):
+        raise HTTPException(415,"PDF, JPG, PNG 신청서만 업로드할 수 있습니다.")
+    upload_dir=Path(get_settings().data_dir)/"uploads";upload_dir.mkdir(parents=True,exist_ok=True)
+    # Mock OCR의 파일명 키워드 시나리오는 보존하되 경로문자와 특수문자는 제거한다.
+    safe_stem=re.sub(r"[^0-9A-Za-z가-힣_-]+","_",Path(file.filename or "application").stem)[:80] or "application"
+    path=upload_dir/f"{uuid.uuid4().hex}_{safe_stem}{suffix}"
+    size=0
+    try:
+        with path.open("wb") as out:
+            while chunk:=file.file.read(1024*1024):
+                size+=len(chunk)
+                if size>MAX_UPLOAD_BYTES: raise HTTPException(413,"파일은 20MB 이하여야 합니다.")
+                out.write(chunk)
+        if not _magic_ok(path,suffix): raise HTTPException(415,"파일 내용과 확장자가 일치하지 않습니다.")
+        result=get_ocr_service().extract(path)
+        result.source_file_name=file.filename
+        return result
+    except OCRError as exc: raise HTTPException(422,str(exc)) from exc
+    finally:
+        if path.exists() and size>MAX_UPLOAD_BYTES: path.unlink(missing_ok=True)
+
+def _display(value: Any)->str:
+    if value is None:return ""
+    return str(value.value if hasattr(value,"value") else value)
+
+def _corrections(original: OCRExtractionResult|None, customer: CustomerProfile, tx: TransactionRequest):
+    if not original:return None
+    pairs={"고객명(한글)":(original.customer_profile.name_ko,customer.name_ko),"고객명(영문)":(original.customer_profile.name_eng,customer.name_eng),"식별번호":(original.customer_profile.identification_no,customer.identification_no),"출금 계좌번호":(original.customer_profile.account_number,customer.account_number),"송금 목적/적요":(original.transaction_request.raw_transaction_purpose,tx.raw_transaction_purpose),"송금 통화":(original.transaction_request.remittance_currency,tx.remittance_currency),"송금 금액":(original.transaction_request.remittance_amount,tx.remittance_amount),"수취인명":(original.transaction_request.recipient_info.recipient_name,tx.recipient_info.recipient_name),"수취 국가":(original.transaction_request.recipient_info.recipient_country,tx.recipient_info.recipient_country),"수취은행명":(original.transaction_request.recipient_info.beneficiary_bank_name,tx.recipient_info.beneficiary_bank_name),"SWIFT BIC":(original.transaction_request.recipient_info.swift_bic,tx.recipient_info.swift_bic)}
+    return {k:{"ocr":_display(a),"confirmed":_display(b)} for k,(a,b) in pairs.items() if _display(a)!=_display(b)} or None
+
+def _validate_transaction(tx: TransactionRequest):
+    if tx.remittance_amount is not None and (not tx.remittance_amount.is_finite() or tx.remittance_amount<=0): raise HTTPException(422,"송금 금액은 0보다 큰 유한한 숫자여야 합니다.")
+    if tx.remittance_currency and not re.fullmatch(r"[A-Z]{3}",tx.remittance_currency.upper()): raise HTTPException(422,"통화는 ISO 3자리 코드로 입력하세요.")
+    country=tx.recipient_info.recipient_country
+    if country and not re.fullmatch(r"[A-Z]{2}",country.upper()): raise HTTPException(422,"국가는 ISO 2자리 코드로 입력하세요.")
+    bic=tx.recipient_info.swift_bic
+    if bic and not is_valid_swift_bic_format(bic): raise HTTPException(422,"SWIFT BIC는 8자리 또는 11자리 형식이어야 합니다.")
+
+@app.post("/api/transactions/confirm")
+def confirm(payload: ConfirmPayload):
+    c,t=payload.customer_profile,payload.transaction_request
+    if not c.customer_type or not c.residence_status or not t.recipient_info.recipient_type: raise HTTPException(422,"고객유형, 거주자구분, 수취인 유형은 필수입니다.")
+    _validate_transaction(t)
+    lookup=get_system_lookup_service().get_customer_data(c.identification_no,c.account_number) if (c.identification_no or c.account_number) else None
+    with get_session() as session:
+        cr=CustomerORM(customer_type=c.customer_type,residence_status=c.residence_status,name_ko=c.name_ko,name_eng=c.name_eng,identification_no=c.identification_no,account_number=c.account_number);session.add(cr);session.flush()
+        tr=TransactionORM(customer_id=cr.id,raw_transaction_purpose=t.raw_transaction_purpose,remittance_currency=(t.remittance_currency or "").upper() or None,remittance_amount=t.remittance_amount,recipient_type=t.recipient_info.recipient_type,recipient_name=t.recipient_info.recipient_name,recipient_country=(t.recipient_info.recipient_country or "").upper() or None,beneficiary_bank_name=t.recipient_info.beneficiary_bank_name,swift_bic=normalize_swift_bic(t.recipient_info.swift_bic),status=TransactionStatus.CONFIRMED,ocr_corrections=_corrections(payload.ocr_original,c,t));session.add(tr);session.flush()
+        if lookup:
+            session.add(SystemLookupORM(customer_id=cr.id,annual_accumulated_usd=lookup.annual_accumulated_usd,designated_bank_status=lookup.designated_bank_status,is_bank_designated=lookup.designated_bank_status!="NONE",designated_purpose=lookup.designated_purpose,is_delinquent_borrower=lookup.is_delinquent_borrower))
+        return {"customer_id":cr.id,"transaction_id":tr.id,"system_lookup":jsonable_encoder(lookup) if lookup else {"annual_accumulated_usd":"0","designated_bank_status":"NONE","designated_purpose":None,"is_delinquent_borrower":False,"is_registered_customer":False,"credit_rating":None,"annual_remittance_limit_usd":None}}
+
+@app.post("/api/analysis")
+def analyze(payload: AnalysisPayload):
+    c,t=payload.customer_profile,payload.transaction_request;r=t.recipient_info
+    if not t.raw_transaction_purpose: raise HTTPException(422,"송금 목적을 입력하세요.")
+    data=TransactionAnalysisInput(raw_transaction_purpose=t.raw_transaction_purpose,remittance_currency=t.remittance_currency,remittance_amount=str(t.remittance_amount) if t.remittance_amount is not None else None,recipient_name=r.recipient_name,recipient_country=r.recipient_country,recipient_type=_display(r.recipient_type) or None,beneficiary_bank_name=r.beneficiary_bank_name,customer_type=_display(c.customer_type),residence_status=_display(c.residence_status))
+    try:return get_llm_service().analyze_transaction(data)
+    except Exception as exc: raise HTTPException(503,str(exc)) from exc
+
+@app.post("/api/reason-codes/recommend")
+def recommend(payload: QueryPayload): return ReasonCodeMapper().search(payload.query_text,top_k=5)
+
+@app.put("/api/transactions/{transaction_id}/reason-code")
+def confirm_reason(transaction_id:int,payload:ReasonConfirmPayload):
+    with get_session() as session:
+        tx=session.get(TransactionORM,transaction_id);rc=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.code==payload.code,ReasonCodeORM.is_active.is_(True))).scalar_one_or_none()
+        if not tx or not rc: raise HTTPException(404,"거래 또는 사유코드를 찾지 못했습니다.")
+        tx.confirmed_reason_code=rc.code;tx.status=TransactionStatus.ANALYZED
+    return {"ok":True}
+
+@app.post("/api/regulations/search")
+def regulations(payload:RegulationPayload):
+    rc=payload.reason_code
+    retriever=RagRetriever();matches=retriever.search(f"{rc.name} {rc.description}",top_k=5,regulation_tags=rc.regulation_tags)
+    return {"matches":matches,"required_documents":build_required_documents_result(rc),"embedding_backend":retriever.embedding_backend}
+
+@app.post("/api/payment-procedure")
+def procedure(payload:ProcedurePayload):
+    for value,label in ((payload.amount_usd,"송금액"),(payload.accumulated_usd,"누계액")):
+        if value is not None and (not value.is_finite() or value<0): raise HTTPException(422,f"{label}이 올바르지 않습니다.")
+    return evaluate_payment_procedure(**payload.model_dump())
+
+@app.put("/api/transactions/{transaction_id}/documents")
+def documents(transaction_id:int,payload:DocumentsPayload):
+    with get_session() as session:
+        tx=session.get(TransactionORM,transaction_id)
+        if not tx: raise HTTPException(404,"거래를 찾지 못했습니다.")
+        tx.required_documents_checked=payload.checked;tx.status=TransactionStatus.DOCS_CHECKED
+    return {"ok":True}
+
+@app.get("/api/swift/{code}")
+def swift(code:str):
+    normalized=normalize_swift_bic(code)
+    if not is_valid_swift_bic_format(normalized): raise HTTPException(422,"SWIFT BIC 형식을 확인하세요.")
+    result=SwiftService().lookup(normalized or "")
+    body=jsonable_encoder(result);body["found"]=not hasattr(result,"found") or result.found
+    return body
+
+@app.post("/api/transactions/{transaction_id}/complete")
+def complete(transaction_id:int):
+    with get_session() as session:
+        tx=session.get(TransactionORM,transaction_id)
+        if not tx: raise HTTPException(404,"거래를 찾지 못했습니다.")
+        tx.status=TransactionStatus.COMPLETED
+    return {"ok":True}
+
+def _mask(value:str|None,keep:int=4):
+    if not value:return "-"
+    return value[:keep]+"*"*max(0,len(value)-keep)
+
+@app.get("/api/logs")
+def logs(q:str=""):
+    term=q.strip().lower()
+    with get_session() as session:
+        rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
+        for t in rows:
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","ocr_corrections":t.ocr_corrections}
+            if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
+        return out
+
+@app.get("/api/customers")
+def customers(q:str="",customer_type:str=""):
+    with get_session() as session:
+        stmt=select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)
+        if customer_type:stmt=stmt.where(RegisteredCustomerMaster.customer_type==customer_type)
+        if q.strip():stmt=stmt.where(or_(RegisteredCustomerMaster.name_ko.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.name_eng.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.identification_no.ilike(f"%{q.strip()}%")))
+        rows=session.execute(stmt).scalars().all();return [{"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
+
+@app.get("/api/reason-codes")
+def reason_codes(q:str=""):
+    with get_session() as session:
+        rows=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)).order_by(ReasonCodeORM.code)).scalars().all();term=q.lower().strip();return [jsonable_encoder(ReasonCode(code=r.code,name=r.name,category=r.category,description=r.description,keywords=r.keywords,required_documents=r.required_documents,regulation_tags=r.regulation_tags,is_active=r.is_active)) for r in rows if not term or term in f"{r.code} {r.name} {r.category} {r.description} {' '.join(r.keywords)}".lower()]
+
+@app.get("/api/purpose-codes")
+def purpose_codes(q:str=""):
+    term=q.lower().strip();return [e.__dict__ for e in all_purpose_code_entries() if not term or term in f"{e.code} {e.major_name} {e.middle_name} {e.minor_seq}".lower()]
