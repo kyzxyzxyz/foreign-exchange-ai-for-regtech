@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # ---- 실행 모드 ----
     llm_mode: Literal["mock", "live"] = "mock"
     ocr_mode: Literal["mock", "vision"] = "mock"
-    rag_mode: Literal["mock", "pdf"] = "mock"
+    rag_mode: Literal["mock", "pdf", "api"] = "mock"
 
     # ---- Ollama (LLM 분석 전용) ----
     # 로컬 Ollama(http://localhost:11434, 인증 불필요) 또는
@@ -79,6 +79,17 @@ class Settings(BaseSettings):
     # ---- Vector Store / RAG ----
     chroma_persist_dir: str = str(BASE_DIR / "data" / "chroma")
     regulation_pdf_dir: str = str(BASE_DIR / "data" / "regulations")
+
+    # ---- 국가법령정보 공동활용 Open API (RAG_MODE=api) ----
+    # OC 인증값만 .env에 추가하면 된다. 키는 로그, 캐시, 벡터 metadata에
+    # 저장하지 않는다. API는 사용자 검색 때마다 호출하지 않고 아래 cache에
+    # 최신 원문 snapshot을 보관한 뒤 그 snapshot을 ChromaDB에 색인한다.
+    law_api_key: str | None = None
+    law_api_base_url: str = "https://www.law.go.kr/DRF"
+    law_api_timeout: int = 30
+    law_api_cache_dir: str = str(BASE_DIR / "data" / "law_api_cache")
+    law_api_refresh_hours: int = 24
+    law_api_include_appendices: bool = True
 
     # ---- Logging ----
     log_level: str = "INFO"
