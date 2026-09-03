@@ -14,14 +14,23 @@ from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 logger = get_logger(__name__)
 
 
-def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> None:
+def _swift_ack_key() -> str:
+    # 조회한 SWIFT 코드가 바뀌면(재조회 포함) 체크박스도 다시 초기화되도록
+    # 코드별로 별도 위젯 키를 쓴다 - 이전 은행에서 체크했던 게 다른 은행
+    # 조회 결과에 그대로 남아있으면 안 되기 때문이다.
+    return f"fx_swift_ack_{st.session_state.get('swift_queried_code')}"
+
+
+def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
+    """조회 결과를 그리고, "다음"으로 넘어가려면 안내사항 확인 체크박스가
+    필요한지(``handling_note``가 있는지) 여부를 반환한다."""
     if isinstance(result, SwiftLookupNotFound):
         st.error(
             f"⚠️ SWIFT 정보를 조회할 수 없습니다.\n\n"
             f"등록되지 않은 SWIFT Code({result.swift_code})이거나 DB에 해당 데이터가 존재하지 않습니다.\n\n"
             "은행원 확인이 필요합니다."
         )
-        return
+        return False
 
     if result.is_sanctioned:
         st.error("⚠️ 확인 필요 - 제재 데이터 등재 은행")
@@ -41,9 +50,19 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> None:
             st.write(f"**제재 사유**: {result.sanction_reason or '-'}")
             st.warning("※ 최신 내부 제재 기준 및 은행 내부 절차 확인이 필요합니다.")
         if result.handling_note:
-            st.caption(f"안내사항: {result.handling_note}")
+            # 예: European Central Bank는 제재 대상은 아니지만("✅ 정상") 정책
+            # 기관 성격상 일반 개인/기업 상업 송금을 받지 않는 경우가 있음 -
+            # 이런 안내사항은 캡션 정도로는 놓치기 쉬워 st.warning으로 강조하고,
+            # 아래 체크박스로 실제로 읽었다는 확인을 받기 전엔 다음 단계로 못
+            # 넘어가게 한다.
+            st.warning(f"⚠️ 안내사항: {result.handling_note}")
+            st.checkbox(
+                "위 안내사항을 확인했습니다. 실제 처리 가능 여부는 은행원이 직접 판단합니다.",
+                key=_swift_ack_key(),
+            )
 
     st.caption("※ 이 조회 결과만으로 실제 송금 가능 여부를 자동 확정하지 않습니다.")
+    return bool(result.handling_note)
 
 
 def render() -> None:
@@ -88,19 +107,27 @@ def render() -> None:
                 logger.exception("SWIFT 조회 중 예기치 못한 오류")
                 st.error("SWIFT 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
 
+        ack_required = False
         if st.session_state.swift_result is not None:
-            _render_result(st.session_state.swift_result)
+            ack_required = _render_result(st.session_state.swift_result)
 
         st.divider()
         stale = normalized_code != st.session_state.get("swift_queried_code")
         if st.session_state.swift_result is not None and stale:
             st.caption("⚠️ 조회 이후 SWIFT BIC 입력값이 변경되었습니다. 다시 조회해주세요.")
 
+        ack_confirmed = st.session_state.get(_swift_ack_key(), False)
+        next_disabled = ack_required and not ack_confirmed
+        if next_disabled:
+            st.caption("⚠️ 위 안내사항 확인 체크박스를 눌러야 다음 단계로 진행할 수 있습니다.")
+
         foot_left, foot_right = st.columns(2)
         with foot_left:
             back_clicked = st.button("이전", type="primary", key="fx_swift_prev")
         with foot_right:
-            next_clicked = st.button("다음", type="primary", key="fx_swift_next")
+            next_clicked = st.button(
+                "다음", type="primary", key="fx_swift_next", disabled=next_disabled
+            )
 
     if next_clicked:
         st.session_state.step = 6
