@@ -16,6 +16,7 @@ venv/
 # Data / generated artifacts
 data/*.db
 data/chroma/
+data/law_api_cache/
 data/uploads/
 
 # Streamlit

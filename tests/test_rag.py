@@ -10,7 +10,7 @@ import config.settings as config_settings
 
 from services import embedding_client as embedding_client_module
 from rag import retriever as retriever_module
-from rag.chunker import chunk_text
+from rag.chunker import chunk_pages, chunk_text
 from rag.document_loader import PdfPage, find_regulation_pdfs, load_pdf_pages
 from rag.retriever import RagRetriever
 
@@ -30,6 +30,60 @@ def test_chunker_short_text_returns_single_chunk():
     chunks = chunk_text("짧은 텍스트입니다.", page_number=1)
     assert len(chunks) == 1
     assert chunks[0].page_number == 1
+
+
+def test_hierarchical_chunker_preserves_parent_and_splits_children():
+    pages = [
+        PdfPage(
+            file_name="법령.pdf",
+            page_number=1,
+            text=(
+                "제1조(목적) 이 법의 목적입니다.\n"
+                "① 첫 번째 항입니다. " + ("가나다라 " * 40) + "\n"
+                "② 두 번째 항입니다. " + ("마바사아 " * 40)
+            ),
+        )
+    ]
+
+    chunks = chunk_pages(
+        pages,
+        source_name="법령.pdf",
+        max_chars=180,
+        min_chars=60,
+        overlap=20,
+    )
+
+    assert len(chunks) > 1
+    assert {chunk.parent_id for chunk in chunks} == {chunks[0].parent_id}
+    assert all(chunk.article == "제1조" for chunk in chunks)
+    assert all(chunk.parent_content == chunks[0].parent_content for chunk in chunks)
+    assert all(len(chunk.content) <= 180 for chunk in chunks)
+    assert "① 첫 번째 항" in chunks[0].parent_content
+    assert "② 두 번째 항" in chunks[0].parent_content
+
+
+def test_hierarchical_chunker_keeps_article_across_pages():
+    pages = [
+        PdfPage(
+            file_name="법령.pdf",
+            page_number=1,
+            text="제5-11조(사용료)\n① 첫 페이지에서 시작하는 내용입니다.",
+        ),
+        PdfPage(
+            file_name="법령.pdf",
+            page_number=2,
+            text="첫 조문의 계속 내용입니다.\n② 두 번째 항입니다.\n제5-12조(다음 조문)\n① 다음 조문입니다.",
+        ),
+    ]
+
+    chunks = chunk_pages(pages, source_name="법령.pdf", max_chars=120, min_chars=30, overlap=10)
+    first_article = [chunk for chunk in chunks if chunk.article == "제5-11조"]
+    second_article = [chunk for chunk in chunks if chunk.article == "제5-12조"]
+
+    assert first_article
+    assert second_article
+    assert "첫 조문의 계속 내용입니다." in first_article[0].parent_content
+    assert "제5-12조" not in first_article[0].parent_content
 
 
 def test_document_loader_handles_invalid_pdf_gracefully(tmp_path):
@@ -73,6 +127,42 @@ def test_regulation_and_article_search_with_sample_flag(monkeypatch, tmp_path):
     assert top.article
     assert top.is_sample is True
     assert top.file_name
+
+
+def test_search_returns_matched_child_content_not_parent(monkeypatch, tmp_path):
+    """검색 결과 content는 Parent 전체가 아니라 실제 검색된 Child 원문이어야 한다."""
+
+    fake_settings = config_settings.Settings(
+        chroma_persist_dir=str(tmp_path / "rag_chroma_child_return"),
+        rag_mode="pdf",
+        regulation_pdf_dir=str(tmp_path / "regs"),
+    )
+    monkeypatch.setattr(retriever_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(embedding_client_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(retriever_module, "get_session", make_isolated_get_session(tmp_path))
+
+    # 하나의 Parent가 여러 Child로 분리되도록 충분히 긴 조문을 만든다.
+    fake_pages = [
+        PdfPage(
+            file_name="child-return.pdf",
+            page_number=1,
+            text=(
+                "제1조(테스트)\n"
+                "① 첫 번째 항입니다. " + ("가나다라 " * 180) + "\n"
+                "② 두 번째 항의 고유검색어 CHILD_TARGET 입니다. " + ("마바사아 " * 180)
+            ),
+        )
+    ]
+    monkeypatch.setattr(retriever_module, "load_all_regulation_pdfs", lambda _dir: fake_pages)
+
+    retriever = RagRetriever()
+    matches = retriever.search("CHILD_TARGET")
+
+    assert matches
+    top = matches[0]
+    parent_text = next(iter(retriever._parents.values()))["content"]
+    assert top.content != parent_text
+    assert top.content in parent_text
 
 
 def test_regulation_search_no_match_with_empty_index(monkeypatch, tmp_path):
@@ -121,3 +211,30 @@ def test_pdf_mode_preserves_page_and_file_citation(monkeypatch, tmp_path):
     assert top.page_number == 35
     assert top.is_sample is False
     assert top.article == "제5-11조"
+
+
+def test_known_payment_article_uses_exact_lookup(monkeypatch, tmp_path):
+    fake_settings = config_settings.Settings(
+        chroma_persist_dir=str(tmp_path / "rag_chroma_exact_article"),
+        rag_mode="pdf",
+        regulation_pdf_dir=str(tmp_path / "regs"),
+    )
+    monkeypatch.setattr(retriever_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(embedding_client_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(retriever_module, "get_session", make_isolated_get_session(tmp_path))
+    fake_pages = [
+        PdfPage(
+            file_name="외국환거래규정.pdf",
+            page_number=10,
+            text=(
+                "제4-2조(지급등의 절차)\n증빙서류를 제출한다.\n"
+                "제7-2조(다른 조문)\n비슷한 지급 표현이 반복된다."
+            ),
+        )
+    ]
+    monkeypatch.setattr(retriever_module, "load_all_regulation_pdfs", lambda _dir: fake_pages)
+
+    retriever = RagRetriever()
+    matches = retriever.get_articles(("제4-2조제1항",))
+    assert [match.article.replace(" ", "") for match in matches] == ["제4-2조"]
+    assert "제7-2조" not in matches[0].content
