@@ -89,6 +89,7 @@ class AdminCustomerPayload(BaseModel):
     identification_no: str = Field(min_length=1, max_length=50)
     name_ko: str = Field(min_length=1, max_length=100)
     name_eng: str | None = Field(default=None, max_length=100)
+    account_number: str = Field(min_length=1, max_length=20)
     customer_type: str = Field(pattern=r"^(INDIVIDUAL|CORPORATE)$")
     residence_status: str = Field(pattern=r"^(RESIDENT|NON_RESIDENT|FOREIGN_RESIDENT)$")
     credit_rating: int = Field(ge=1, le=10)
@@ -351,7 +352,7 @@ def customers(q:str="",customer_type:str=""):
         stmt=select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)
         if customer_type:stmt=stmt.where(RegisteredCustomerMaster.customer_type==customer_type)
         if q.strip():stmt=stmt.where(or_(RegisteredCustomerMaster.name_ko.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.name_eng.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.identification_no.ilike(f"%{q.strip()}%")))
-        rows=session.execute(stmt).scalars().all();return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
+        rows=session.execute(stmt).scalars().all();return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":_mask(r.account_number,keep=4),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
 
 @app.get("/api/reason-codes")
 def reason_codes(q:str=""):
@@ -396,7 +397,7 @@ def admin_log_update(item_id:int,payload:AdminLogPayload):
     return {"ok":True}
 
 def _admin_customer_row(r:RegisteredCustomerMaster):
-    return {"id":r.id,"identification_no":r.identification_no,"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower}
+    return {"id":r.id,"identification_no":r.identification_no,"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":r.account_number,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower}
 
 @app.get("/api/admin/customers",dependencies=[Depends(require_admin)])
 def admin_customers():
