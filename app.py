@@ -61,6 +61,7 @@ _STEP_RENDERERS = {
 _MODE_LABELS = {
     "mock": "Mock",
     "pdf": "PDF",
+    "api": "국가법령정보 API",
 }
 
 
@@ -79,7 +80,7 @@ def _model_mode_label(mode: str, model_name: str) -> str:
 def _rag_mode_label(rag_mode: str, llm_mode: str, embed_model: str) -> str:
     """RAG 모드 배지 라벨.
 
-    RAG_MODE(mock/pdf)는 색인하는 원문이 샘플 텍스트냐 실제 PDF냐만
+    RAG_MODE(mock/pdf/api)는 색인하는 원문이 샘플 텍스트/PDF/API냐만
     결정할 뿐, 검색 자체는 어느 쪽이든 항상 같은 두 구성요소가 담당한다
     (rag/retriever.py): 임베딩(텍스트→벡터 변환)과 ChromaDB
     (``chromadb.PersistentClient``, 벡터 저장/검색)다.
@@ -118,6 +119,7 @@ def _init_state() -> None:
         "regulation_matches_for_code": None,
         "regulation_embedding_backend": None,
         "payment_procedure_citations": None,
+        "payment_procedure_citations_for_articles": None,
         "required_documents": None,
         "required_documents_for_code": None,
         "swift_result": None,
