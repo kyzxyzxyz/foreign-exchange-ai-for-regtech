@@ -3394,3 +3394,66 @@ data/generate_registered_customers.py data/registered_customers.csv`로
 데이터 다시 생성해줘" 요청으로 같은 수정을 다시 적용하고 CSV/DB를
 재생성했습니다 - 왔다 갔다 한 이력이지만 최종 코드는 검증번호까지
 실제로 유효한 상태입니다.
+
+## 41.52 Vision OCR 컨텍스트 크기 초과 오류 수정 + 비정상적으로 큰 PDF 페이지의 토큰 폭증 방지
+
+사용자가 실제 화면에서 마주친 오류를 그대로 붙여넣었습니다:
+
+```
+Ollama Vision 모델 호출에 실패했습니다: {"error":{"code":400,"message":
+"request (4396 tokens) exceeds the available context size (4096 tokens),
+try increasing it", ...}}
+```
+
+`services/ocr/vision_ocr.py`의 `VisionOCRService.extract()`가
+`ollama.Client.chat()`을 호출할 때 `options`(컨텍스트 크기 `num_ctx`)를
+전혀 지정하지 않아, 서버/모델 기본값(4096)이 그대로 쓰이고 있었습니다.
+신청서 이미지를 인코딩한 토큰만으로 4396토큰이 필요해 기본값을
+초과한 것으로, 해상도나 촬영 상태 문제가 아니라 설정 누락이었습니다.
+
+`config/settings.py`에 `ollama_vision_num_ctx: int = 8192`를 추가하고,
+`vision_ocr.py`의 `chat()` 호출에 `options={"num_ctx": self._num_ctx}`를
+넘기도록 수정했습니다. `.env.example`에도 `OLLAMA_VISION_NUM_CTX=8192`
+안내를 추가했습니다.
+
+이어서 사용자가 "모델이 지원하는 최대치가 얼마야? 최대치까지 키우면
+안 좋은 점 있어?"라고 물어, 로컬 `ollama show qwen2.5vl`로 실제 모델의
+컨텍스트 길이(128000, YaRN 확장)를 직접 확인해 보여주고, 무작정
+최대치로 키우면 Ollama가 `num_ctx` 크기만큼 KV 캐시를 요청 시점에 미리
+할당해(실제 사용량과 무관하게) 통합 메모리를 많이 잡아먹고 콜드스타트도
+더 느려진다는 점을 설명했습니다(8192면 이미 필요량의 2배 여유가 있어
+충분).
+
+`_PDF_RENDER_SCALE`(PDF를 몇 배로 렌더링할지)에 대한 질문이 이어졌고,
+"보통 넣는 pdf dpi가 300정도 될거같은데 어떻게 하면 좋을까?"라는 물음에는
+바로 배율을 올리기보다 실제 인식 실패 사례로 먼저 확인해보자고
+제안했습니다(사용자는 이번엔 코드 변경 없이 정보만 확인하는 쪽을
+선택).
+
+이후 사용자가 실제 파일(`Scan_20260903_153756.pdf`, 50쪽/4.9MB로
+표시됐지만 실제 PDF `/Count`는 1)을 제시하며 해상도 확인을 요청했습니다.
+`pypdfium2`로 페이지 크기(2003×2911pt = 27.8×40.4인치, A0급)와 내장
+이미지의 `FPDF_IMAGEOBJ_METADATA`(`horizontal_dpi`/`vertical_dpi`)를
+직접 읽어 **72 DPI**임을 확인했습니다.
+
+"72dpi였는데 왜 컨텍스트 크기를 넘은거지?"라는 질문에는, 모델이
+토큰화하는 기준은 DPI(밀도)가 아니라 **절대 픽셀 크기**라는 점을
+`_rasterize_first_page()`를 실제로 돌려 증명했습니다: 이 PDF는 페이지
+자체가 비정상적으로 커서(27.8×40.4인치) 72 DPI인데도 내장 이미지가
+이미 2003×2911(≈580만 화소)였고, 여기에 `_PDF_RENDER_SCALE=2.0`이
+그대로 곱해져 최종 렌더링 결과가 **4006×5822(≈2330만 화소)**까지
+커졌습니다(로컬 `qwen2.5vl`에 실제로 태워보니 2분 넘게 응답이 없어
+타임아웃 - 그 자체가 비정상적으로 큰 이미지라는 증거였습니다). 일반
+A4/Letter 신청서(배율 2.0 기준 1191×1684~1224×1584px)와 비교하면
+면적 기준 수십 배 큰 이미지였던 것입니다.
+
+사용자가 "추가해줘"라고 확인해, `_rasterize_first_page()`에서 렌더링
+*전에* `page.get_size()`로 페이지 크기(pt)를 먼저 확인하고, 배율을
+곱한 결과의 긴 쪽이 `_MAX_RENDER_DIM_PX=1800`px을 넘지 않도록
+`scale = min(_PDF_RENDER_SCALE, _MAX_RENDER_DIM_PX / max(width_pt,
+height_pt))`로 배율 자체를 낮추도록 수정했습니다. 1800px은 표준
+A4(842pt×2.0=1684px)/Letter(792pt×2.0=1584px)에는 영향이 없고, 이번
+비정상 파일에는 배율이 자동으로 0.618까지 낮아져 최종 렌더링이
+1239×1800(≈2.2메가픽셀)로 줄어드는 것을 직접 확인했습니다. 기존 실제
+신청서 테스트 파일(`data/forms/하나은행_외화송금신청서_3-09-0131.pdf`)로
+`tests/test_vision_ocr.py`를 재실행해 회귀가 없음을 확인했습니다.
