@@ -167,7 +167,7 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석 + 사유코드/RAG 임베딩까지 수행 |
 | `OCR_MODE` | `mock` (기본) / `vision` | 아래 "OCR 모드" 참고 |
-| `RAG_MODE` | `mock` (기본) / `pdf` | `pdf`면 `data/regulations/`의 실제 PDF를 색인 |
+| `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문 snapshot을 색인 |
 
 ### OCR 모드
 
@@ -259,6 +259,24 @@ Ollama(로컬/Cloud 모두) 연결이 실패하면 LLM 분석은 화면에 오�
 표시되고, 임베딩(사유코드/RAG 검색)은 자동으로 경량 해시 기반 임베딩으로
 폴백하여 검색 파이프라인 자체는 계속 동작합니다 (정확도는 낮아질 수
 있습니다).
+
+### 국가법령정보 공동활용 API (RAG_MODE=api, 최종 권장)
+
+기존 `.env`의 다른 값을 바꾸지 말고 `.env.example` 하단의 API 블록을
+추가한 뒤 아래 두 값만 설정합니다.
+
+```dotenv
+RAG_MODE=api
+LAW_API_KEY=발급받은_OC_값
+```
+
+앱은 외국환거래법·시행령·외국환거래규정만 동기화하며, 매 검색마다 API를
+호출하지 않습니다. 최신 응답을 `data/law_api_cache/`에 last-good snapshot으로
+저장한 뒤 ChromaDB를 검색합니다. API 장애 시 정상 snapshot이 있으면 그것을
+사용합니다. 법/시행령/규정/서식은 서로 다른 역할로 분리되어 필요서류 검색에
+불필요한 상위법이나 서식 본문이 섞이지 않습니다. 삭제된 항·호는 번호만
+남기지 않고 `삭제`로 표시하며 원래 호 번호도 그대로 유지합니다. 자세한 내용은
+[`RAG_API_GENERALIZED_V6.md`](RAG_API_GENERALIZED_V6.md)를 참고하세요.
 
 ### RAG용 국가법령정보센터 PDF 등록 (RAG_MODE=pdf)
 
