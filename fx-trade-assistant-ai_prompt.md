@@ -3217,3 +3217,43 @@ SWIFT 건수(29→31, 정상 23→25)·등록 고객 마스터 설명(영문 법
 `OLLAMA_API_KEY`만 남기고, `OLLAMA_VISION_API_KEY`/`OLLAMA_EMBED_API_KEY`는
 각각 OCR/RAG 섹션으로 옮겨 "기본은 로컬 Ollama라 비워둠(인증 불필요)"
 주석을 달아 헷갈리지 않게 했습니다.
+
+## 41.47 .env 인라인 주석이 Ollama 클라이언트 UnicodeEncodeError를 유발하던 버그 수정
+
+브라우저로 앱을 띄우고 LLM_MODE=live/OCR_MODE=vision/RAG_MODE=pdf로 바꿔
+확인하던 중, 사용자가 "OCR 분석 중 예기치 못한 오류가 발생했습니다.
+다시 업로드해주세요."라는 실제 화면 에러 메시지를 보고했습니다.
+`preview_logs`로 서버 로그를 확인한 결과 `frontend/upload.py` →
+`get_ocr_service()` → `VisionOCRService.__init__` → `build_ollama_client`
+→ `httpx.Client` 생성 과정에서 `UnicodeEncodeError: 'ascii' codec can't
+encode characters...`가 나고 있었습니다.
+
+**원인**: 41.46에서 `.env.example`을 정리하며 넣은
+`OLLAMA_VISION_API_KEY=          # 기본은 로컬 Ollama라 비워둠(인증
+불필요)`처럼 **값과 같은 줄에 붙인 인라인 주석**이 원인이었습니다.
+`python -c "from config.settings import get_settings; print(repr(get_settings().ollama_vision_api_key))"`로
+직접 찍어보니 값이 `''`가 아니라 `"# 기본은 로컬 Ollama라 비워둠(인증
+불필요)"` 문자열 그대로였습니다 - `python-dotenv`가 이 인라인 `#` 주석을
+잘라내지 않고 값에 그대로 포함시킨 것입니다. 이 "API 키"가 Ollama
+클라이언트의 `Authorization: Bearer <값>` HTTP 헤더로 들어가면서 한글을
+ASCII로 인코딩하지 못해 터졌습니다. 같은 패턴의 `OLLAMA_EMBED_API_KEY`도
+동일한 버그를 안고 있었습니다(RAG 임베딩 호출 시 똑같이 터질 수 있는
+상태였음).
+
+**수정**: `.env`(사용자의 실제 설정 파일)와 `.env.example` 양쪽에서
+인라인 주석을 값 윗줄의 별도 주석으로 옮겼습니다 - `# 설명` 다음 줄에
+`KEY=값` 형태로. 수정 후 같은 `repr()` 확인으로 두 값 모두 빈 문자열로
+정상 파싱되는 것과, `VisionOCRService()`를 직접 생성해도 예외 없이
+성공하는 것을 확인했습니다. README "2. 실행 모드"에 "`KEY=값 # 설명`처럼
+같은 줄에 주석을 달지 말라"는 경고 문단을 추가해 재발을 방지했습니다.
+
+**참고**: 이 세션 도중 브랜치/PR 흐름에 혼선이 있었습니다 - 로컬 클론의
+`origin`이 처음엔 포크(`GrayBoxTool/foreign-exchange-ai-for-regtech`)였다가
+이후 원본(`kyzxyzxyz/foreign-exchange-ai-for-regtech`)으로 바뀌어 있었고,
+41.42~41.46 커밋이 담긴 PR(#4)이 이미 `kyzxyzxyz:master`에 merge된
+뒤였습니다(GrayBoxTool의 `deploy/netlify-render`(#5)·`sh_rag_update`(#2)도
+함께 merge됨). 그래서 이번 41.47 버그는 그 merge된 최신 master 위에서
+직접 발견·수정한 것입니다 - `.claude/launch.json`은 `sh_rag_update`
+병합 과정에서 저장소에서 제거되어 있었으나, 로컬에서 앱을 미리보기로
+띄우려면 필요해 다시 만들되(git에는 커밋하지 않고 로컬 전용으로 유지)
+git 이력을 존중했습니다.
