@@ -531,6 +531,12 @@ tests/                      # pytest
   캡션이 표시됩니다 - 사이드바의 RAG 배지가 "bge-m3 + ChromaDB"로
   표시되어도 실제 검색은 해시 임베딩으로 이뤄졌을 수 있다는 걸 알리기
   위함입니다.
+- **로딩 스피너 문구**: `ReasonCodeMapper`/`RagRetriever`(둘 다
+  `@st.cache_resource`로 프로세스당 한 번만 생성)를 처음 만들 때 Streamlit이
+  자동으로 띄우는 스피너에 `show_spinner`로 "사유코드 검색 엔진을 준비하는
+  중입니다..."/"법령 검색 엔진을 준비하는 중입니다..."를 지정해뒀습니다 -
+  지정하지 않으면 Streamlit 기본값인 내부 함수명(`_get_reason_code_mapper()`
+  등)이 그대로 화면에 노출됩니다.
 
 ---
 

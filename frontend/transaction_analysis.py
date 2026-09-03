@@ -19,7 +19,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner="사유코드 검색 엔진을 준비하는 중입니다...")
 def _get_reason_code_mapper() -> ReasonCodeMapper:
     """ReasonCodeMapper(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
     한 번만 만들어 재사용한다. 이게 없으면 "AI 거래 문맥 분석 시작"을 누를 때마다
