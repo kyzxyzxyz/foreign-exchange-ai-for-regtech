@@ -47,6 +47,16 @@ _SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".png", ".pdf"}
 # 약 144DPI - 손글씨 인식에 충분하면서 과도하게 큰 이미지는 아니다.
 _PDF_RENDER_SCALE = 2.0
 
+# 렌더링 결과의 긴 쪽 최대 픽셀. 표준 A4/Letter 신청서라면 위 배율(2.0)로도
+# 이 한도(1800px)를 넘지 않는다(A4 842pt*2.0=1684px, Letter 792pt*2.0=1584px).
+# 하지만 실제로 스캐너가 페이지를 비정상적으로 크게 잡거나(예: A0급
+# 캔버스에 낮은 DPI로 찍은 스캔) 원본 PDF 페이지 자체가 큰 경우, 배율을
+# 그대로 곱하면 수천만 화소짜리 이미지가 나와 Vision 모델의 컨텍스트
+# 크기를 훨씬 초과한다(모델은 DPI가 아니라 절대 픽셀 수로 토큰화하므로
+# DPI가 낮아도 페이지가 크면 그만큼 토큰이 늘어난다). 렌더링 전에 페이지
+# 크기를 먼저 확인해 이 한도를 넘지 않도록 배율을 낮춘다.
+_MAX_RENDER_DIM_PX = 1800
+
 
 def _rasterize_first_page(pdf_path: Path) -> tuple[Path, int]:
     """PDF 첫 페이지를 임시 PNG 파일로 렌더링하고 (경로, 전체 페이지 수)를 반환한다."""
@@ -56,7 +66,9 @@ def _rasterize_first_page(pdf_path: Path) -> tuple[Path, int]:
     try:
         page_count = len(pdf)
         page = pdf[0]
-        bitmap = page.render(scale=_PDF_RENDER_SCALE)
+        width_pt, height_pt = page.get_size()
+        scale = min(_PDF_RENDER_SCALE, _MAX_RENDER_DIM_PX / max(width_pt, height_pt))
+        bitmap = page.render(scale=scale)
         image = bitmap.to_pil()
     finally:
         pdf.close()
@@ -114,6 +126,7 @@ class VisionOCRService(OCRService):
             api_key=settings.ollama_vision_api_key,
         )
         self._model = settings.ollama_vision_model
+        self._num_ctx = settings.ollama_vision_num_ctx
 
     def extract(self, file_path: str | Path) -> OCRExtractionResult:
         path = Path(file_path)
@@ -145,6 +158,10 @@ class VisionOCRService(OCRService):
                             "images": [str(image_path)],
                         }
                     ],
+                    # 지정하지 않으면 모델/서버 기본 컨텍스트 크기(흔히 4096)를
+                    # 쓰는데, 이미지 인코딩 토큰만으로 이를 넘기기 쉬워
+                    # "exceed_context_size_error"가 난다. 명시적으로 키운다.
+                    options={"num_ctx": self._num_ctx},
                 )
             except Exception as exc:  # noqa: BLE001 - Ollama 클라이언트 예외를 통일된 오류로 변환
                 logger.exception("Vision OCR 호출 실패")
