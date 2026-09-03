@@ -48,6 +48,7 @@ _FIXED_DEMO_CUSTOMERS = [
         "identification_no": "980317-1234567",
         "name_ko": "최기영",
         "name_eng": "KIYOUNG CHOI",
+        "account_number": "391-910023-01234",
         "customer_type": "INDIVIDUAL",
         "residence_status": "RESIDENT",
         "credit_rating": 4,
@@ -75,10 +76,15 @@ _GIVEN_NAMES = [
 ]
 
 _CORP_STEMS = [
-    "대한", "한빛", "글로벌", "동아", "서울", "한강", "미래", "태평양", "신성", "우리",
-    "동양", "삼일", "국제", "센트럴", "코리아", "그린", "블루오션", "이스트", "하나", "빛나",
+    ("대한", "DAEHAN"), ("한빛", "HANBIT"), ("글로벌", "GLOBAL"), ("동아", "DONGA"), ("서울", "SEOUL"),
+    ("한강", "HANGANG"), ("미래", "MIRAE"), ("태평양", "TAEPYEONGYANG"), ("신성", "SINSEONG"), ("우리", "WOORI"),
+    ("동양", "DONGYANG"), ("삼일", "SAMIL"), ("국제", "KOOKJE"), ("센트럴", "CENTRAL"), ("코리아", "KOREA"),
+    ("그린", "GREEN"), ("블루오션", "BLUEOCEAN"), ("이스트", "EAST"), ("하나", "HANA"), ("빛나", "BITNA"),
 ]
-_CORP_KINDS = ["무역", "상사", "물산", "전자", "식품", "바이오", "인터내셔널", "solutions", "테크", "실업"]
+_CORP_KINDS = [
+    ("무역", "TRADE"), ("상사", "CORP"), ("물산", "INDUSTRIES"), ("전자", "ELECTRONICS"), ("식품", "FOODS"),
+    ("바이오", "BIO"), ("인터내셔널", "INTERNATIONAL"), ("solutions", "SOLUTIONS"), ("테크", "TECH"), ("실업", "ENTERPRISE"),
+]
 
 # 기존지정목적 3자리 코드 체계 - 실제 외국환거래 목적코드가 아니라 이
 # 프로젝트에서 임의로 만든 것이다. 1번째 자리=대분류, 2번째 자리=중분류
@@ -125,6 +131,20 @@ def _random_corporate_id(rng: random.Random) -> str:
     return f"{rng.randint(100, 999)}-{rng.randint(10, 99)}-{rng.randint(10000, 99999)}"
 
 
+def _random_hana_account_number(rng: random.Random) -> str:
+    """하나은행 계좌번호 형식(3-6-5 자릿수, 예: 391-910023-01234)을 흉내낸다.
+
+    앞 3자리는 지점코드, 가운데 6자리는 계좌종류/일련번호, 마지막 5자리는
+    일련번호(체크섬 포함)에 해당하는 자리다 - 실제 지점코드 체계는 아니고
+    자릿수 형식만 맞춘 Mock이다.
+    """
+
+    branch = rng.randint(100, 999)
+    mid = rng.randint(0, 999_999)
+    tail = rng.randint(0, 99_999)
+    return f"{branch:03d}-{mid:06d}-{tail:05d}"
+
+
 def _random_registered_since(rng: random.Random) -> date:
     days_ago = rng.randint(30, 15 * 365)
     return date.today() - timedelta(days=days_ago)
@@ -152,6 +172,7 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
     rows: list[dict] = list(_FIXED_DEMO_CUSTOMERS)
     used_ids: set[str] = {c["identification_no"] for c in _FIXED_DEMO_CUSTOMERS}
     used_names: set[str] = {c["name_ko"] for c in _FIXED_DEMO_CUSTOMERS}
+    used_accounts: set[str] = {c["account_number"] for c in _FIXED_DEMO_CUSTOMERS}
     n_individual -= len(_FIXED_DEMO_CUSTOMERS)
 
     def _unique_id(factory) -> str:
@@ -159,6 +180,13 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
             candidate = factory(rng)
             if candidate not in used_ids:
                 used_ids.add(candidate)
+                return candidate
+
+    def _unique_account_number() -> str:
+        while True:
+            candidate = _random_hana_account_number(rng)
+            if candidate not in used_accounts:
+                used_accounts.add(candidate)
                 return candidate
 
     def _unique_individual_name() -> tuple[str, str]:
@@ -172,12 +200,14 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
                 used_names.add(name_ko)
                 return name_ko, f"{given_en} {sur_en}"
 
-    def _unique_corporate_name() -> str:
+    def _unique_corporate_name() -> tuple[str, str]:
         while True:
-            name_ko = f"(주){rng.choice(_CORP_STEMS)}{rng.choice(_CORP_KINDS)}"
+            stem_ko, stem_en = rng.choice(_CORP_STEMS)
+            kind_ko, kind_en = rng.choice(_CORP_KINDS)
+            name_ko = f"(주){stem_ko}{kind_ko}"
             if name_ko not in used_names:
                 used_names.add(name_ko)
-                return name_ko
+                return name_ko, f"{stem_en} {kind_en} CO., LTD."
 
     # 기존지정목적 100가지 코드 중 고정 데모 고객이 이미 쓴 걸 빼고 나머지를
     # 섞어서, 지정 상태가 SELF인 고객에게만 하나씩 순서대로 나눠준다(OTHER/
@@ -202,6 +232,7 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
                 "identification_no": _unique_id(_random_individual_id),
                 "name_ko": name_ko,
                 "name_eng": name_eng,
+                "account_number": _unique_account_number(),
                 "customer_type": "INDIVIDUAL",
                 "residence_status": rng.choices(
                     ["RESIDENT", "NON_RESIDENT", "FOREIGN_RESIDENT"], weights=[80, 12, 8]
@@ -218,7 +249,7 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
         )
 
     for _ in range(n_corporate):
-        name_ko = _unique_corporate_name()
+        name_ko, name_eng = _unique_corporate_name()
         is_delinquent = rng.random() < 0.05
         accumulated_ratio = rng.uniform(0, 1.1) if not is_delinquent else rng.uniform(0.9, 1.3)
         bank_status = _random_bank_status(rng)
@@ -226,7 +257,8 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
             {
                 "identification_no": _unique_id(_random_corporate_id),
                 "name_ko": name_ko,
-                "name_eng": "",
+                "name_eng": name_eng,
+                "account_number": _unique_account_number(),
                 "customer_type": "CORPORATE",
                 "residence_status": "RESIDENT",
                 "credit_rating": _random_credit_rating(rng),
@@ -247,7 +279,7 @@ def build_rows(n_individual: int = 70, n_corporate: int = 30) -> list[dict]:
 def main() -> None:
     rows = build_rows()
     fieldnames = [
-        "identification_no", "name_ko", "name_eng", "customer_type", "residence_status",
+        "identification_no", "name_ko", "name_eng", "account_number", "customer_type", "residence_status",
         "credit_rating", "annual_remittance_limit_usd", "annual_accumulated_usd",
         "designated_bank_status", "is_bank_designated", "designated_purpose",
         "is_delinquent_borrower", "registered_since",
