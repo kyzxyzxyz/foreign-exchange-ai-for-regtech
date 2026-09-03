@@ -3285,3 +3285,112 @@ git 이력을 존중했습니다.
 파일 업로드는 OS 다이얼로그가 필요해 이 환경에서 직접 재현할 수
 없어, 실제 스피너 문구 노출 여부는 사용자가 직접 업로드해 확인하도록
 안내했습니다.
+
+## 41.49 팀원의 프론트엔드/RAG 작업이 원본 master에 merge된 뒤 전체 점검
+
+"이제 팀원이 프론트엔드랑 RAG 작업한거 원본 마스터에 다 합쳤어 니가
+프로젝트 전체 훑어보고 고쳐야할 사항 좀 알려줘" 요청으로 `pytest`(67건
+전체 통과 확인) · 병합 충돌 마커 검색 · `config/settings.py`/`.env.example`
+대조 · `render_api.py`(Render 배포용 별도 FastAPI 서버) 대조까지
+훑어보고 세 가지를 찾았습니다.
+
+- **🔴 심각**: `render_api.py`의 관리자 API(`AdminCustomerPayload`,
+  `_set_customer`, `/api/admin/customers`, `_admin_customer_row`)가
+  41.44에서 `RegisteredCustomerMaster`에 추가한 `account_number`를
+  전혀 모르고 있었습니다 - 이 API로 고객을 만들거나 수정하면
+  `account_number`가 `NULL`로 남는데, `frontend/customer_data.py`의
+  `_mask_account()`/`_mask_tail()`은 `None.split()`을 그대로 호출해
+  "고객 데이터" 화면 전체가 죽는 구조였습니다(seed 데이터에는 없는
+  값이라 지금까지 드러나지 않았을 뿐).
+- **🟡 중간**: README "국가법령정보 공동활용 API(RAG_MODE=api)" 섹션이
+  "`.env.example` 하단의 API 블록을 추가한 뒤"라고 안내하는데, 41.46에서
+  `.env.example`을 간단하게 정리할 때 팀원이 `sh_rag_update`에서 추가한
+  `RAG_MODE=api`/`LAW_API_*` 6개 설정을 모르는 채로 그 블록을 통째로
+  빠뜨렸습니다.
+- **🟢 사소**: `RAG_API_GENERALIZED_V4~V6.md`, `RAG_CHUNKING_V1.md`,
+  `RAG_REQUIRED_DOCUMENT_GENERALIZED_PDF_V3.md`,
+  `RAG_REQUIRED_DOCUMENT_RETRIEVAL_FIX.md` 6개 RAG 설계 초안이 저장소
+  루트에 널려 있는데, README는 최신판인 V6만 참조하고 있었습니다
+  (`grep`으로 다른 문서는 어디서도 참조되지 않는 것을 확인).
+
+"중간은 수정하면 어떤식으로 수정할거야?"라는 질문에 초안(README가
+안내한 대로 `RAG_MODE=api` + `LAW_API_KEY` 두 줄만)을 먼저 보여줬으나,
+사용자가 "일단 그건 놔두고 심각 사소부터 먼저 고쳐줘"라고 순서를
+정해줬습니다.
+
+**심각 수정**: `AdminCustomerPayload`에 `account_number: str =
+Field(min_length=1, max_length=20)` 추가(→ `_set_customer`의
+`model_dump()` 루프가 자동으로 반영). 공개 `/api/customers`는 기존
+`identification_no` 마스킹과 같은 방식으로 `_mask(r.account_number,
+keep=4)`, 관리자 전용 `/api/admin/customers`(`_admin_customer_row`)는
+원본 그대로 반환하도록 응답 딕셔너리에도 추가했습니다.
+`frontend/customer_data.py`의 `_mask_tail`/`_mask_account`는 값이
+비어있으면(`None`/`""`) `"-"`를 반환하도록 방어 코드를 추가해, 앞으로
+어떤 경로로 값이 비어도 화면이 죽지 않게 했습니다.
+
+**사소 수정**: 처음엔 `docs/archive/`라는 새 경로를 만들어 낡은 5개를
+옮겼는데, 사용자가 "`docs/archive/` 이거 새로 만든 경로지? rag 관련
+파일들은 다 rag 폴더로 옮기고 경로도 거기서 잘 찾아서 사용하도록 수정해
+새로 만든 경로는 없애고"라고 정정했습니다. `docs/` 자체를 없애고
+6개(V4~V6 포함) 전부 기존 `rag/` 폴더로 `git mv`, README의
+`RAG_API_GENERALIZED_V6.md` 링크 경로도 `rag/RAG_API_GENERALIZED_V6.md`로
+갱신했습니다. 두 수정 모두 `pytest` 67건 재통과를 확인했습니다.
+
+## 41.50 .env.example의 RAG_MODE=api / LAW_API_* 블록 복원
+
+미뤄뒀던 41.49의 🟡 중간 항목을 다시 꺼내 "이거 RAG readme 다 확인하고
+수정하려는거야?"라는 확인 질문에, 코드(`config/settings.py`)와
+README만 기준으로 삼고 낡은 설계 초안까지 다 읽을 필요는 없다고
+답했습니다. 다만 README가 가리키는 최신판 `rag/RAG_API_GENERALIZED_V6.md`의
+"설정" 항목만 대조해보니, README 본문의 "두 값만 설정" 설명과 달리
+V6는 `LAW_API_KEY` 외에 `LAW_API_BASE_URL`/`LAW_API_TIMEOUT`/
+`LAW_API_CACHE_DIR`/`LAW_API_REFRESH_HOURS`/`LAW_API_INCLUDE_APPENDICES`까지
+6개 값을 전부 예시로 보여주고 있었습니다. `.env.example`의 다른
+섹션(LLM/OCR/RAG-pdf)도 이미 "모드 스위치 하나"가 아니라 그 모드의
+설정을 전부 나열하는 방식이라, 일관성을 맞춰 6개 전부 넣는 안으로
+사용자에게 재확인한 뒤("지금 이렇게 진행해") 반영했습니다.
+
+- `.env.example`: `RAG_MODE` 설명에 `api` 옵션 추가, RAG 섹션 끝에
+  `LAW_API_KEY`(빈 값)부터 `LAW_API_INCLUDE_APPENDICES=true`까지
+  6줄 추가(값은 전부 `config/settings.py` 기본값과 동일하게 맞춤).
+- README: "`.env.example` 하단의 API 블록을 추가한 뒤"(블록이 없다고
+  전제한 문구) → "이미 `.env.example`의 RAG 섹션에 `LAW_API_*` 블록이
+  들어있습니다... 아래 두 값만 바꾸면 됩니다"로 수정.
+- `dotenv_values()`로 직접 파싱해 41.47과 같은 인라인 주석 버그가
+  재발하지 않았는지 6개 값 전부 확인했습니다.
+
+## 41.51 사업자등록번호가 실제 분류 체계를 안 따르던 문제 수정 (되돌리기 → 재적용)
+
+"registered_customers.csv 아까 조예준 있었는데 어디갔지?" 질문에
+`git log -- data/registered_customers.csv`로 대조해 원인을 설명했습니다
+- 41.44에서 `account_number` 생성 로직을 추가하며 고객 1명당 뽑는
+난수 개수가 늘어, 고정 시드(`_SEED=20260101`)로 재현되는 이후 모든
+추첨 순서가 밀려 "조예준"이 이번 재생성에서 우연히 안 뽑힌 것뿐이라고
+확인했습니다(버그 아님).
+
+이어서 "사업자번호 이거 분류 기준이 있다는데 그거랑 하나도 안 맞는거
+같은데?"라는 지적을 받았습니다. 실제 사업자등록번호(10자리,
+`XXX-XX-XXXXX`)는 가운데 2자리가 사업자 유형별로 정해진 코드
+(`01~79`=개인 과세, `90~99`=개인 면세, `81`/`85`/`86`/`87`/`88`=영리법인
+본점 등)이고 마지막 1자리는 국세청이 공개한 가중치 공식
+(`[1,3,7,1,3,7,1,3,5]`)으로 계산되는 검증번호인데, 기존
+`_random_corporate_id()`는 `rng.randint(10, 99)` + `rng.randint(10000,
+99999)`로 완전 무작위였습니다.
+
+`_CORP_ID_TYPE_CODES = [81, 85, 86, 87, 88]`(이 마스터의 법인은 전부
+"(주)" 본점이므로 영리법인 본점 코드만 사용)와 `_corporate_id_check_digit()`
+(국세청 공식 그대로 구현)을 추가해 `_random_corporate_id()`를 다시
+작성했습니다. 법인 30건 전부를 직접 같은 공식으로 재검증해 가운데
+코드가 5종류 안에서만 나오고 체크섬도 100% 일치하는 것을 확인했습니다.
+
+사용자가 "방금 작업 되돌려줘"라고 요청해 `git checkout --
+data/generate_registered_customers.py data/registered_customers.csv`로
+방금 만든 수정만(그 이전에 이미 merge돼 있던 41.42~41.48 변경은 그대로
+두고) master 커밋 상태로 되돌리고 DB도 그 CSV로 재시딩했습니다. 이후
+"파일 열었는데 그대로인데?"라는 질문에는 디스크의 실제 파일 내용·수정
+시각을 직접 보여줘 되돌리기 자체는 정상 반영됐음을 확인시키고, 에디터
+탭이 새로고침 안 됐을 가능성을 안내했습니다. 마지막으로 "생성 코드를
+수정해줘 사업자번호 분류 기준에 맞게 생성하도록 그리고 그 코드로
+데이터 다시 생성해줘" 요청으로 같은 수정을 다시 적용하고 CSV/DB를
+재생성했습니다 - 왔다 갔다 한 이력이지만 최종 코드는 검증번호까지
+실제로 유효한 상태입니다.
