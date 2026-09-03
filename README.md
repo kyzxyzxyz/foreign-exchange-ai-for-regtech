@@ -575,6 +575,13 @@ tests/                      # pytest
   훨씬 초과할 수 있기 때문이다 - 모델은 DPI가 아니라 절대 픽셀 수로
   토큰화하므로, DPI가 낮아도 페이지 자체가 크면 토큰이 그만큼 늘어난다
   (프롬프트 md 41.52 참고).
+- Vision 모델이 `customer_type`/`residence_status`/`recipient_type`을
+  스키마 값(`INDIVIDUAL`/`CORPORATE`/`RESIDENT`/`NON_RESIDENT`/
+  `FOREIGN_RESIDENT`)과 정확히 일치하지 않는 값(한글, 오탈자 등)으로
+  반환하거나, `remittance_amount`에 쉼표·통화 기호가 섞여 있어도 OCR
+  전체가 실패하지 않는다. 억지로 추측해 매핑하지 않고 해당 필드만 비운
+  채 경고를 남기므로(쉼표/통화 기호는 정리해서 파싱), ② 화면에서
+  은행원이 직접 확인/입력하면 된다(프롬프트 md 41.53 참고).
 - 콘솔에 한글 로그가 깨져 보이면 터미널 인코딩이 UTF-8이 아닌 경우입니다
   (Windows `cmd`/PowerShell에서는 `chcp 65001` 실행 권장).
 - Mock 모드의 경량 해시 임베딩은 실제 의미 기반 검색만큼 정교하지 않습니다.

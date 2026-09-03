@@ -30,7 +30,10 @@ import json
 import re
 import tempfile
 import uuid
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from config.settings import get_settings
 from schemas.customer import CustomerProfile
@@ -104,6 +107,12 @@ _PROMPT = """\
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
+_VALID_CUSTOMER_TYPES = {"INDIVIDUAL", "CORPORATE"}
+_VALID_RESIDENCE_STATUSES = {"RESIDENT", "NON_RESIDENT", "FOREIGN_RESIDENT"}
+_VALID_RECIPIENT_TYPES = {"INDIVIDUAL", "CORPORATE"}
+
+_AMOUNT_STRIP_RE = re.compile(r"[^\d.\-]")
+
 
 def _extract_json(text: str) -> dict:
     match = _JSON_BLOCK_RE.search(text)
@@ -113,6 +122,38 @@ def _extract_json(text: str) -> dict:
         return json.loads(match.group(0))
     except json.JSONDecodeError as exc:
         raise OCRError(f"Vision 모델 JSON 파싱 실패: {exc}") from exc
+
+
+def _normalize_enum_value(value: object, valid_values: set[str]) -> str | None:
+    """Vision 모델이 스키마와 정확히 일치하지 않는 값(한글, 소문자, 여분의
+    설명 등)을 돌려줘도 억지로 추측해서 매핑하지 않는다. 잘못 추측해 은행원을
+    오도하는 것보다, 인식 실패로 보고 빈 값으로 남겨 화면에서 직접 선택하게
+    하는 편이 안전하다(빈 값이면 ② 화면의 필수 선택 검증에 걸린다)."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().upper()
+    return normalized if normalized in valid_values else None
+
+
+def _normalize_amount(value: object) -> str | None:
+    """Vision 모델이 자주 섞어 보내는 천단위 쉼표, 통화 기호/코드, 공백을
+    제거해 ``Decimal``로 파싱 가능한 문자열로 정리한다. 그래도 숫자로 못
+    바꾸면 ``None``을 반환해 필드를 비워두고 은행원이 직접 입력하게 한다
+    (여기서 실패해도 OCR 전체를 실패시키지 않는다 - 아래 41.53 참고)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float, Decimal)):
+        value = str(value)
+    if not isinstance(value, str):
+        return None
+    cleaned = _AMOUNT_STRIP_RE.sub("", value)
+    if not cleaned or cleaned in {"-", "."}:
+        return None
+    try:
+        Decimal(cleaned)
+    except InvalidOperation:
+        return None
+    return cleaned
 
 
 class VisionOCRService(OCRService):
@@ -173,28 +214,65 @@ class VisionOCRService(OCRService):
         content = response["message"]["content"]
         data = _extract_json(content)
 
-        customer = CustomerProfile(
-            customer_type=data.get("customer_type") or "INDIVIDUAL",
-            residence_status=data.get("residence_status") or "RESIDENT",
-            name_ko=data.get("name_ko"),
-            name_eng=data.get("name_eng"),
-            identification_no=data.get("identification_no"),
-            account_number=data.get("account_number"),
-        )
-        transaction = TransactionRequest(
-            raw_transaction_purpose=data.get("raw_transaction_purpose"),
-            remittance_currency=data.get("remittance_currency"),
-            remittance_amount=data.get("remittance_amount") or None,
-            recipient_info=RecipientInfo(
-                recipient_type=data.get("recipient_type"),
-                recipient_name=data.get("recipient_name"),
-                recipient_country=data.get("recipient_country"),
-                beneficiary_bank_name=data.get("beneficiary_bank_name"),
-                swift_bic=data.get("swift_bic"),
-            ),
-        )
-
         warnings = ["Vision 모델 인식 결과입니다. 반드시 원본 신청서와 대조 후 확정하세요."]
+
+        def _note_unrecognized(field_label: str, raw_value: object, normalized: object) -> None:
+            # 원본 값이 있었는데(공란이 아닌데) 정규화 결과가 비어버린 경우만
+            # 별도 경고를 남긴다 - 원래 공란이었던 필드까지 매번 경고하면
+            # 위 공통 경고와 중복되어 노이즈만 늘어난다.
+            if raw_value and normalized is None:
+                warnings.append(
+                    f"{field_label} 인식 결과('{raw_value}')를 스키마 값으로 변환하지 못해 "
+                    "비워뒀습니다. 직접 확인해 입력해주세요."
+                )
+
+        customer_type = _normalize_enum_value(data.get("customer_type"), _VALID_CUSTOMER_TYPES)
+        _note_unrecognized("고객유형", data.get("customer_type"), customer_type)
+        residence_status = _normalize_enum_value(
+            data.get("residence_status"), _VALID_RESIDENCE_STATUSES
+        )
+        _note_unrecognized("거주자구분", data.get("residence_status"), residence_status)
+        recipient_type = _normalize_enum_value(data.get("recipient_type"), _VALID_RECIPIENT_TYPES)
+        _note_unrecognized("수취인유형", data.get("recipient_type"), recipient_type)
+        remittance_amount = _normalize_amount(data.get("remittance_amount"))
+        _note_unrecognized("송금액", data.get("remittance_amount"), remittance_amount)
+
+        # customer_type/residence_status는 스키마 기본값이 있는 필드라, 인식하지
+        # 못했을 때 kwarg 자체를 넘기지 않아야 기본값(INDIVIDUAL/RESIDENT)이
+        # 적용된다 - None을 직접 넘기면 (Optional이 아니라서) pydantic 검증에
+        # 실패해 OCR 전체가 예기치 못한 오류로 죽는다.
+        customer_kwargs: dict = {
+            "name_ko": data.get("name_ko"),
+            "name_eng": data.get("name_eng"),
+            "identification_no": data.get("identification_no"),
+            "account_number": data.get("account_number"),
+        }
+        if customer_type is not None:
+            customer_kwargs["customer_type"] = customer_type
+        if residence_status is not None:
+            customer_kwargs["residence_status"] = residence_status
+
+        try:
+            customer = CustomerProfile(**customer_kwargs)
+            transaction = TransactionRequest(
+                raw_transaction_purpose=data.get("raw_transaction_purpose"),
+                remittance_currency=data.get("remittance_currency"),
+                remittance_amount=remittance_amount,
+                recipient_info=RecipientInfo(
+                    recipient_type=recipient_type,
+                    recipient_name=data.get("recipient_name"),
+                    recipient_country=data.get("recipient_country"),
+                    beneficiary_bank_name=data.get("beneficiary_bank_name"),
+                    swift_bic=data.get("swift_bic"),
+                ),
+            )
+        except ValidationError as exc:
+            # 위에서 걸러낸 필드 외에 스키마가 바뀌는 등 예상 못한 값이 남아있을
+            # 때의 최종 안전망 - "예기치 못한 오류"로 죽이지 않고 원인이 보이는
+            # OCRError로 바꿔 화면에 그대로 노출한다.
+            logger.exception("Vision 모델 응답을 스키마로 변환 실패")
+            raise OCRError(f"Vision 모델 응답을 거래 정보로 변환하지 못했습니다: {exc}") from exc
+
         if page_count > 1:
             warnings.append(
                 f"PDF {page_count}페이지 중 1페이지만 인식에 사용했습니다. "
