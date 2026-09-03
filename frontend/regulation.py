@@ -46,7 +46,7 @@ def _format_law_text_for_display(value: str) -> str:
     return "  \n".join(lines)
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner="법령 검색 엔진을 준비하는 중입니다...")
 def _get_rag_retriever() -> RagRetriever:
     """RagRetriever(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
     한 번만 만들어 재사용한다 - ui/transaction_analysis.py의

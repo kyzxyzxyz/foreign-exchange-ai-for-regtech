@@ -3257,3 +3257,31 @@ ASCII로 인코딩하지 못해 터졌습니다. 같은 패턴의 `OLLAMA_EMBED_
 병합 과정에서 저장소에서 제거되어 있었으나, 로컬에서 앱을 미리보기로
 띄우려면 필요해 다시 만들되(git에는 커밋하지 않고 로컬 전용으로 유지)
 git 이력을 존중했습니다.
+
+## 41.48 로딩 스피너에 내부 함수명이 그대로 노출되던 문제 수정
+
+브라우저로 ③단계 "AI 거래 문맥 분석 시작"을 누른 스크린샷을 사용자가
+공유하며 "로딩중에 `_get_reason_code_mapper()` 이거 나오는 이유"를
+물었습니다. 원인은 [frontend/transaction_analysis.py](frontend/transaction_analysis.py)의
+`_get_reason_code_mapper()`가 `@st.cache_resource`로 감싸져 있는데
+`show_spinner` 인자를 안 줬기 때문이었습니다 - Streamlit은 캐시 함수가
+처음 실행될 때(캐시 미스) 자동으로 스피너를 띄우는데, 커스텀 문구가
+없으면 기본값으로 **"Running `함수이름()`."**을 그대로 보여줘서 내부
+파이썬 함수명이 은행원 화면에 노출된 것입니다.
+
+`grep`으로 `@st.cache_resource`/`@st.cache_data` 전체를 훑어 같은 패턴이
+[frontend/regulation.py](frontend/regulation.py)의 `_get_rag_retriever()`
+에도 있는 걸 확인하고 - 사용자가 "바꿔줘 그리고 다른 로딩 과정에서도
+저런식으로 나오던데 다 확인해보고 수정해봐"라고 요청한 대로 - 둘 다
+`show_spinner`에 사람이 읽을 문구를 지정했습니다: `_get_reason_code_mapper`는
+"사유코드 검색 엔진을 준비하는 중입니다...", `_get_rag_retriever`는
+"법령 검색 엔진을 준비하는 중입니다..."로 바꿨습니다. 프로젝트 전체에서
+캐시 데코레이터가 쓰인 곳은 이 두 곳뿐이라(`config/settings.py`의
+`@lru_cache`는 UI 스피너와 무관) 추가로 고칠 곳은 없었습니다.
+
+**검증**: 두 함수를 프로젝트 venv 파이썬으로 직접 호출해 데코레이터
+인자 추가로 깨진 부분이 없는지 확인했습니다(`ReasonCodeMapper`/
+`RagRetriever` 정상 생성, Ollama 임베딩 호출까지 성공). 브라우저
+파일 업로드는 OS 다이얼로그가 필요해 이 환경에서 직접 재현할 수
+없어, 실제 스피너 문구 노출 여부는 사용자가 직접 업로드해 확인하도록
+안내했습니다.
