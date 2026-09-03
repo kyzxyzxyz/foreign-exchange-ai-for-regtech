@@ -127,8 +127,33 @@ def _random_individual_id(rng: random.Random) -> str:
     return f"{year % 100:02d}{month:02d}{day:02d}-{century_digit}{back}"
 
 
+# 사업자등록번호(10자리, "XXX-XX-XXXXX") 가운데 2자리는 사업자 유형에 따라
+# 정해진 코드를 쓴다 - 01~79=개인 과세사업자, 90~99=개인 면세사업자,
+# 82=비영리법인 등도 있지만, 이 마스터의 법인 고객은 전부 "(주)"(주식회사)
+# 본점이라 영리법인 본점 코드(81/85/86/87/88)만 쓴다.
+_CORP_ID_TYPE_CODES = [81, 85, 86, 87, 88]
+
+
+def _corporate_id_check_digit(digits: list[int]) -> int:
+    """사업자등록번호 10번째 자리(검증번호)를 실제 계산식으로 만든다.
+
+    앞 9자리에 가중치 [1,3,7,1,3,7,1,3,5]를 곱해 더하고, 9번째 자리를
+    5배한 값의 십의 자리를 더한 뒤, 10에서 그 합의 일의 자리를 뺀 값이
+    검증번호다(국세청이 공개한 계산식)."""
+
+    weights = [1, 3, 7, 1, 3, 7, 1, 3, 5]
+    total = sum(d * w for d, w in zip(digits, weights))
+    total += (digits[8] * 5) // 10
+    return (10 - total % 10) % 10
+
+
 def _random_corporate_id(rng: random.Random) -> str:
-    return f"{rng.randint(100, 999)}-{rng.randint(10, 99)}-{rng.randint(10000, 99999)}"
+    office = rng.randint(100, 999)
+    type_code = rng.choice(_CORP_ID_TYPE_CODES)
+    serial = rng.randint(0, 9999)
+    digits = [int(c) for c in f"{office:03d}{type_code:02d}{serial:04d}"]
+    check_digit = _corporate_id_check_digit(digits)
+    return f"{office:03d}-{type_code:02d}-{serial:04d}{check_digit}"
 
 
 def _random_hana_account_number(rng: random.Random) -> str:
