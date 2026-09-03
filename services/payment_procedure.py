@@ -73,6 +73,9 @@ class PaymentProcedureResult:
     citation: str
     """근거 조문."""
 
+    citation_articles: tuple[str, ...] = ()
+    """semantic 검색 없이 조문번호로 정확 조회할 근거 조문 목록."""
+
 
 def evaluate_payment_procedure(
     *,
@@ -115,6 +118,7 @@ def evaluate_payment_procedure(
                 f"당행은 사후관리를 할 수 없으므로 이 거래를 처리하려면 {action}가 먼저 필요합니다."
             ),
             citation="외국환거래규정 제10-9조제1항, 제10-11조제1항·제5항",
+            citation_articles=("제10-9조", "제10-11조"),
         )
 
     # 2. 증빙서류를 제출/확인받는 경우 - 원칙(제4-2조제1항) 그대로 처리 가능하고
@@ -127,6 +131,7 @@ def evaluate_payment_procedure(
             projected_cumulative_usd=accumulated_usd,
             message="증빙서류로 처리 가능한 거래입니다. 연간 누계액에는 반영되지 않습니다.",
             citation="외국환거래규정 제4-2조제1항",
+            citation_articles=("제4-2조",),
         )
 
     # 3. 무증빙 처리를 원하는 경우.
@@ -138,6 +143,7 @@ def evaluate_payment_procedure(
             projected_cumulative_usd=None,
             message="송금액이 확인되지 않아 무증빙 한도를 판정할 수 없습니다. ②단계에서 금액을 먼저 확인하세요.",
             citation="외국환거래규정 제4-3조제1항",
+            citation_articles=("제4-3조",),
         )
 
     if designated_bank_status != "SELF" and amount_usd > PER_TRANSACTION_LIMIT_USD:
@@ -153,6 +159,7 @@ def evaluate_payment_procedure(
                 "변경/신규 지정해야 합니다."
             ),
             citation="외국환거래규정 제4-3조제1항제2호가목·제3호",
+            citation_articles=("제4-3조",),
         )
 
     projected = accumulated_usd + amount_usd
@@ -168,6 +175,7 @@ def evaluate_payment_procedure(
                 "증빙서류가 필요합니다."
             ),
             citation="외국환거래규정 제4-3조제1항제1호·제2호",
+            citation_articles=("제4-3조",),
         )
 
     return PaymentProcedureResult(
@@ -177,4 +185,5 @@ def evaluate_payment_procedure(
         projected_cumulative_usd=projected,
         message=f"무증빙으로 처리 가능합니다(반영 후 연간 누계액 {projected:,.0f}달러).",
         citation="외국환거래규정 제4-3조제1항제1호",
+        citation_articles=("제4-3조",),
     )

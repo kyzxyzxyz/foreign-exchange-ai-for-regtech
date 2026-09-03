@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -44,11 +46,19 @@ class RegulationMatch(BaseModel):
     page_number: int | None = None
     is_sample: bool = Field(default=False, description="샘플/Mock 데이터 여부")
     score: float = Field(default=0.0, description="Embedding 유사도 (참고용)")
+    source_role: str = Field(
+        default="regulation_article",
+        description="필요서류 조문/상위법/서식의 분리된 색인 역할",
+    )
+    source_url: str | None = Field(default=None, description="국가법령정보 원문 URL")
 
 
 class RequiredDocumentItem(BaseModel):
     name: str
     checked: bool = False
+    is_conditional: bool = False
+    source_article: str | None = None
+    form_reference: str | None = None
 
 
 class RequiredDocumentsResult(BaseModel):
@@ -56,6 +66,7 @@ class RequiredDocumentsResult(BaseModel):
 
     items: list[RequiredDocumentItem] = Field(default_factory=list)
     is_sample: bool = False
+    extraction_status: Literal["COMPLETE", "PARTIAL", "AMBIGUOUS", "FAILED"] = "FAILED"
     source_note: str | None = Field(
         default=None, description="근거가 된 법령/조문 등 참고 출처 설명"
     )
