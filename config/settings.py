@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     ollama_vision_model: str = "qwen2.5vl"
     ollama_vision_base_url: str | None = None
     ollama_vision_api_key: str | None = None
+    # Ollama가 명시적으로 지정하지 않으면 모델/서버 기본값(흔히 4096)을 쓰는데,
+    # 이미지 인코딩 토큰만으로도 이를 쉽게 초과해 "exceed_context_size_error"가
+    # 난다(신청서 이미지 + 프롬프트 기준 약 4400 토큰 필요). 여유를 두고
+    # 8192로 키운다. 필요하면 .env에서 조정한다.
+    ollama_vision_num_ctx: int = 8192
 
     # ---- Ollama Embedding (사유코드/RAG 검색) ----
     # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형
