@@ -35,17 +35,27 @@ _COLUMNS = [
 ]
 
 
-def _mask_tail(value: str, keep: int) -> str:
-    """앞 ``keep``자리만 남기고 나머지를 ``*``로 가린다(주민/사업자번호용)."""
+def _mask_tail(value: str | None, keep: int) -> str:
+    """앞 ``keep``자리만 남기고 나머지를 ``*``로 가린다(주민/사업자번호용).
 
+    ``value``가 비어있으면(예: 다른 경로로 생성되어 값이 채워지지 않은
+    레코드) 마스킹할 게 없으므로 "-"를 반환한다 - ``None.split()`` 등으로
+    화면 전체가 죽는 것을 막기 위한 방어 코드."""
+
+    if not value:
+        return "-"
     if len(value) <= keep:
         return value
     return value[:keep] + "*" * (len(value) - keep)
 
 
-def _mask_account(value: str) -> str:
-    """지점코드(앞 3자리)와 끝 2자리만 남기고 가운데를 가린다(하나은행 3-6-5 형식 계좌번호용)."""
+def _mask_account(value: str | None) -> str:
+    """지점코드(앞 3자리)와 끝 2자리만 남기고 가운데를 가린다(하나은행 3-6-5 형식 계좌번호용).
 
+    ``_mask_tail``과 동일한 이유로 빈 값을 방어한다."""
+
+    if not value:
+        return "-"
     parts = value.split("-")
     if len(parts) != 3:
         return value
