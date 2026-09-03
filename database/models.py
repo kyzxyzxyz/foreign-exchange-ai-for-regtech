@@ -111,6 +111,9 @@ class RegisteredCustomerMaster(Base):
     identification_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     name_ko: Mapped[str] = mapped_column(String(100))
     name_eng: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # 당행(하나은행) 계좌번호 - "000-000000-00000"(3-6-5 자릿수) 형식. 보내는분
+    # (송금인) 정보로 ②단계 거래정보 확정 화면 등에서 참고한다.
+    account_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     customer_type: Mapped[CustomerType] = mapped_column(SAEnum(CustomerType))
     residence_status: Mapped[ResidenceStatus] = mapped_column(SAEnum(ResidenceStatus))
 

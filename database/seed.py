@@ -149,6 +149,7 @@ def seed_registered_customers(reset: bool = False) -> int:
                         identification_no=row["identification_no"].strip(),
                         name_ko=row["name_ko"].strip(),
                         name_eng=row["name_eng"].strip() or None,
+                        account_number=row["account_number"].strip(),
                         customer_type=row["customer_type"].strip(),
                         residence_status=row["residence_status"].strip(),
                         credit_rating=int(row["credit_rating"]),

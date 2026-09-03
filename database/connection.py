@@ -89,6 +89,16 @@ def _ensure_new_columns() -> None:
                     )
                 )
 
+    # account_number(당행/하나은행 계좌번호, 보내는분 정보) - 기존 행은 실제
+    # 계좌번호를 알 수 없어 NULL로 둔다. registered_customer_master는
+    # Mock 데이터라 이후 ``database.seed --reset``으로 재시딩하면 실제
+    # 값으로 채워진다.
+    if "registered_customer_master" in table_names:
+        existing_columns = {c["name"] for c in inspector.get_columns("registered_customer_master")}
+        if "account_number" not in existing_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE registered_customer_master ADD COLUMN account_number VARCHAR(20)"))
+
 
 @contextmanager
 def get_session() -> Iterator[Session]:
