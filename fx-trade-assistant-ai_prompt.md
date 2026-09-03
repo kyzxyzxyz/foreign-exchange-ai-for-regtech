@@ -3457,3 +3457,51 @@ A4(842pt×2.0=1684px)/Letter(792pt×2.0=1584px)에는 영향이 없고, 이번
 1239×1800(≈2.2메가픽셀)로 줄어드는 것을 직접 확인했습니다. 기존 실제
 신청서 테스트 파일(`data/forms/하나은행_외화송금신청서_3-09-0131.pdf`)로
 `tests/test_vision_ocr.py`를 재실행해 회귀가 없음을 확인했습니다.
+
+## 41.53 OCR "예기치 못한 오류" - Vision 모델이 스키마와 안 맞는 값을 반환하면 죽던 문제 수정
+
+41.52를 커밋/PR(#9)까지 만든 뒤, 사용자가 실제 화면에서 다른 오류를
+마주쳐 그대로 붙여넣었습니다: "OCR 분석 중 예기치 못한 오류가
+발생했습니다. 다시 업로드해주세요." - `frontend/upload.py`의
+`except Exception` 분기(구체적 원인이 담긴 `OCRError` 분기가 아닌 쪽)에서
+나오는 메시지라, 로그(stdout, 현재 세션 터미널에서는 안 보이는 별도
+tty에서 실행 중이던 Streamlit 프로세스) 없이는 원인을 알 수 없었습니다.
+
+`VisionOCRService.extract()`를 다시 읽어 원인을 재현했습니다:
+`CustomerProfile`/`RecipientInfo`의 `customer_type`/`residence_status`/
+`recipient_type`은 `str, enum.Enum`(`database/models.py`)이라 정확히
+`INDIVIDUAL`/`CORPORATE`/`RESIDENT`/`NON_RESIDENT`/`FOREIGN_RESIDENT`가
+아니면 `pydantic_core.ValidationError`가 나고, `remittance_amount`
+(`Decimal | None`)도 Vision 모델이 자주 섞어 보내는 쉼표
+(`"12,345,000"`)가 있으면 `Decimal` 파싱이 그대로 실패합니다. 실제로
+`CustomerProfile(customer_type="개인", ...)`,
+`TransactionRequest(remittance_amount="12,345,000", ...)`을 직접
+실행해 둘 다 `ValidationError`가 나는 것을 확인했습니다. 이 예외는
+`chat()` 호출을 감싸는 `try/except`(→`OCRError`) *바깥*, 즉 JSON을
+스키마로 옮기는 부분에서 나므로 그대로 `upload.py`의
+`except Exception`으로 새서 저 뜬금없는 메시지만 뜨고 있었던
+것입니다.
+
+고쳤습니다: `_normalize_enum_value()`(대소문자/공백만 다르면 맞춰주고,
+한글 등 스키마와 안 맞는 값은 추측하지 않고 `None`)와
+`_normalize_amount()`(쉼표/통화 기호/공백을 정리해 `Decimal`로 파싱
+가능하면 그 값을, 그래도 안 되면 `None`)를 추가해 `customer_type`/
+`residence_status`/`recipient_type`/`remittance_amount`를 모델에
+넘기기 전에 미리 정리합니다. `customer_type`/`residence_status`는
+스키마 기본값(`INDIVIDUAL`/`RESIDENT`)이 있는 필드라 인식 실패 시
+kwarg 자체를 넘기지 않아 기본값이 적용되게 했고(`None`을 직접 넘기면
+Optional이 아니라서 또 죽습니다), `recipient_type`은 원래
+Optional이라 `None`을 그대로 둡니다. 원본 값이 있었는데 정리 결과가
+비면(`data.get(...)`이 있었는데 정규화가 `None`) 어떤 필드를 놓쳤는지
+`warnings`에 남겨 ② 화면에서 은행원이 알아보고 직접 입력할 수 있게
+했습니다. 이렇게 걸러낸 필드 밖에서 스키마가 바뀌는 등 또 다른
+`ValidationError`가 나는 경우를 위한 최종 안전망으로, 모델 생성부를
+`try/except ValidationError`로 한 번 더 감싸 `OCRError`로 바꿔
+원인이 화면에 그대로 보이게 했습니다(더 이상 "예기치 못한 오류"로
+숨지 않습니다).
+
+`tests/test_vision_ocr.py`에 순수 함수 `_normalize_enum_value`/
+`_normalize_amount` 단위 테스트와, `VisionOCRService._client.chat`을
+가짜 응답(한글 enum + 쉼표 포함 금액)으로 monkeypatch해 `extract()`가
+죽지 않고 기본값 폴백 + 경고로 정상 반환하는지 확인하는 테스트를
+추가했습니다. 전체 테스트(72개) 통과를 확인했습니다.
