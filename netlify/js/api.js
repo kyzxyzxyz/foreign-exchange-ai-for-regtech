@@ -1,0 +1,33 @@
+const jsonHeaders = {"Content-Type": "application/json"};
+const apiBase = String(window.FIXAR_API_BASE || "").replace(/\/$/, "");
+
+async function request(path, options = {}) {
+  const response = await fetch(`${apiBase}${path}`, options);
+  const type = response.headers.get("content-type") || "";
+  const body = type.includes("application/json") ? await response.json() : await response.text();
+  if (!response.ok) {
+    const message = body?.detail?.message || body?.detail || body?.message || body || `요청 실패 (${response.status})`;
+    throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+  }
+  return body;
+}
+
+export const api = {
+  config: () => request("/api/config"),
+  countries: () => request("/api/countries"),
+  banks: country => request(`/api/banks?country=${encodeURIComponent(country)}`),
+  ocr(file) { const data = new FormData(); data.append("file", file); return request("/api/ocr", {method: "POST", body: data}); },
+  confirm: payload => request("/api/transactions/confirm", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
+  analyze: payload => request("/api/analysis", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
+  recommendReason: payload => request("/api/reason-codes/recommend", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
+  confirmReason: (id, code) => request(`/api/transactions/${id}/reason-code`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({code})}),
+  regulation: payload => request("/api/regulations/search", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
+  procedure: payload => request("/api/payment-procedure", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
+  documents: (id, checked) => request(`/api/transactions/${id}/documents`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({checked})}),
+  swift: code => request(`/api/swift/${encodeURIComponent(code)}`),
+  complete: id => request(`/api/transactions/${id}/complete`, {method: "POST"}),
+  logs: query => request(`/api/logs?q=${encodeURIComponent(query || "")}`),
+  customers: (query, type) => request(`/api/customers?q=${encodeURIComponent(query || "")}&customer_type=${encodeURIComponent(type || "")}`),
+  reasons: query => request(`/api/reason-codes?q=${encodeURIComponent(query || "")}`),
+  purposes: query => request(`/api/purpose-codes?q=${encodeURIComponent(query || "")}`),
+};
