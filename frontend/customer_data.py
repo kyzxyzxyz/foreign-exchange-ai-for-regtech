@@ -29,7 +29,7 @@ from utils.labels import (
 )
 
 _COLUMNS = [
-    "식별번호", "성명", "고객유형", "거주자구분", "신용등급",
+    "식별번호", "성명", "계좌번호(보내는분)", "고객유형", "거주자구분", "신용등급",
     "연간한도(USD)", "연간누계액(USD)", "한도사용률", "지정거래은행",
     "기존지정목적", "체납여부", "등록일",
 ]
@@ -41,6 +41,16 @@ def _mask_tail(value: str, keep: int) -> str:
     if len(value) <= keep:
         return value
     return value[:keep] + "*" * (len(value) - keep)
+
+
+def _mask_account(value: str) -> str:
+    """지점코드(앞 3자리)와 끝 2자리만 남기고 가운데를 가린다(하나은행 3-6-5 형식 계좌번호용)."""
+
+    parts = value.split("-")
+    if len(parts) != 3:
+        return value
+    branch, mid, tail = parts
+    return f"{branch}-{'*' * len(mid)}-{'*' * (len(tail) - 2)}{tail[-2:]}"
 
 
 def _load_registered_customers() -> list[dict]:
@@ -63,6 +73,7 @@ def _load_registered_customers() -> list[dict]:
                     "id": row.id,
                     "식별번호": _mask_tail(row.identification_no, 8),
                     "성명": row.name_ko + (f" ({row.name_eng})" if row.name_eng else ""),
+                    "계좌번호(보내는분)": _mask_account(row.account_number),
                     "고객유형": label(CUSTOMER_TYPE_LABELS, row.customer_type),
                     "거주자구분": label(RESIDENCE_STATUS_LABELS, row.residence_status),
                     "신용등급": str(row.credit_rating),
@@ -144,4 +155,4 @@ def render() -> None:
                 filtered, use_container_width=True, hide_index=True
             )
 
-        st.caption("※ 식별번호는 일부만 표시됩니다(마스킹).")
+        st.caption("※ 식별번호·계좌번호는 일부만 표시됩니다(마스킹).")

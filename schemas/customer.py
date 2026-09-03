@@ -39,6 +39,7 @@ class RegisteredCustomer(BaseModel):
     identification_no: str
     name_ko: str
     name_eng: str | None = None
+    account_number: str = Field(description="당행(하나은행) 계좌번호 - 보내는분(송금인) 계좌")
     customer_type: CustomerType = Field(default=CustomerType.INDIVIDUAL)
     residence_status: ResidenceStatus = Field(default=ResidenceStatus.RESIDENT)
     credit_rating: int = Field(description="신용등급 1(최우량)~10(최저)")
