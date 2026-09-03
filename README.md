@@ -156,6 +156,13 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 
 `.env.example` 참고. 세 가지 모드를 독립적으로 켜고 끌 수 있습니다.
 
+`.env.example`은 **API KEY 넣는곳 → LLM → OCR → RAG** 순서로 정리되어
+있습니다. 기본값(LLM=Ollama Cloud, Vision/임베딩=로컬 Ollama) 그대로
+쓴다면 상단의 `OLLAMA_API_KEY`(LLM용) **하나만** 채우면 됩니다 -
+`OLLAMA_VISION_API_KEY`/`OLLAMA_EMBED_API_KEY`는 각각 OCR/RAG 섹션에
+있지만 로컬 Ollama는 인증이 필요 없어 기본은 비워둡니다(Vision/임베딩도
+Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
+
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석 + 사유코드/RAG 임베딩까지 수행 |
@@ -283,10 +290,11 @@ python -m database.seed --reset    # 기존 데이터를 지우고 CSV로 다시
 `data/generate_reason_codes.py` 로 생성된 약 100건의 테스트용 사유코드입니다
 (실제 은행 사유코드 체계가 아닌 프로토타입 시연용 데이터입니다).
 
-`data/swift_sanction_master.csv`(총 29건)는 데모 시나리오용으로 직접
-작성한 수기 큐레이션 데이터입니다 - 정상 은행 23건과 제재 은행 6건
+`data/swift_sanction_master.csv`(총 31건)는 데모 시나리오용으로 직접
+작성한 수기 큐레이션 데이터입니다 - 정상 은행 25건과 제재 은행 6건
 (러시아 2·이란 2·북한·쿠바, OFAC/UN 제재 케이스)이 예상 소요시간·처리
-유의사항까지 채워져 있습니다. `services/ocr/mock_ocr.py` 데모 시나리오,
+유의사항까지 채워져 있습니다(U.S. Bank `USBKUS44XXX`, European Central
+Bank `ECBFDEFFXXX` 포함). `services/ocr/mock_ocr.py` 데모 시나리오,
 `tests/test_swift.py`, `tests/test_integration_flow.py`가 이 데이터를
 사용합니다.
 
@@ -310,8 +318,12 @@ customers.py`로 생성)는 **당행에 이미 등록되어 있는 고객 마스
 신청서의 식별번호로 이 마스터를 먼저 조회합니다 - 있으면 그 고객의
 신용등급(1~10)·연간 송금한도(USD)를 그대로 쓰고, 없으면(당행 미등록/
 신규 고객) 신용등급/한도는 비운 채 나머지 항목(거래외국환은행 지정 등)만
-식별정보를 해시한 결정론적 Mock 값으로 채웁니다. ⑧ 고객 데이터 화면에서
-전체 100건을 조회할 수 있습니다(식별번호는 마스킹 표시).
+식별정보를 해시한 결정론적 Mock 값으로 채웁니다. 개인·법인 모두 영문명
+(`name_eng`)을 갖고 있고(법인은 "STEM KIND CO., LTD." 형태, 예: `(주)삼일식품`
+→ `SAMIL FOODS CO., LTD.`), 당행(하나은행) 계좌번호(`account_number`,
+`000-000000-00000` 3-6-5 자릿수 형식)도 보내는분 정보로 함께 갖고
+있습니다. ⑧ 고객 데이터 화면에서 전체 100건을 조회할 수 있습니다
+(식별번호·계좌번호는 마스킹 표시).
 
 거래외국환은행 지정(`designated_bank_status`)은 단순 Y/N이 아니라 실제
 "거래외국환은행 지정제도"를 반영해 **당행(SELF) 70% · 타행(OTHER) 20% ·
@@ -516,7 +528,7 @@ tests/                      # pytest
   (Windows `cmd`/PowerShell에서는 `chcp 65001` 실행 권장).
 - Mock 모드의 경량 해시 임베딩은 실제 의미 기반 검색만큼 정교하지 않습니다.
   정확한 검색 품질 확인은 `LLM_MODE=live`(Ollama) 환경에서 확인하세요.
-- SWIFT 마스터 데이터는 데모 시나리오용 수기 큐레이션 29건(정상 23 ·
+- SWIFT 마스터 데이터는 데모 시나리오용 수기 큐레이션 31건(정상 25 ·
   제재 6)만 있습니다. 그 외 실제 은행 BIC 코드는 등록되어 있지 않아
   조회하면 "등록되지 않은 SWIFT Code"로 뜹니다 - 실제 은행 DB 조회를
   대체하는 게 아니라 제재 조회 UX/로직 시연용입니다. 자세한 내용은
