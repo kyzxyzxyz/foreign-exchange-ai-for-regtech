@@ -3118,3 +3118,102 @@ Mock)이 알 도리가 없습니다. `OTHER`인데 `designated_purpose`에 값�
   두 번 실행해 - 증빙 선택 시 "다음" 버튼 `disabled=True`, 무증빙 선택
   시 `disabled=False`인 것을 직접 확인했습니다. `pytest tests/ -q`
   53건 재통과했습니다.
+
+## 41.42 SWIFT 마스터에 U.S. Bank / European Central Bank 추가
+
+"은행 추가 좀 해줘 US 뱅크랑 유럽 중앙 은행" 요청으로
+`data/swift_sanction_master.csv`에 실제 BIC 코드로 2건을 추가했습니다:
+U.S. Bank N.A.(`USBKUS44XXX`, US)와 European Central Bank
+(`ECBFDEFFXXX`, DE - 프랑크푸르트 소재이므로 국가코드는 독일 은행들
+옆에 배치). 둘 다 제재 대상이 아니며(`is_sanctioned=false`), 기존
+정상 은행 행과 같은 형식(예상 소요시간 T+1, 처리 유의사항)으로
+채웠습니다. 총 건수가 29건 → 31건(정상 23 → 25, 제재 6 유지)으로
+늘어, README "3. DB 초기화 / 재적재"와 "8. 알려진 제약"의 건수 표기도
+함께 갱신했습니다.
+
+CSV만 고쳐서는 반영되지 않는다는 점(`data/fx_remittance.db` 파일이
+이미 존재해 `database.seed`가 테이블에 데이터가 있으면 건너뜀)을
+사용자에게 안내하고 `python -m database.seed --reset` 실행을
+요청했습니다 - 이 명령이 기존 데이터를 삭제하는 조작이라 자동 실행이
+막혀, 사용자가 직접 실행하도록 안내했습니다.
+
+## 41.43 법인 고객 영문명(name_eng) 누락 수정
+
+"고객 데이터에 회사는 왜 영문이름이 없지?" 질문에 답하며
+`data/generate_registered_customers.py`를 확인한 결과, 법인 고객을
+만드는 루프에서 `name_eng`을 아예 빈 문자열로 하드코딩해뒀고
+(개인은 `_SURNAMES`/`_GIVEN_NAMES`에 한글-영문 쌍이 있어 영문명이
+자동 생성되는 것과 대조적으로), 법인 상호(`_CORP_STEMS`/`_CORP_KINDS`)에는
+영문 매핑 자체가 없었던 게 원인이었습니다 - 의도적 설계가 아니라
+빠진 기능이었습니다.
+
+"진행해" 승인을 받아 `_CORP_STEMS`/`_CORP_KINDS`를 개인 이름과 같은
+(한글, 영문) 쌍 리스트로 바꾸고, `_unique_corporate_name()`이
+`"{STEM} {KIND} CO., LTD."` 형태의 영문 상호도 함께 반환하도록
+수정했습니다(예: `(주)삼일식품` → `SAMIL FOODS CO., LTD.`). 영문
+상호는 로마자 표기(대한→DAEHAN, 우리→WOORI 등)와 이미 영어 loanword인
+경우 그대로 옮기는 방식(그린→GREEN, 코리아→KOREA 등)을 혼용했습니다.
+`data/registered_customers.csv`를 재생성하고 `python -m database.seed
+--reset`으로 재시딩해 확인했습니다.
+
+## 41.44 등록 고객 마스터에 계좌번호(하나은행 형식) 추가
+
+"그리고 데이터베이스에 보내는분 계좌번호도 없는데 이것도 만들어야해
+하나은행 기준으로 만들어 줄 수 있나?" 요청으로 `RegisteredCustomerMaster`에
+`account_number`(unique) 컬럼을 새로 추가했습니다. 하나은행 계좌번호
+형식(3-6-5 자릿수, 예: `391-910023-01234`)을 흉내낸
+`_random_hana_account_number()`를 `data/generate_registered_
+customers.py`에 추가해 100건 전부 유니크하게 생성하고(고정 데모
+고객에는 `391-910023-01234` 고정 부여), `schemas/customer.py`의
+`RegisteredCustomer`와 `database/seed.py`의 CSV 로딩 로직에도 반영했습니다.
+`frontend/customer_data.py`에는 "계좌번호(보내는분)" 컬럼과
+`_mask_account()`(지점코드 3자리·끝 2자리만 보이고 가운데는 마스킹,
+예: `391-******-***34`)를 추가했습니다.
+
+기존 `data/fx_remittance.db` 파일에 이미 `registered_customer_master`
+테이블이 있어 `database.seed --reset`이 `no such column:
+account_number` 오류로 실패했습니다 - `create_all`은 없는 테이블만
+만들 뿐 기존 테이블에 컬럼을 추가해주지 않기 때문입니다(41.32에서
+`ocr_corrections`, 41.38에서 `designated_bank_status`를 추가할 때와
+동일한 문제). 프로젝트에 이미 있던 `database/connection.py`의
+`_ensure_new_columns()` 패턴을 그대로 따라 `registered_customer_master`에
+`account_number` 컬럼을 보강하는 `ALTER TABLE`을 추가한 뒤,
+CSV 재생성 → `database.seed --reset` → 앱을 직접 띄워 "고객 데이터"
+화면에서 계좌번호 컬럼이 마스킹된 채로 정상 표시되는 것을 스크린샷으로
+확인했습니다.
+
+## 41.45 .env.example 존댓말로 통일
+
+"내가 다 존댓말로 쓰라했지" - 이전에 이미 전달받았던 지시(새로 쓰거나
+고치는 한글 텍스트는 전부 존댓말 `-습니다/-세요`로, `-다`체 금지)를
+`.env.example`에서 지키지 않은 걸 지적받아, 전체 주석을 존댓말로
+다시 썼습니다("저장한다" → "저장하세요", "필요하다" → "필요합니다" 등).
+기존 코드베이스 전반(`services/`, `database/seed.py` 등 docstring)은
+프로젝트 초기부터 `-다`체로 통일돼 있어 이번 범위에서는 그대로 두고,
+전체 일괄 전환 여부는 별도로 확인을 구했습니다 - "그건 두고"라는 답을
+받아 보류했습니다. 이 존댓말 규칙은 앞으로 새로/수정해서 쓰는 한글
+텍스트에 계속 적용됩니다. 이어서 "방금까지의 수정사항 readme랑 프롬프트
+md에 다 반영해서 수정해" 요청으로 README "3. DB 초기화 / 재적재"의
+SWIFT 건수(29→31, 정상 23→25)·등록 고객 마스터 설명(영문 법인명·
+계좌번호 필드), "8. 알려진 제약"의 SWIFT 건수, 그리고 이 프롬프트 md에
+41.42~41.45(아래) 4개 섹션을 새로 반영했습니다.
+
+## 41.46 .env.example 구조 단순화 - API KEY / LLM / OCR / RAG 섹션 재구성
+
+"`.env.example` 설명이 너무 거창해서 보기 힘들어 간단하게" 요청으로,
+각 변수마다 근거·실측 수치까지 달려 있던 상세 주석(README "2. 실행
+모드"와 중복)을 걷어내고 **API KEY 넣는곳 → LLM → OCR → RAG → 기타**
+순서로 재구성했습니다. 각 섹션은 한 줄 설명 + 해당 `_MODE` + 관련
+설정만 남겼고, 상세 설명은 이미 README에 있으므로 그쪽을 보라고
+안내했습니다.
+
+재구성 직후 "API KEY 넣는거 왜 세개지? 수정전은 OLLAMA_API_KEY= 이거
+하나만 채우면 됐던거 같은데"라는 질문을 받았습니다 - 실제로는 이전에도
+`OLLAMA_API_KEY`/`OLLAMA_VISION_API_KEY`/`OLLAMA_EMBED_API_KEY` 3개가
+모두 있었지만, 이번에 한 "API KEY 넣는곳" 섹션에 세 개를 나란히
+모아놓다 보니 셋 다 채워야 하는 것처럼 보이는 문제였습니다(기본값
+기준으로는 LLM만 Ollama Cloud고 Vision/임베딩은 로컬 Ollama라 인증이
+필요 없어 실제로 채울 건 `OLLAMA_API_KEY` 하나뿐). "API KEY 넣는곳"에는
+`OLLAMA_API_KEY`만 남기고, `OLLAMA_VISION_API_KEY`/`OLLAMA_EMBED_API_KEY`는
+각각 OCR/RAG 섹션으로 옮겨 "기본은 로컬 Ollama라 비워둠(인증 불필요)"
+주석을 달아 헷갈리지 않게 했습니다.
