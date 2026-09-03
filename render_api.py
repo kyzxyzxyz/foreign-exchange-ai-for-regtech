@@ -5,22 +5,29 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import re
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import Boolean, String, or_, select
+from sqlalchemy.orm import Mapped, mapped_column
 
 from config.settings import get_settings
-from database.connection import get_session, init_db
+from database.connection import Base, get_session, init_db
 from database.models import (
     CustomerProfile as CustomerORM,
     ReasonCode as ReasonCodeORM,
@@ -55,6 +62,59 @@ COUNTRIES = {
     "RU":"러시아","IR":"이란","CU":"쿠바","KP":"북한",
 }
 
+class PurposeCodeMaster(Base):
+    """관리자 화면에서 추가·수정 가능한 지정목적코드 서버 마스터."""
+    __tablename__ = "purpose_code_master"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    major_name: Mapped[str] = mapped_column(String(100))
+    middle_name: Mapped[str] = mapped_column(String(150))
+    minor_seq: Mapped[str] = mapped_column(String(50))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+class AdminLoginPayload(BaseModel):
+    password: str = Field(min_length=1, max_length=300)
+
+class AdminLogPayload(BaseModel):
+    customer_name: str = Field(min_length=1, max_length=200)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    amount: Decimal = Field(gt=0)
+    recipient_name: str = Field(min_length=1, max_length=200)
+    bank_name: str = Field(min_length=1, max_length=200)
+    swift_bic: str = Field(min_length=8, max_length=11)
+    reason_code: str | None = Field(default=None, max_length=20)
+    required_documents_checked: dict[str, bool] = Field(default_factory=dict)
+
+class AdminCustomerPayload(BaseModel):
+    identification_no: str = Field(min_length=1, max_length=50)
+    name_ko: str = Field(min_length=1, max_length=100)
+    name_eng: str | None = Field(default=None, max_length=100)
+    customer_type: str = Field(pattern=r"^(INDIVIDUAL|CORPORATE)$")
+    residence_status: str = Field(pattern=r"^(RESIDENT|NON_RESIDENT|FOREIGN_RESIDENT)$")
+    credit_rating: int = Field(ge=1, le=10)
+    annual_remittance_limit_usd: Decimal = Field(ge=0)
+    annual_accumulated_usd: Decimal = Field(ge=0)
+    designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
+    designated_purpose: str | None = Field(default=None, max_length=20)
+    is_delinquent_borrower: bool = False
+
+class AdminReasonPayload(BaseModel):
+    code: str = Field(pattern=r"^FX-\d{4}$")
+    name: str = Field(min_length=1, max_length=200)
+    category: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=5000)
+    keywords: list[str] = Field(default_factory=list)
+    required_documents: list[str] = Field(default_factory=list)
+    regulation_tags: list[str] = Field(default_factory=list)
+    is_active: bool = True
+
+class AdminPurposePayload(BaseModel):
+    code: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    major_name: str = Field(min_length=1, max_length=100)
+    middle_name: str = Field(min_length=1, max_length=150)
+    minor_seq: str = Field(min_length=1, max_length=50)
+    is_active: bool = True
+
 class ConfirmPayload(BaseModel):
     customer_profile: CustomerProfile
     transaction_request: TransactionRequest
@@ -88,11 +148,50 @@ class ProcedurePayload(BaseModel):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with get_session() as session:
+        if not session.execute(select(PurposeCodeMaster.id).limit(1)).first():
+            for entry in all_purpose_code_entries():
+                session.add(PurposeCodeMaster(code=entry.code,major_name=entry.major_name,middle_name=entry.middle_name,minor_seq=entry.minor_seq,is_active=True))
     yield
 
 app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan)
 origins=[x.strip().rstrip("/") for x in os.getenv("FRONTEND_ORIGINS","http://localhost:5500,http://127.0.0.1:5500").split(",") if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT","OPTIONS"],allow_headers=["Content-Type"])
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT","OPTIONS"],allow_headers=["Content-Type","Authorization"])
+
+@app.middleware("http")
+async def disable_api_cache(request,call_next):
+    response=await call_next(request)
+    if request.url.path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
+    return response
+
+def _admin_secret() -> bytes:
+    password=os.getenv("ADMIN_PASSWORD","")
+    if not password: raise HTTPException(503,"관리자 기능이 비활성화되어 있습니다. 서버에 ADMIN_PASSWORD를 설정하세요.")
+    return hashlib.sha256((os.getenv("ADMIN_TOKEN_SECRET") or password).encode()).digest()
+
+def _issue_admin_token() -> str:
+    expires=int(time.time())+60*60
+    body=base64.urlsafe_b64encode(str(expires).encode()).decode().rstrip("=")
+    signature=hmac.new(_admin_secret(),body.encode(),hashlib.sha256).hexdigest()
+    return f"{body}.{signature}"
+
+def require_admin(authorization: str | None = Header(default=None)) -> None:
+    if not authorization or not authorization.startswith("Bearer "): raise HTTPException(401,"최고 관리자 인증이 필요합니다.")
+    token=authorization[7:]
+    try:
+        body,signature=token.split(".",1)
+        expected=hmac.new(_admin_secret(),body.encode(),hashlib.sha256).hexdigest()
+        padded=body+"="*(-len(body)%4)
+        expires=int(base64.urlsafe_b64decode(padded).decode())
+    except Exception as exc: raise HTTPException(401,"관리자 인증 정보가 올바르지 않습니다.") from exc
+    if not hmac.compare_digest(signature,expected) or expires<int(time.time()): raise HTTPException(401,"관리자 인증이 만료되었거나 올바르지 않습니다.")
+
+@app.post("/api/admin/login")
+def admin_login(payload:AdminLoginPayload):
+    configured=os.getenv("ADMIN_PASSWORD","")
+    if not configured: raise HTTPException(503,"서버에 ADMIN_PASSWORD가 설정되지 않았습니다.")
+    if not hmac.compare_digest(payload.password,configured): raise HTTPException(401,"최고 관리자 암호가 올바르지 않습니다.")
+    return {"token":_issue_admin_token(),"expires_in":3600}
 
 @app.get("/")
 def root(): return {"service":"FIXAR API","status":"ok"}
@@ -153,7 +252,8 @@ def _display(value: Any)->str:
 def _corrections(original: OCRExtractionResult|None, customer: CustomerProfile, tx: TransactionRequest):
     if not original:return None
     pairs={"고객명(한글)":(original.customer_profile.name_ko,customer.name_ko),"고객명(영문)":(original.customer_profile.name_eng,customer.name_eng),"식별번호":(original.customer_profile.identification_no,customer.identification_no),"출금 계좌번호":(original.customer_profile.account_number,customer.account_number),"송금 목적/적요":(original.transaction_request.raw_transaction_purpose,tx.raw_transaction_purpose),"송금 통화":(original.transaction_request.remittance_currency,tx.remittance_currency),"송금 금액":(original.transaction_request.remittance_amount,tx.remittance_amount),"수취인명":(original.transaction_request.recipient_info.recipient_name,tx.recipient_info.recipient_name),"수취 국가":(original.transaction_request.recipient_info.recipient_country,tx.recipient_info.recipient_country),"수취은행명":(original.transaction_request.recipient_info.beneficiary_bank_name,tx.recipient_info.beneficiary_bank_name),"SWIFT BIC":(original.transaction_request.recipient_info.swift_bic,tx.recipient_info.swift_bic)}
-    return {k:{"ocr":_display(a),"confirmed":_display(b)} for k,(a,b) in pairs.items() if _display(a)!=_display(b)} or None
+    # OCR 원본이 비어 있던 필드는 담당자가 새로 입력해도 OCR 수정으로 보지 않는다.
+    return {k:{"ocr":_display(a),"confirmed":_display(b)} for k,(a,b) in pairs.items() if _display(a).strip() and _display(a)!=_display(b)} or None
 
 def _validate_transaction(tx: TransactionRequest):
     if tx.remittance_amount is not None and (not tx.remittance_amount.is_finite() or tx.remittance_amount<=0): raise HTTPException(422,"송금 금액은 0보다 큰 유한한 숫자여야 합니다.")
@@ -241,7 +341,7 @@ def logs(q:str=""):
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","ocr_corrections":t.ocr_corrections}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":t.ocr_corrections}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 
@@ -251,13 +351,124 @@ def customers(q:str="",customer_type:str=""):
         stmt=select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)
         if customer_type:stmt=stmt.where(RegisteredCustomerMaster.customer_type==customer_type)
         if q.strip():stmt=stmt.where(or_(RegisteredCustomerMaster.name_ko.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.name_eng.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.identification_no.ilike(f"%{q.strip()}%")))
-        rows=session.execute(stmt).scalars().all();return [{"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
+        rows=session.execute(stmt).scalars().all();return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
 
 @app.get("/api/reason-codes")
 def reason_codes(q:str=""):
     with get_session() as session:
-        rows=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)).order_by(ReasonCodeORM.code)).scalars().all();term=q.lower().strip();return [jsonable_encoder(ReasonCode(code=r.code,name=r.name,category=r.category,description=r.description,keywords=r.keywords,required_documents=r.required_documents,regulation_tags=r.regulation_tags,is_active=r.is_active)) for r in rows if not term or term in f"{r.code} {r.name} {r.category} {r.description} {' '.join(r.keywords)}".lower()]
+        rows=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)).order_by(ReasonCodeORM.code)).scalars().all();term=q.lower().strip();return [{"id":r.id,**jsonable_encoder(ReasonCode(code=r.code,name=r.name,category=r.category,description=r.description,keywords=r.keywords,required_documents=r.required_documents,regulation_tags=r.regulation_tags,is_active=r.is_active))} for r in rows if not term or term in f"{r.code} {r.name} {r.category} {r.description} {' '.join(r.keywords)}".lower()]
 
 @app.get("/api/purpose-codes")
 def purpose_codes(q:str=""):
-    term=q.lower().strip();return [e.__dict__ for e in all_purpose_code_entries() if not term or term in f"{e.code} {e.major_name} {e.middle_name} {e.minor_seq}".lower()]
+    term=q.lower().strip()
+    with get_session() as session:
+        rows=session.execute(select(PurposeCodeMaster).where(PurposeCodeMaster.is_active.is_(True)).order_by(PurposeCodeMaster.code)).scalars().all()
+        return [{"id":r.id,"code":r.code,"major_name":r.major_name,"middle_name":r.middle_name,"minor_seq":r.minor_seq,"is_active":r.is_active} for r in rows if not term or term in f"{r.code} {r.major_name} {r.middle_name} {r.minor_seq}".lower()]
+
+def _admin_log_row(t:TransactionORM):
+    c=t.customer;docs=t.required_documents_checked or {}
+    return {"id":t.id,"customer_name":c.name_ko or c.name_eng or "","currency":t.remittance_currency or "","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "","bank_name":t.beneficiary_bank_name or "","swift_bic":t.swift_bic or "","reason_code":t.confirmed_reason_code,"required_documents_checked":docs,"ocr_corrections":t.ocr_corrections or {}}
+
+@app.get("/api/admin/logs",dependencies=[Depends(require_admin)])
+def admin_logs():
+    with get_session() as session:
+        rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all()
+        return [_admin_log_row(x) for x in rows]
+
+@app.post("/api/admin/logs",dependencies=[Depends(require_admin)])
+def admin_log_create(payload:AdminLogPayload):
+    bic=normalize_swift_bic(payload.swift_bic)
+    if not is_valid_swift_bic_format(bic): raise HTTPException(422,"SWIFT BIC 형식을 확인하세요.")
+    with get_session() as session:
+        customer=CustomerORM(customer_type="INDIVIDUAL",residence_status="RESIDENT",name_ko=payload.customer_name)
+        session.add(customer);session.flush()
+        row=TransactionORM(customer_id=customer.id,remittance_currency=payload.currency,remittance_amount=payload.amount,recipient_type="INDIVIDUAL",recipient_name=payload.recipient_name,beneficiary_bank_name=payload.bank_name,swift_bic=bic,confirmed_reason_code=payload.reason_code,required_documents_checked=payload.required_documents_checked,status=TransactionStatus.COMPLETED)
+        session.add(row);session.flush();return {"id":row.id}
+
+@app.put("/api/admin/logs/{item_id}",dependencies=[Depends(require_admin)])
+def admin_log_update(item_id:int,payload:AdminLogPayload):
+    bic=normalize_swift_bic(payload.swift_bic)
+    if not is_valid_swift_bic_format(bic): raise HTTPException(422,"SWIFT BIC 형식을 확인하세요.")
+    with get_session() as session:
+        row=session.get(TransactionORM,item_id)
+        if not row: raise HTTPException(404,"처리로그를 찾지 못했습니다.")
+        row.customer.name_ko=payload.customer_name;row.remittance_currency=payload.currency;row.remittance_amount=payload.amount;row.recipient_name=payload.recipient_name;row.beneficiary_bank_name=payload.bank_name;row.swift_bic=bic;row.confirmed_reason_code=payload.reason_code;row.required_documents_checked=payload.required_documents_checked
+    return {"ok":True}
+
+def _admin_customer_row(r:RegisteredCustomerMaster):
+    return {"id":r.id,"identification_no":r.identification_no,"name_ko":r.name_ko,"name_eng":r.name_eng,"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower}
+
+@app.get("/api/admin/customers",dependencies=[Depends(require_admin)])
+def admin_customers():
+    with get_session() as session:return [_admin_customer_row(x) for x in session.execute(select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)).scalars().all()]
+
+def _set_customer(row:RegisteredCustomerMaster,p:AdminCustomerPayload):
+    for key,value in p.model_dump().items():setattr(row,key,value)
+    row.is_bank_designated=p.designated_bank_status!="NONE"
+
+@app.post("/api/admin/customers",dependencies=[Depends(require_admin)])
+def admin_customer_create(payload:AdminCustomerPayload):
+    with get_session() as session:
+        if session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no==payload.identification_no)).scalar_one_or_none():raise HTTPException(409,"이미 등록된 식별번호입니다.")
+        row=RegisteredCustomerMaster(registered_since=date.today());_set_customer(row,payload);session.add(row);session.flush();return {"id":row.id}
+
+@app.put("/api/admin/customers/{item_id}",dependencies=[Depends(require_admin)])
+def admin_customer_update(item_id:int,payload:AdminCustomerPayload):
+    with get_session() as session:
+        row=session.get(RegisteredCustomerMaster,item_id)
+        if not row:raise HTTPException(404,"고객을 찾지 못했습니다.")
+        duplicate=session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no==payload.identification_no,RegisteredCustomerMaster.id!=item_id)).scalar_one_or_none()
+        if duplicate:raise HTTPException(409,"이미 등록된 식별번호입니다.")
+        _set_customer(row,payload)
+    return {"ok":True}
+
+def _admin_reason_row(r:ReasonCodeORM):
+    return {"id":r.id,"code":r.code,"name":r.name,"category":r.category,"description":r.description,"keywords":r.keywords or [],"required_documents":r.required_documents or [],"regulation_tags":r.regulation_tags or [],"is_active":r.is_active}
+
+@app.get("/api/admin/reason-codes",dependencies=[Depends(require_admin)])
+def admin_reasons():
+    with get_session() as session:return [_admin_reason_row(x) for x in session.execute(select(ReasonCodeORM).order_by(ReasonCodeORM.code)).scalars().all()]
+
+def _set_reason(row:ReasonCodeORM,p:AdminReasonPayload):
+    for key,value in p.model_dump().items():setattr(row,key,value)
+
+@app.post("/api/admin/reason-codes",dependencies=[Depends(require_admin)])
+def admin_reason_create(payload:AdminReasonPayload):
+    with get_session() as session:
+        if session.execute(select(ReasonCodeORM).where(ReasonCodeORM.code==payload.code)).scalar_one_or_none():raise HTTPException(409,"이미 등록된 사유코드입니다.")
+        row=ReasonCodeORM();_set_reason(row,payload);session.add(row);session.flush();return {"id":row.id}
+
+@app.put("/api/admin/reason-codes/{item_id}",dependencies=[Depends(require_admin)])
+def admin_reason_update(item_id:int,payload:AdminReasonPayload):
+    with get_session() as session:
+        row=session.get(ReasonCodeORM,item_id)
+        if not row:raise HTTPException(404,"사유코드를 찾지 못했습니다.")
+        duplicate=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.code==payload.code,ReasonCodeORM.id!=item_id)).scalar_one_or_none()
+        if duplicate:raise HTTPException(409,"이미 등록된 사유코드입니다.")
+        _set_reason(row,payload)
+    return {"ok":True}
+
+def _admin_purpose_row(r:PurposeCodeMaster):return {"id":r.id,"code":r.code,"major_name":r.major_name,"middle_name":r.middle_name,"minor_seq":r.minor_seq,"is_active":r.is_active}
+
+@app.get("/api/admin/purpose-codes",dependencies=[Depends(require_admin)])
+def admin_purposes():
+    with get_session() as session:return [_admin_purpose_row(x) for x in session.execute(select(PurposeCodeMaster).order_by(PurposeCodeMaster.code)).scalars().all()]
+
+def _set_purpose(row:PurposeCodeMaster,p:AdminPurposePayload):
+    for key,value in p.model_dump().items():setattr(row,key,value)
+
+@app.post("/api/admin/purpose-codes",dependencies=[Depends(require_admin)])
+def admin_purpose_create(payload:AdminPurposePayload):
+    with get_session() as session:
+        if session.execute(select(PurposeCodeMaster).where(PurposeCodeMaster.code==payload.code)).scalar_one_or_none():raise HTTPException(409,"이미 등록된 지정목적코드입니다.")
+        row=PurposeCodeMaster();_set_purpose(row,payload);session.add(row);session.flush();return {"id":row.id}
+
+@app.put("/api/admin/purpose-codes/{item_id}",dependencies=[Depends(require_admin)])
+def admin_purpose_update(item_id:int,payload:AdminPurposePayload):
+    with get_session() as session:
+        row=session.get(PurposeCodeMaster,item_id)
+        if not row:raise HTTPException(404,"지정목적코드를 찾지 못했습니다.")
+        duplicate=session.execute(select(PurposeCodeMaster).where(PurposeCodeMaster.code==payload.code,PurposeCodeMaster.id!=item_id)).scalar_one_or_none()
+        if duplicate:raise HTTPException(409,"이미 등록된 지정목적코드입니다.")
+        _set_purpose(row,payload)
+    return {"ok":True}

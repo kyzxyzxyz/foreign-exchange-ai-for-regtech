@@ -8,29 +8,42 @@ RAG 검색 결과는 은행원의 업무 참고 정보이며 법률적 최종 �
 from __future__ import annotations
 
 from decimal import Decimal
+import re
 
 import streamlit as st
 
+from config.settings import get_settings
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
-from rag.retriever import RagRetriever
+from rag.retriever import RagRetriever, build_required_document_query
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
 from utils.logging import get_logger
 
-# 지급 절차 판정(제4-2조/제4-3조/제10-9조/제10-11조) 근거 조문을 찾기 위한
-# 고정 검색어 - 사유코드의 regulation_tags(TRADE/REAL_ESTATE 등 거래 유형
-# 태그)와는 무관하게 항상 같은 절차 조문을 찾아야 하므로 태그 필터 없이
-# 검색한다.
-_PAYMENT_PROCEDURE_QUERY = (
-    "지급등의 절차 예외 증빙서류 연간 누계금액 미화 10만불 5천불 "
-    "거래외국환은행 지정 사후관리"
-)
-
 logger = get_logger(__name__)
+
+_DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*>")
+_ORDERED_LIST_MARKER_RE = re.compile(r"^(\s*)(\d{1,3})\.(?=\s|$)")
+
+
+def _format_law_text_for_display(value: str) -> str:
+    """법령 번호와 삭제 표시를 Streamlit Markdown에서도 원문대로 보인다.
+
+    Markdown은 조문 안에서 항마다 다시 시작하는 ``1.`` 목록을 하나의 연속된
+    목록으로 바꿔 표시한다. 번호 뒤 점을 escape하고 source line에 hard break를
+    주면 UI 구조를 바꾸지 않으면서 원래 호 번호를 그대로 표시할 수 있다.
+    PDF 원문에 남아 있는 ``<삭 제>``도 HTML tag로 숨지 않도록 함께 정규화한다.
+    """
+
+    lines: list[str] = []
+    for raw_line in str(value or "").splitlines():
+        line = _DELETED_MARKER_RE.sub("삭제", raw_line)
+        line = _ORDERED_LIST_MARKER_RE.sub(r"\1\2\.", line)
+        lines.append(line)
+    return "  \n".join(lines)
 
 
 @st.cache_resource
@@ -52,38 +65,72 @@ def render() -> None:
     # 사유코드가 없으면(③단계를 건너뛰고 바로 온 경우) 검색 자체를 실행하지
     # 않고 아래에서 빈 상태로 안내만 표시한다.
     if reason_code is not None:
+        retriever = _get_rag_retriever()
+        rag_cache_key = "|".join(
+            [
+                reason_code.code,
+                analysis.normalized_purpose if analysis else "",
+                analysis.transaction_action if analysis else "",
+                transaction.raw_transaction_purpose if transaction else "",
+                retriever.index_version,
+            ]
+        )
         # regulation_matches/required_documents는 확정된 사유코드 기준으로 만들어진다.
         # 캐시가 비어있는지만 볼 게 아니라, 마지막으로 만들어진 사유코드와 지금
         # 확정된 사유코드가 같은지도 확인해야 한다 - 사이드바로 되돌아가 사유코드를
         # 다른 걸로 다시 선택한 경우, 옛 사유코드 기준 결과가 그대로 남아있으면
         # 안 되기 때문이다.
-        stale_cache = st.session_state.get("regulation_matches_for_code") != reason_code.code
+        stale_cache = st.session_state.get("regulation_matches_for_code") != rag_cache_key
+        if stale_cache:
+            # 새 거래문맥 검색이 실패하더라도 이전 사유의 결과가 화면에 남지 않게
+            # 먼저 stale 결과를 비운다.
+            st.session_state.regulation_matches = []
+            st.session_state.required_documents = None
         if not st.session_state.regulation_matches or stale_cache:
-            query_text = " ".join(
-                filter(
-                    None,
-                    [
-                        reason_code.name,
-                        reason_code.description,
-                        analysis.normalized_purpose if analysis else None,
-                        transaction.raw_transaction_purpose if transaction else None,
-                    ],
-                )
+            # 해외직접투자 같은 특정 사유에 고정하지 않고, 현재 확정된 사유코드의
+            # 이름/카테고리/키워드/거래문맥을 이용해 범용 필요서류 Query를 만든다.
+            # 화면 구성은 그대로 두고 Retrieval 입력만 바뀐다.
+            query_text = build_required_document_query(
+                reason_name=reason_code.name,
+                reason_category=reason_code.category,
+                reason_description=reason_code.description,
+                reason_keywords=reason_code.keywords,
+                normalized_purpose=analysis.normalized_purpose if analysis else None,
+                raw_purpose=transaction.raw_transaction_purpose if transaction else None,
             )
             try:
-                retriever = _get_rag_retriever()
                 with st.spinner("관련 법령/규정을 검색하는 중입니다..."):
                     st.session_state.regulation_matches = retriever.search(
-                        query_text, top_k=3, regulation_tags=reason_code.regulation_tags
+                        query_text,
+                        # UI는 결과 개수만큼 expander를 자동 생성한다. 최대 5개까지
+                        # 허용하되 Retriever의 Parent 검증/상대점수 기준을 통과한
+                        # 조문만 반환하므로 빈 칸 채우기식 결과는 만들지 않는다.
+                        top_k=5,
+                        regulation_tags=reason_code.regulation_tags,
+                        search_intent="required_documents",
+                        focus_terms=[
+                            reason_code.name,
+                            reason_code.category,
+                            reason_code.description,
+                            *(reason_code.keywords or []),
+                            analysis.normalized_purpose if analysis else "",
+                        ],
+                        action_terms=[
+                            reason_code.name,
+                            analysis.transaction_action if analysis else "",
+                        ],
                     )
-                st.session_state.regulation_matches_for_code = reason_code.code
+                st.session_state.regulation_matches_for_code = rag_cache_key
                 st.session_state.regulation_embedding_backend = retriever.embedding_backend
             except Exception:
                 logger.exception("법령 RAG 검색 중 예기치 못한 오류")
+                st.session_state.regulation_matches = []
+                st.session_state.required_documents = None
+                st.session_state.regulation_matches_for_code = rag_cache_key
                 st.error("법령/규정 검색 중 오류가 발생했습니다. 새로고침 후 다시 시도해주세요.")
 
         if st.session_state.required_documents is not None:
-            if st.session_state.get("required_documents_for_code") != reason_code.code:
+            if st.session_state.get("required_documents_for_code") != rag_cache_key:
                 st.session_state.required_documents = None
 
     # 아래 "필요서류 체크 = 다음 버튼 게이팅" 조건에 쓰인다. 지급 절차
@@ -190,12 +237,18 @@ def render() -> None:
                 )
 
                 with st.expander("📖 관련 조문 원문 확인 (RAG 검색)", expanded=False):
-                    if st.session_state.payment_procedure_citations is None:
+                    citation_key = "|".join(result.citation_articles)
+                    if (
+                        st.session_state.payment_procedure_citations is None
+                        or st.session_state.get("payment_procedure_citations_for_articles")
+                        != citation_key
+                    ):
                         try:
                             retriever = _get_rag_retriever()
-                            st.session_state.payment_procedure_citations = retriever.search(
-                                _PAYMENT_PROCEDURE_QUERY, top_k=3
+                            st.session_state.payment_procedure_citations = retriever.get_articles(
+                                result.citation_articles
                             )
+                            st.session_state.payment_procedure_citations_for_articles = citation_key
                         except Exception:
                             logger.exception("지급 절차 근거 조문 RAG 검색 중 예기치 못한 오류")
                             st.session_state.payment_procedure_citations = []
@@ -203,16 +256,25 @@ def render() -> None:
 
                     proc_matches = st.session_state.payment_procedure_citations
                     if not proc_matches:
-                        st.caption(
-                            "관련 조문을 찾지 못했습니다. RAG_MODE=mock에서는 샘플 규정 텍스트에 "
-                            "이 조문들이 포함되어 있지 않습니다 - RAG_MODE=pdf로 실제 법령 PDF를 "
-                            "인덱싱하면 확인할 수 있습니다."
-                        )
+                        rag_mode = get_settings().rag_mode
+                        if rag_mode == "mock":
+                            message = (
+                                "샘플 규정 텍스트에는 이 조문들이 포함되어 있지 않습니다. "
+                                "RAG_MODE=pdf 또는 api로 실행하면 확인할 수 있습니다."
+                            )
+                        elif rag_mode == "api":
+                            message = (
+                                "API 원문 색인에서 해당 조문을 찾지 못했습니다. API 동기화 및 "
+                                "조문 단위 색인 로그를 확인해주세요."
+                            )
+                        else:
+                            message = "PDF 원문 색인에서 해당 조문을 찾지 못했습니다."
+                        st.caption(f"관련 조문을 찾지 못했습니다. {message}")
                     else:
                         for m in proc_matches:
                             badge = " · 🧪 샘플 데이터" if m.is_sample else ""
                             st.markdown(f"**{m.law_name} {m.article or ''}{badge}**")
-                            st.write(m.content)
+                            st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
                             st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
                             st.divider()
@@ -240,18 +302,25 @@ def render() -> None:
                     )
 
                 if st.session_state.required_documents is None:
-                    st.session_state.required_documents = build_required_documents_result(reason_code)
-                    st.session_state.required_documents_for_code = reason_code.code
+                    # UI는 그대로 유지하되, 체크박스 데이터는 우선 RAG로 검색된
+                    # 관련 법령 원문에서 추출한다. 추출 실패 시 mapper 내부에서
+                    # 기존 reason_codes.csv 테스트 목록으로 자동 폴백한다.
+                    st.session_state.required_documents = build_required_documents_result(
+                        reason_code,
+                        regulation_matches=st.session_state.regulation_matches,
+                    )
+                    st.session_state.required_documents_for_code = rag_cache_key
 
                 required = st.session_state.required_documents
                 st.caption(required.source_note or "")
 
                 for item in required.items:
                     checked = st.checkbox(item.name, value=item.checked, key=f"doc_{item.name}")
-                    updated_items.append(RequiredDocumentItem(name=item.name, checked=checked))
+                    updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
 
-                all_checked = all(item.checked for item in updated_items)
+                # '(요구 시)' 조건부 서류는 체크하지 않아도 다음 단계 진행을 막지 않는다.
+                all_checked = all(item.checked or item.is_conditional for item in updated_items)
                 if updated_items and not all_checked and is_documented:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
 
@@ -273,7 +342,7 @@ def render() -> None:
                     for idx, m in enumerate(matches):
                         badge = " · 🧪 샘플 데이터" if m.is_sample else ""
                         with st.expander(f"{m.law_name} {m.article or ''}{badge}", expanded=False):
-                            st.write(m.content)
+                            st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
                             st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
                     if any(m.is_sample for m in matches):
