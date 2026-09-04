@@ -3567,3 +3567,76 @@ ECB 행(41.42에서 추가)에는 이미 "정책기관 성격상 일반 상업 �
 곳이 없어(폴더 경로만 참조) 별도 수정은 필요 없었습니다. 코드/테스트
 변경은 없어 `tests/`는 그대로 통과합니다(41.17 테스트가 참조하는
 빈 템플릿 파일명은 바뀌지 않았습니다).
+
+## 41.56 ⑦ OCR 수정 내역 - 영문 코드 대신 한글 라벨 표시 + customer_type/residence_status 기본값 누수 버그 수정
+
+"OCR 결과 확인에서 빈칸을 -로 표현하고 선택하도록 만들어놨는데 나중에 OCR
+수정 내역 상세에 인식값 CORPORATE 은행원 확정값 INDIVIDUAL로 나와
+수정해야할 거 같은데?"라는 질문으로 시작했습니다. 코드를 확인해보니
+`frontend/ocr_result.py`의 고객유형/거주자구분/수취인유형 셀렉트박스가
+항상 빈칸에서 시작하는 건 41.31에서 의도적으로 만든 동작이고,
+`_diff_ocr_corrections()`가 화면에 뭐가 보였는지가 아니라 OCR이 실제로
+인식한 원본값과 은행원의 최종 확정값을 비교하는 것도 41.32에서 의도한
+"OCR 오류 추적" 기능이 정상 동작한 것이라고 설명했습니다.
+
+"그러니까 빈칸에서 시작하는건 의도된 동작인데 왜 선택하면 OCR 수정
+내역에 나오냐 이걸 물어보고 있는거야 만약 그것도 의도된 목적이면 나머지
+셀렉트박스도 수정 내역에 나와야 하는데 나머지 두개는 안나오잖아?"라는
+후속 질문을 받아, `_diff_ocr_corrections()`가 세 필드(고객유형/
+거주자구분/수취인유형) 모두 동일한 로직으로 대칭적으로 비교한다는 걸
+코드로 보여드렸습니다. 원인은 `services/ocr/mock_ocr.py`의 4개 데모
+시나리오가 `residence_status`는 전부 "RESIDENT", `recipient_type`은
+전부 "CORPORATE"로 고정되어 있었던 것(고객유형만 시나리오별로 갈림) -
+로직의 비대칭이 아니라 그날 테스트한 문서에서 우연히 두 필드만 OCR
+인식값과 확정값이 같아서 로그에 안 남은 것뿐이었습니다.
+
+"그 시나리오 수정해 그리고 영어 말고 한글로 나오도록 개인 선택하면
+개인으로 나오고 거주자 선택하면 거주자로 나오게"라는 요청을 받아 두
+가지를 고쳤습니다.
+
+1. `services/ocr/mock_ocr.py`: 기본(해외부동산) 시나리오는 수취인을
+   법인("US REALTY LLC")에서 개인 매도인("JOHN MICHAEL SMITH")으로
+   바꿔 `recipient_type`이 `INDIVIDUAL`로 인식되게 했고, 유학비
+   시나리오는 고객을 재외국민으로 바꿔 `residence_status`가
+   `NON_RESIDENT`로 인식되게 했습니다. 이제 4개 시나리오 전체에서
+   `residence_status`/`recipient_type`도 `customer_type`처럼 값이
+   갈립니다. 바뀐 수취인명에 맞춰 `tests/test_ocr.py`의 기댓값도
+   고쳤습니다.
+2. `frontend/ocr_result.py`: `_display_value()`가 필드명을 받아
+   `customer_type`/`residence_status`/`recipient_type`이면
+   `utils/labels.py`의 기존 한글 매핑(`CUSTOMER_TYPE_LABELS` 등)을
+   적용하도록 바꿔, ⑦ 처리 로그의 "OCR 수정 내역 상세" 표에
+   `CORPORATE`/`INDIVIDUAL`/`RESIDENT` 대신 법인/개인/거주자로 뜨게
+   했습니다. 다른 텍스트 필드는 그대로 원문을 보여줍니다.
+
+이어서 "그 기본값 누수 버그도 고쳐줘"라는 요청을 받아, 앞서 발견해뒀던
+진짜 버그를 고쳤습니다. `schemas/customer.py`의
+`CustomerProfile.customer_type`/`residence_status`가 각각
+`INDIVIDUAL`/`RESIDENT` Pydantic 기본값을 갖고 있었고,
+`services/ocr/vision_ocr.py`는 Vision 모델이 이 두 필드를 아예 인식 못
+했을 때 kwarg 자체를 넘기지 않아 스키마 기본값이 조용히 채워지게
+만들어져 있었습니다(주석에 "None을 직접 넘기면 Optional이 아니라서
+pydantic 검증에 실패해 죽는다"고 명시되어 있었음). 그 결과 OCR이
+실제로는 아무 판단도 못 내렸는데도 `ocr_result.customer_profile.
+customer_type`이 `INDIVIDUAL`로 채워지고, 이게 마치 OCR이 그렇게
+인식한 것처럼 ⑦ 처리 로그의 OCR 수정 내역에 남을 수 있었습니다.
+
+`schemas/customer.py`에서 `CustomerProfile.customer_type`/
+`residence_status`의 기본값을 제거하고 `CustomerType | None = None`/
+`ResidenceStatus | None = None`으로 바꿨습니다(기존 고객 마스터용
+`RegisteredCustomer`는 실제로 항상 값이 있는 데이터라 그대로 뒀습니다).
+`services/ocr/vision_ocr.py`는 더 이상 kwarg를 생략할 필요가 없어져
+`customer_type`/`residence_status`를(인식 실패 시 `None`이어도) 그대로
+넘기도록 단순화했습니다. 이 변경은 `render_api.py`의
+`/api/transactions/confirm` 필수값 검증(`if not c.customer_type or not
+c.residence_status ...`)도 같이 고쳐지는 부수 효과가 있었습니다 -
+예전엔 기본값이 항상 참(truthy)이라 이 체크가 사실상 죽은 코드였는데,
+이제 실제로 값이 없을 때 정상적으로 422를 던집니다.
+
+`tests/test_vision_ocr.py`가 "인식 실패 → 기본값 폴백"을 검증하던 걸
+"인식 실패 → `None`으로 남음"으로 바꿨습니다(더 이상 쓰지 않는
+`CustomerType` import도 제거). 전체 테스트(72개) 통과를 확인했습니다.
+
+README는 ⑦ 처리 로그 항목에 "OCR 수정 내역 상세"가 Enum 필드를 한글
+라벨로 보여준다는 설명을 추가하고, "8. 알려진 제약"의 Vision OCR
+항목에 이번 기본값 누수 수정 내용을 덧붙였습니다.

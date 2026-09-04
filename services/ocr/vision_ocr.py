@@ -237,20 +237,18 @@ class VisionOCRService(OCRService):
         remittance_amount = _normalize_amount(data.get("remittance_amount"))
         _note_unrecognized("송금액", data.get("remittance_amount"), remittance_amount)
 
-        # customer_type/residence_status는 스키마 기본값이 있는 필드라, 인식하지
-        # 못했을 때 kwarg 자체를 넘기지 않아야 기본값(INDIVIDUAL/RESIDENT)이
-        # 적용된다 - None을 직접 넘기면 (Optional이 아니라서) pydantic 검증에
-        # 실패해 OCR 전체가 예기치 못한 오류로 죽는다.
+        # customer_type/residence_status는 이제 스키마 기본값이 없는(Optional)
+        # 필드라, 인식하지 못했을 때 None을 그대로 넘겨도 미인식 상태로
+        # 남는다 - 예전처럼 kwarg를 생략해 INDIVIDUAL/RESIDENT로 조용히
+        # 채워지지 않는다(schemas/customer.py 참고).
         customer_kwargs: dict = {
+            "customer_type": customer_type,
+            "residence_status": residence_status,
             "name_ko": data.get("name_ko"),
             "name_eng": data.get("name_eng"),
             "identification_no": data.get("identification_no"),
             "account_number": data.get("account_number"),
         }
-        if customer_type is not None:
-            customer_kwargs["customer_type"] = customer_type
-        if residence_status is not None:
-            customer_kwargs["residence_status"] = residence_status
 
         try:
             customer = CustomerProfile(**customer_kwargs)

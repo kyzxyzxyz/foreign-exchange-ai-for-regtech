@@ -32,12 +32,12 @@ def _scenario_real_estate() -> OCRExtractionResult:
             account_number="123-4567-8901-23",
         ),
         transaction_request=TransactionRequest(
-            raw_transaction_purpose="해외 주택 구매 목적으로 계약금 송금하려고 함",
+            raw_transaction_purpose="해외 주택 구매 계약금을 매도인에게 직접 송금하려고 함",
             remittance_currency="USD",
             remittance_amount="150000.00",
             recipient_info=RecipientInfo(
-                recipient_type="CORPORATE",
-                recipient_name="US REALTY LLC",
+                recipient_type="INDIVIDUAL",
+                recipient_name="JOHN MICHAEL SMITH",
                 recipient_country="US",
                 beneficiary_bank_name="CHASE BANK N.A.",
                 swift_bic="BKTRUS33XXX",
@@ -57,14 +57,14 @@ def _scenario_study_abroad() -> OCRExtractionResult:
     return OCRExtractionResult(
         customer_profile=CustomerProfile(
             customer_type="INDIVIDUAL",
-            residence_status="RESIDENT",
+            residence_status="NON_RESIDENT",
             name_ko="김유학",
             name_eng="KIM YU HAK",
             identification_no="020305-4******",
             account_number="110-222-333444",
         ),
         transaction_request=TransactionRequest(
-            raw_transaction_purpose="미국 대학교 2026년 가을학기 등록금 납부",
+            raw_transaction_purpose="해외 거주 중인 재외국민이 자녀 미국 대학교 2026년 가을학기 등록금 납부",
             remittance_currency="USD",
             remittance_amount="42000.00",
             recipient_info=RecipientInfo(
