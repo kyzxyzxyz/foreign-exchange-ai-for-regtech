@@ -105,10 +105,22 @@ _CORRECTION_FIELD_LABELS = {
 }
 
 
-def _display_value(value: object) -> str:
+# 고객유형/거주자구분/수취인유형은 영문 Enum 코드가 아니라 한글 라벨로
+# 수정 내역에 남긴다 - 은행원이 로그에서 "CORPORATE"가 아니라 "법인"을
+# 바로 읽을 수 있도록 하기 위함이다(utils/labels.py와 동일한 매핑 재사용).
+_ENUM_CORRECTION_LABELS: dict[str, dict[str, str]] = {
+    "customer_type": CUSTOMER_TYPE_LABELS,
+    "residence_status": RESIDENCE_STATUS_LABELS,
+    "recipient_type": RECIPIENT_TYPE_LABELS,
+}
+
+
+def _display_value(value: object, field: str | None = None) -> str:
     if value is None:
         return ""
-    return str(value.value if hasattr(value, "value") else value)
+    raw = str(value.value if hasattr(value, "value") else value)
+    mapping = _ENUM_CORRECTION_LABELS.get(field or "")
+    return mapping.get(raw, raw) if mapping else raw
 
 
 def _diff_ocr_corrections(
@@ -143,7 +155,7 @@ def _diff_ocr_corrections(
 
     corrections: dict[str, dict[str, str]] = {}
     for field, ocr_value, confirmed_value in pairs:
-        before, after = _display_value(ocr_value), _display_value(confirmed_value)
+        before, after = _display_value(ocr_value, field), _display_value(confirmed_value, field)
         if before != after:
             corrections[_CORRECTION_FIELD_LABELS[field]] = {"ocr": before, "confirmed": after}
     return corrections
