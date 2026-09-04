@@ -25,7 +25,15 @@ from schemas.analysis import RegulationMatch
 from rag.chunker import chunk_pages
 from rag.document_loader import load_all_regulation_pdfs
 from rag.embedder import ChunkEmbedder
+from rag.form_resolver import FormResolver, normalize_form_reference
 from rag.law_api import load_target_regulations
+from rag.legal_scope import (
+    PAYMENT_GENERAL,
+    assess_scope,
+    classify_article_scope,
+    derive_regulation_tags,
+    infer_query_scope,
+)
 from rag.sample_regulations import SAMPLE_FILE_NAME, SAMPLE_REGULATIONS
 from utils.logging import get_logger
 
@@ -90,7 +98,8 @@ _REQUIRED_DOCUMENT_SPECIAL_CUES = (
 # 목적어인 문장은 감점되지 않도록 조사(은/는/이/가)가 붙은 주어형만 잡는다.
 _PARTY_ACTOR_RE = re.compile(
     r"(?:"
-    r"거주자|비거주자|신고인|신청인|지급인|송금인|투자자|취득자|양수인|양도인"
+    r"거주자|비거주자|신고인|신청인|지급인|송금인|투자자|취득자|양수인|양도인|"
+    r"해외여행자|해외유학생|해외체재자|수출자|수입자"
     r")[은는이가]|(?:하고자\s*하는|하려는|신고하는|신청하는)\s*자[는가]"
 )
 _INSTITUTION_ACTOR_RE = re.compile(
@@ -382,7 +391,7 @@ def _required_document_rank_score(
 
 
 class RagRetriever:
-    INDEX_VERSION = "hierarchical_v6_api_deleted_markers"
+    INDEX_VERSION = "hierarchical_v7_regulation_scope_forms"
 
     def __init__(self) -> None:
         settings = get_settings()
@@ -395,7 +404,7 @@ class RagRetriever:
             # '비거주자의 국내부동산' 조문으로 새는 문제를 구조적으로 줄인다.
             # 기존 v1 인덱스와 섞이지 않도록 별도 collection을 사용한다.
             name=(
-                f"rag_chunks_hierarchical_v6_{settings.rag_mode}_"
+                f"rag_chunks_hierarchical_v7_{settings.rag_mode}_"
                 f"{self._embedder.backend_name}"
             ),
             metadata={"hnsw:space": "cosine"},
@@ -404,13 +413,21 @@ class RagRetriever:
         # rag_v2_ordered와 같은 원칙으로 긴 Parent 조문을 모든 Child metadata에
         # 반복 저장하지 않는다. Child에는 parent_id만 두고 Parent는 JSON에 1회 저장한다.
         self._parent_store_path = Path(settings.chroma_persist_dir) / (
-            f"rag_parents_hierarchical_v6_{settings.rag_mode}_{self._embedder.backend_name}.json"
+            f"rag_parents_hierarchical_v7_{settings.rag_mode}_{self._embedder.backend_name}.json"
         )
         self._parents = self._load_parent_store()
         self._form_store_path = Path(settings.chroma_persist_dir) / (
-            f"rag_forms_v6_{settings.rag_mode}.json"
+            f"rag_forms_v7_{settings.rag_mode}.json"
         )
         self._forms = self._load_form_store()
+
+    @property
+    def form_resolver(self) -> FormResolver:
+        """색인 시 저장한 공식 외국환거래규정 서식을 번호로 조회한다."""
+
+        if self._collection.count() == 0:
+            self.build_index()
+        return FormResolver(self._forms)
 
     @property
     def embedding_backend(self) -> str:
@@ -605,6 +622,12 @@ class RagRetriever:
 
                 chunk_index = 0
                 for article in document.articles:
+                    scope_tags = derive_regulation_tags(
+                        text=article.text,
+                        title=article.title,
+                        chapter=article.chapter,
+                        section=article.section,
+                    )
                     chunks = chunk_pages(
                         [SimpleNamespace(page_number=None, text=article.text)],
                         source_name=(
@@ -643,7 +666,7 @@ class RagRetriever:
                                 "file_name": file_name,
                                 "page_number": None,
                                 "is_sample": False,
-                                "regulation_tags": [],
+                                "regulation_tags": scope_tags,
                                 "parent_id": parent_id,
                                 "child_index": chunk.child_index,
                                 "child_count": chunk.child_count,
@@ -1029,20 +1052,17 @@ class RagRetriever:
     ) -> list[dict]:
         """'별지 제9-1호' 같은 참조번호로 별표/서식을 정확 조회한다."""
 
-        compact = re.sub(r"\s+", "", reference or "")
-        number_match = re.search(r"제?([0-9]+(?:[-의][0-9]+)?)호", compact)
-        number = number_match.group(1).replace("의", "-") if number_match else ""
-        if not number:
+        wanted = normalize_form_reference(reference)
+        if not wanted:
             return []
         results: list[dict] = []
         for form in self._forms:
             if law_name and form.get("law_name") != law_name:
                 continue
-            stored = str(form.get("form_number") or "").replace("의", "-")
-            branch = str(form.get("branch_number") or "")
-            joined = f"{stored}-{branch}".rstrip("-") if branch and branch != "0" else stored
-            haystack = re.sub(r"\s+", "", f"{joined} {form.get('title', '')}")
-            if number == joined or number in haystack:
+            stored = normalize_form_reference(
+                str(form.get("form_number") or ""), str(form.get("branch_number") or "")
+            )
+            if stored == wanted:
                 results.append(form)
         return results
 
@@ -1099,6 +1119,12 @@ class RagRetriever:
         normalized_focus_terms = _normalize_focus_terms(focus_terms)
         normalized_action_terms = _normalize_action_terms(action_terms)
         search_direction = _detect_direction((focus_terms or []) + (action_terms or []))
+        query_scope = infer_query_scope(
+            regulation_tags=regulation_tags,
+            query_text=query_text,
+            focus_terms=focus_terms,
+            action_terms=action_terms,
+        )
         candidates: list[_SearchCandidate] = []
         seen_candidate_keys: set[tuple[str, int]] = set()
 
@@ -1116,6 +1142,17 @@ class RagRetriever:
             tag_overlap = len(requested_tags & metadata_tags) if requested_tags else 0
 
             if search_intent == "required_documents":
+                parent = self._parents.get(metadata.get("parent_id") or "", {})
+                scope_decision = assess_scope(
+                    query_scope,
+                    classify_article_scope(
+                        text=str(parent.get("content") or document),
+                        chapter=str(metadata.get("chapter") or ""),
+                        section=str(metadata.get("section") or ""),
+                    ),
+                )
+                if not scope_decision.accepted:
+                    continue
                 (
                     rank_score,
                     has_document_cue,
@@ -1133,6 +1170,7 @@ class RagRetriever:
                     action_terms=normalized_action_terms,
                     direction=search_direction,
                 )
+                rank_score += scope_decision.bonus
             else:
                 rank_score = semantic_score
                 has_document_cue = True
@@ -1191,7 +1229,22 @@ class RagRetriever:
                 structure_overlap = sum(
                     1 for term in normalized_focus_terms if term in structure_text
                 )
-                if not (topic_overlap or structure_overlap):
+                parent = self._parents.get(metadata.get("parent_id") or "", {})
+                article_scope = classify_article_scope(
+                    text=str(parent.get("content") or document),
+                    chapter=str(metadata.get("chapter") or ""),
+                    section=str(metadata.get("section") or ""),
+                )
+                scope_decision = assess_scope(
+                    query_scope,
+                    article_scope,
+                )
+                if not scope_decision.accepted:
+                    continue
+                # 개별 거래 문구가 없는 사유도 외국환거래규정의 공통 지급증빙
+                # 근거까지는 반드시 탐색한다. 관련 없는 전문영역 조문은 위에서
+                # 제외되므로, 이는 예시 데이터 폴백이 아닌 법령 내부 재검색이다.
+                if not (topic_overlap or structure_overlap) and article_scope.primary_domain != PAYMENT_GENERAL:
                     continue
                 (
                     rank_score,
@@ -1208,6 +1261,7 @@ class RagRetriever:
                     action_terms=normalized_action_terms,
                     direction=search_direction,
                 )
+                rank_score += scope_decision.bonus
                 if not has_document_cue:
                     continue
                 metadata_tags = set(
@@ -1230,13 +1284,24 @@ class RagRetriever:
                 )
                 seen_candidate_keys.add(candidate_key)
 
-        # 태그 metadata가 실제로 존재하면서 요청 태그와 겹치는 후보가 있을 때만
-        # 기존처럼 태그 범위를 우선한다. PDF는 태그가 비어 있으므로 여기서 잘못
-        # 전부 탈락하지 않고 전체 후보를 그대로 사용한다.
-        if requested_tags and any(candidate.tag_overlap > 0 for candidate in candidates):
-            candidates = [candidate for candidate in candidates if candidate.tag_overlap > 0]
-
         if search_intent == "required_documents":
+            # 개별 거래조문에서 서류가 명시되지 않은 경우에도 외국환거래규정
+            # 제4장의 공통 지급증빙 근거를 잃지 않도록 별도로 보존한다.
+            general_candidates = []
+            for candidate in candidates:
+                parent = self._parents.get(candidate.metadata.get("parent_id") or "", {})
+                scope = classify_article_scope(
+                    text=str(parent.get("content") or candidate.document),
+                    chapter=str(candidate.metadata.get("chapter") or ""),
+                    section=str(candidate.metadata.get("section") or ""),
+                )
+                if scope.primary_domain == PAYMENT_GENERAL:
+                    general_candidates.append(candidate)
+            general_fallback = max(
+                general_candidates,
+                key=lambda candidate: candidate.rank_score,
+                default=None,
+            )
             # 법령의 장/절 제목은 본문보다 거래유형을 더 직접적으로 나타내는 경우가
             # 많다(예: '제1절 해외직접투자', '제4절 거주자의 외국부동산 취득').
             # v2 인덱스에서는 이 구조 정보를 보존하므로, 구조상 명확히 맞는 후보가
@@ -1341,6 +1406,13 @@ class RagRetriever:
                 ranked_parents = close_parents or ranked_parents[:1]
 
             candidates = [item[1] for item in ranked_parents]
+            if general_fallback is not None:
+                general_parent = general_fallback.metadata.get("parent_id") or ""
+                selected_parents = {
+                    candidate.metadata.get("parent_id") or "" for candidate in candidates
+                }
+                if general_parent not in selected_parents:
+                    candidates = candidates[: max(0, top_k - 1)] + [general_fallback]
         else:
             candidates.sort(
                 key=lambda candidate: (candidate.tag_overlap, candidate.semantic_score),
@@ -1389,5 +1461,37 @@ class RagRetriever:
             )
             if len(matches) >= top_k:
                 break
+
+        if search_intent == "required_documents":
+            # 임베딩 후보군 밖으로 밀린 경우에도 외국환거래규정 안에서 제목·본문을
+            # 검사해 공통 지급증빙 조문을 보충한다. 조문번호를 고정하지 않으므로
+            # 개정으로 번호가 바뀌어도 현재 원문의 역할을 기준으로 찾는다.
+            general_evidence_re = re.compile(
+                r"지급등의\s*사유와\s*금액을\s*입증하는\s*서류"
+            )
+            has_general = any(general_evidence_re.search(match.content) for match in matches)
+            if not has_general:
+                for parent in self._parents.values():
+                    if parent.get("law_name") != "외국환거래규정":
+                        continue
+                    content = str(parent.get("content") or "")
+                    if not general_evidence_re.search(content):
+                        continue
+                    fallback = RegulationMatch(
+                        law_name="외국환거래규정",
+                        article=parent.get("article") or None,
+                        content=content,
+                        file_name=parent.get("file_name") or "",
+                        page_number=parent.get("page_number") or None,
+                        is_sample=False,
+                        score=0.0,
+                        source_role="regulation_article",
+                        source_url=parent.get("source_url") or None,
+                    )
+                    if len(matches) >= top_k:
+                        matches[-1] = fallback
+                    else:
+                        matches.append(fallback)
+                    break
 
         return matches

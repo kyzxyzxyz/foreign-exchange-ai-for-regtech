@@ -285,12 +285,21 @@ RAG_MODE=api
 LAW_API_KEY=발급받은_OC_값
 ```
 
-앱은 외국환거래법·시행령·외국환거래규정만 동기화하며, 매 검색마다 API를
-호출하지 않습니다. 최신 응답을 `data/law_api_cache/`에 last-good snapshot으로
-저장한 뒤 ChromaDB를 검색합니다. API 장애 시 정상 snapshot이 있으면 그것을
-사용합니다. 법/시행령/규정/서식은 서로 다른 역할로 분리되어 필요서류 검색에
-불필요한 상위법이나 서식 본문이 섞이지 않습니다. 삭제된 항·호는 번호만
-남기지 않고 `삭제`로 표시하며 원래 호 번호도 그대로 유지합니다. 자세한 내용은
+앱은 외국환거래법·시행령·외국환거래규정과 해당 규정이 참조하는 공식
+별지·별표 서식을 동기화하며, 매 검색마다 API를 호출하지 않습니다. 최신 응답을
+`data/law_api_cache/`에 last-good snapshot으로 저장한 뒤 ChromaDB를 검색합니다.
+API 장애 시 정상 snapshot이 있으면 그것을 사용합니다. HWPX/PDF 서식은 실제
+서식인지 검증한 뒤 첨부서류 목록을 추출하며, 오류 페이지나 유효하지 않은 응답은
+색인하지 않습니다.
+
+법/시행령/규정/서식은 서로 다른 역할로 분리됩니다. 필요서류 검색은
+외국환거래규정 조문과 그 조문이 직접 참조하는 공식 서식을 중심으로 수행하고,
+거래 유형과 적용 범위가 맞지 않는 조문은 후보에서 제외합니다. 구체적인 서류
+목록이나 공식 서식 근거가 있으면 이를 우선하며, 제4-2조의 "지급등의 사유와
+금액을 입증하는 서류" 같은 공통 문구는 구체 근거가 없을 때만 보조 결과로
+사용합니다. 검색·추출에 실패하더라도 사유코드 CSV의 예시 필요서류로 대체하지
+않습니다. 삭제된 항·호는 번호만 남기지 않고 `삭제`로 표시하며 원래 호 번호도
+그대로 유지합니다. 자세한 내용은
 [`RAG_API_GENERALIZED_V6.md`](rag/RAG_API_GENERALIZED_V6.md)를 참고하세요.
 
 ### RAG용 국가법령정보센터 PDF 등록 (RAG_MODE=pdf)
@@ -458,13 +467,17 @@ setup.sh                    # 원클릭 셋업 - macOS/Linux (setup.ps1과 동�
 config/settings.py          # 환경변수 기반 전역 설정
 database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조 (고객/거래/사유코드/SWIFT/분석)
-rag/                        # [팀 담당: RAG] PDF 로더 · Chunker · Embedder · Retriever
+rag/                        # [팀 담당: RAG] 법령 API/PDF 로더 · Chunker · Embedder · Retriever
+  law_api.py                # 법령 API 원문·별지·별표 서식 수집 및 유효성 검증
+  retriever.py              # 거래 범위 기반 검색·후보 조문 확장·근거 역할 분리
+  legal_scope.py            # 거래 유형과 조문 적용 범위 판정
+  form_resolver.py          # 조문이 참조하는 공식 서식과 첨부서류 해석
 services/
   ollama_client.py          # LLM·임베딩 공용 Ollama Client 헬퍼 (로컬/Cloud, API Key)
   embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트
   ocr/                      # OCR Service (Mock / Ollama Vision)
   llm/                      # LLM Service (Mock / Ollama)
-  reason_code/              # 사유코드 Vector Search
+  reason_code/              # 사유코드 Vector Search 및 법령 원문 기반 필요서류 추출
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
   designated_purpose_codes.py  # 기존지정목적 3자리 코드 체계 (대분류/중분류/소분류, 시연용 임의 정의)
@@ -473,6 +486,7 @@ static/fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.tom
 frontend/                   # [팀 담당: 프론트엔드] Streamlit 화면
   theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
+                              # regulation.py는 송금 처리 조문과 필요서류 근거 조문을 분리 표시
   processing_log.py         # ⑦ 처리 로그 - COMPLETED 처리된 거래를 DB에서 조회(마법사 순번 아님)
   customer_data.py          # ⑧ 고객 데이터 - 당행 등록 고객 마스터 100건 조회(마법사 순번 아님)
   reason_codes.py           # ⑨ 사유코드 - 사유코드 마스터 100건 조회(마법사 순번 아님)
@@ -501,8 +515,17 @@ tests/                      # pytest
   "✅ 완료" 표시는 지금 보고 있는 단계 번호가 아니라, 각 화면의 실제
   제출/확정 액션을 거쳐 도달한 단계(`max_step_reached`) 기준이라 번호만
   옮겨 다닌 단계까지 완료로 잘못 표시되지 않습니다.
-- **필요서류 체크리스트**: 하나라도 체크하지 않으면 "다음" 버튼이
+- **필요서류 체크리스트**: 사유코드 CSV에 저장된 예시 목록이 아니라 RAG가
+  검색한 법령 원문과 공식 서식에서만 생성합니다. 구체적인 번호 목록·공식 서식의
+  첨부서류·거래별 서류 설명을 공통 증빙 문구보다 우선하고, 각 항목에는 실제
+  산출에 사용한 법령명과 조문을 기록합니다. 포괄 근거만 확인되면 이를 완전한
+  서류 목록으로 표시하지 않고 추가 확인이 필요한 부분 추출로 안내합니다.
+  증빙 거래에서 필수 항목을 하나라도 체크하지 않으면 "다음" 버튼이
   비활성화됩니다.
+- **법령 근거 분리 표시**: 지급 절차 판정 아래의 "관련 조문 원문 확인"에는
+  증빙·무증빙과 송금 처리 절차를 판단할 때 참고한 조문을 표시합니다. 오른쪽
+  "관련 법령"에는 검색 후보 전체가 아니라 필요서류 산출에 실제 사용된
+  `법령명 + 조문`만 표시해 두 종류의 근거가 섞이지 않게 합니다.
 - **최종 처리 완료**: ②단계에서 거래정보를 확정한 적이 없으면(DB에 저장할
   레코드 자체가 없음) "✅ 처리 완료" 버튼이 비활성화되고 이유가 안내됩니다.
   SWIFT 조회 결과가 제재 데이터 등재 은행이거나 필요서류 체크가 남아있으면,
@@ -573,6 +596,13 @@ tests/                      # pytest
 
 ## 8. 알려진 제약
 
+- 외국환거래규정이 거래별 문서명을 열거하지 않고 "지급등의 사유와 금액을
+  입증하는 서류"처럼 포괄적인 증빙 범위만 규정한 경우, 시스템은 구체 서류명을
+  임의로 생성하지 않습니다. 이 결과는 부분 추출로 표시되며 실제 제출 문서는
+  은행원이 관련 원문과 업무 기준을 함께 확인해야 합니다.
+- 법령 원문에서 필요서류 근거를 찾지 못해도 사유코드 CSV의 예시 정답으로
+  대체하지 않으므로 체크리스트가 비어 있을 수 있습니다. 공식 서식의 첨부서류도
+  법령 API에서 내려받은 HWPX/PDF가 정상적으로 검증·추출된 경우에만 반영됩니다.
 - Vision OCR(`OCR_MODE=vision`)은 PDF를 지원하지만 **첫 페이지만
   인식에 사용합니다**(`pypdfium2`로 첫 페이지를 이미지로 변환 후 처리).
   여러 페이지가 있으면 2페이지 이후 내용은 반영되지 않으며, 이 경우 OCR
