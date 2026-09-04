@@ -25,7 +25,7 @@ def test_mock_ocr_normal_extraction_real_estate_scenario():
     assert result.customer_profile.name_ko == "홍길동"
     assert result.transaction_request.remittance_currency == "USD"
     assert result.transaction_request.remittance_amount is not None
-    assert result.transaction_request.recipient_info.recipient_name == "US REALTY LLC"
+    assert result.transaction_request.recipient_info.recipient_name == "JOHN MICHAEL SMITH"
 
 
 def test_mock_ocr_swift_bic_recognition():

@@ -13,7 +13,6 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-from database.models import CustomerType
 from services.ocr.vision_ocr import (
     _SUPPORTED_SUFFIXES,
     VisionOCRService,
@@ -94,7 +93,7 @@ def test_extract_falls_back_instead_of_crashing_on_malformed_fields(tmp_path, mo
 
     result = service.extract(dummy_image)
 
-    assert result.customer_profile.customer_type == CustomerType.INDIVIDUAL  # 기본값 폴백
+    assert result.customer_profile.customer_type is None  # 인식 실패는 기본값이 아니라 미인식(None)으로 남는다
     assert result.customer_profile.name_ko == "홍길동"
     # "12,345,000"처럼 쉼표가 섞여도 정상 파싱되므로 경고 없이 값이 채워진다.
     assert result.transaction_request.remittance_amount == Decimal("12345000")
