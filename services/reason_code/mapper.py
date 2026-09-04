@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import chromadb
 from sqlalchemy import select
@@ -16,6 +18,8 @@ from sqlalchemy import select
 from config.settings import get_settings
 from database.connection import get_session
 from database.models import ReasonCode as ReasonCodeORM
+from rag.form_resolver import FormResolver
+from rag.legal_scope import assess_scope, classify_article_scope, infer_query_scope
 from schemas.analysis import RegulationMatch, RequiredDocumentItem, RequiredDocumentsResult
 from schemas.reason_code import ReasonCode, ReasonCodeCandidate
 from services.embedding_client import EmbeddingClient
@@ -147,10 +151,11 @@ _SUBMISSION_CUE_RE = re.compile(
     r"(?:다음\s*각\s*호의\s*서류|서류를\s*첨부|첨부하여\s*제출|"
     r"신고서.{0,100}제출|신청서.{0,100}제출|"
     r"별지\s*제[^\s]+\s*서식의.{0,120}?(?:작성|제출|신고)|"
-    r"구비서류|증빙서류|입증서류)"
+    r"구비서류|증빙서류|입증서류|입증.{0,40}?서류|확인.{0,40}?서류)"
 )
 _PARTY_ACTOR_RE = re.compile(
-    r"(?:거주자|비거주자|신고인|신청인|투자자|취득자|양수인|양도인|송금인|지급인)"
+    r"(?:거주자|비거주자|신고인|신청인|투자자|취득자|양수인|양도인|송금인|지급인|"
+    r"해외여행자|해외유학생|해외체재자|수출자|수입자)"
     r"[은는이가]|(?:하고자\s*하는|하려는|신고하는|신청하는)\s*자[는가]"
 )
 _INSTITUTION_SUBJECT_RE = re.compile(
@@ -169,6 +174,8 @@ class _ExtractedDocument:
     name: str
     is_conditional: bool = False
     form_reference: str | None = None
+    source_article: str | None = None
+    source_law_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +183,12 @@ class _Extraction:
     documents: list[_ExtractedDocument]
     article: str | None
     status: str
+    evidence_level: str = "NONE"
+
+
+_GENERIC_PAYMENT_EVIDENCE_RE = re.compile(
+    r"지급등의\s*사유와\s*금액을\s*입증하는\s*서류"
+)
 
 
 def _normalize_text(value: str) -> str:
@@ -305,6 +318,37 @@ def _extract_named_forms(text: str) -> list[str]:
     return results
 
 
+def _extract_descriptive_documents(text: str) -> list[str]:
+    """번호 목록이 아니어도 법령이 직접 요구하는 입증·확인서류를 추출한다."""
+
+    compact = re.sub(r"\s+", " ", text or "")
+    patterns = (
+        r"지급등의\s*사유와\s*금액을\s*입증하는\s*서류",
+        r"해외체재\s*또는\s*해외유학을\s*입증할\s*수\s*있는\s*서류",
+        r"재학증명서\s*등\s*재학사실을\s*입증할\s*수\s*있는\s*서류",
+        r"[가-힣·ㆍ\s]{2,60}?(?:사실|사유|금액|필요성)을\s*입증하는\s*서류",
+    )
+    results: list[str] = []
+    for pattern in patterns:
+        for match in re.finditer(pattern, compact):
+            value = _clean_document_name(match.group(0))
+            if value and value not in results:
+                results.append(value)
+    return results
+
+
+def _load_form_resolver() -> FormResolver:
+    """Retriever가 색인 시 저장한 공식 서식을 UI 변경 없이 재사용한다."""
+
+    settings = get_settings()
+    path = Path(settings.chroma_persist_dir) / f"rag_forms_v7_{settings.rag_mode}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        payload = []
+    return FormResolver(payload if isinstance(payload, list) else [])
+
+
 def _form_reference_for_name(scope: str, name: str) -> str | None:
     position = scope.find(name)
     vicinity = scope[max(0, position - 100) : position + len(name) + 30] if position >= 0 else scope
@@ -366,7 +410,8 @@ def _is_conditional_document(name: str) -> bool:
 
 
 def _dedupe_extracted(
-    names: list[str], scope: str, max_documents: int
+    names: list[str], scope: str, max_documents: int,
+    source_article: str | None = None, source_law_name: str | None = None,
 ) -> list[_ExtractedDocument]:
     documents: list[_ExtractedDocument] = []
     seen: set[str] = set()
@@ -377,7 +422,11 @@ def _dedupe_extracted(
         if not key or key in seen:
             continue
         # 괄호가 붙은 정식 서식명이 이미 있으면 그 부분명칭은 중복 추가하지 않는다.
-        if any(existing.name.startswith(name) for existing in documents):
+        if any(
+            existing.name.startswith(name)
+            or re.sub(r"\s+", "", existing.name) in re.sub(r"\s+", "", label)
+            for existing in documents
+        ):
             continue
         seen.add(key)
         documents.append(
@@ -385,6 +434,8 @@ def _dedupe_extracted(
                 name=label,
                 is_conditional=conditional,
                 form_reference=_form_reference_for_name(scope, name),
+                source_article=source_article,
+                source_law_name=source_law_name,
             )
         )
         if len(documents) >= max_documents:
@@ -396,9 +447,12 @@ def _extract_from_matches(
     regulation_matches: list[RegulationMatch] | None,
     *,
     max_documents: int = 15,
+    reason_code: ReasonCode | None = None,
 ) -> _Extraction:
     saw_ambiguous = False
-    for match in regulation_matches or []:
+    form_resolver = _load_form_resolver()
+    candidates: list[tuple[int, int, _Extraction]] = []
+    for rank, match in enumerate(regulation_matches or []):
         if match.source_role not in {"regulation_article", "sample"}:
             continue
         text = _normalize_text(match.content)
@@ -409,22 +463,85 @@ def _extract_from_matches(
         if not scope:
             continue
 
+        if reason_code is not None:
+            query_scope = infer_query_scope(
+                regulation_tags=reason_code.regulation_tags,
+                query_text=" ".join(
+                    [reason_code.name, reason_code.description, *(reason_code.keywords or [])]
+                ),
+                focus_terms=[reason_code.name, *(reason_code.keywords or [])],
+            )
+            scope_decision = assess_scope(
+                query_scope,
+                classify_article_scope(text=scope),
+            )
+            if not scope_decision.accepted:
+                continue
+
         named = _extract_named_forms(scope)
         numbered = _extract_numbered_document_items(scope)
-        documents = _dedupe_extracted(named + numbered, scope, max_documents)
+        descriptive = _extract_descriptive_documents(scope)
+        documents = _dedupe_extracted(
+            named + numbered + descriptive, scope, max_documents, match.article, match.law_name
+        )
+
+        form_documents: list[str] = []
+        has_anchor = bool(re.search(r"다음\s*각\s*호의\s*서류", scope))
+        # 조문 자체에 완전한 번호 목록이 있으면 그 목록이 우선이다. 신고서의
+        # 뒷부분까지 다시 읽어 사후보고 서식을 초기 신고서류로 섞지 않는다.
+        if not (has_anchor and numbered):
+            for reference_match in _FORM_REFERENCE_RE.finditer(scope):
+                reference = reference_match.group(1)
+                for form in form_resolver.resolve(reference, law_name=match.law_name):
+                    form_documents.extend(form.attachment_documents)
+        if form_documents:
+            documents = _dedupe_extracted(
+                [item.name for item in documents] + form_documents,
+                scope,
+                max_documents,
+                match.article,
+                match.law_name,
+            )
         if not documents:
             continue
 
-        has_anchor = bool(re.search(r"다음\s*각\s*호의\s*서류", scope))
         # 목록 anchor와 적어도 한 개의 번호 항목이 함께 있어야 완전 추출로 본다.
         # 신고서만 찾고 첨부목록이 잘린 결과는 PARTIAL로 숨기지 않는다.
-        status = "COMPLETE" if has_anchor and numbered else "PARTIAL"
-        return _Extraction(documents=documents, article=match.article, status=status)
+        is_generic_only = all(
+            _GENERIC_PAYMENT_EVIDENCE_RE.fullmatch(
+                re.sub(r"\s+", " ", item.name).strip()
+            )
+            for item in documents
+        )
+        if (has_anchor and numbered) or form_documents:
+            priority, status, evidence_level = 3, "COMPLETE", "SPECIFIC_LIST"
+        elif not is_generic_only:
+            priority, status, evidence_level = 2, "COMPLETE", "SPECIFIC_DESCRIPTION"
+        else:
+            # 제4-2조의 공통 증빙문구는 유효한 법적 근거지만 거래별 필요서류의
+            # 구체 명칭은 아니다. 모든 검색 후보를 본 뒤 구체 근거가 없을 때만 쓴다.
+            priority, status, evidence_level = 1, "PARTIAL", "GENERIC"
+        candidates.append(
+            (
+                priority,
+                -rank,
+                _Extraction(
+                    documents=documents,
+                    article=match.article,
+                    status=status,
+                    evidence_level=evidence_level,
+                ),
+            )
+        )
+
+    if candidates:
+        return max(candidates, key=lambda candidate: (candidate[0], candidate[1]))[2]
 
     return _Extraction(
         documents=[],
         article=None,
         status="AMBIGUOUS" if saw_ambiguous else "FAILED",
+        evidence_level="NONE",
     )
 
 
@@ -441,8 +558,8 @@ def extract_required_documents_from_regulations(
 
     서로 다른 조문의 서류를 합치면 초기 신고서와 사후관리 보고서가 한 체크리스트에
     섞일 수 있으므로, RAG 순위상 가장 먼저 발견되는 '거래 당사자 제출' 핵심 조문
-    하나에서만 목록을 만든다. 추출 실패 시 빈 목록을 반환하여 호출부가 기존 CSV
-    테스트 목록으로 안전하게 폴백할 수 있게 한다.
+    하나에서만 목록을 만든다. 결과는 외국환거래규정 원문에서 확인된 항목으로만
+    구성하며 사유코드의 예시 필요서류는 사용하지 않는다.
     """
 
     extraction = _extract_from_matches(regulation_matches, max_documents=max_documents)
@@ -457,20 +574,28 @@ def build_required_documents_result(
     """필요서류 체크리스트를 만든다.
 
     1) 관련 법령 RAG 원문에서 거래 당사자가 제출해야 하는 서류를 추출한다.
-    2) RAG 결과가 없거나 문서명을 안정적으로 추출하지 못하면 기존
-       ``reason_codes.csv``의 테스트용 목록으로 폴백한다.
+    2) ``reason_codes.csv``의 테스트용 목록은 최종 결과에 사용하지 않는다.
 
     함수 시그니처는 기존 호출과 호환되도록 ``regulation_matches``를 선택 인자로
     두었다. UI 구성/체크박스 동작은 변경하지 않는다.
     """
 
-    extraction = _extract_from_matches(regulation_matches)
+    extraction = _extract_from_matches(regulation_matches, reason_code=reason_code)
     if extraction.documents:
         article_note = f" ({extraction.article})" if extraction.article else ""
         status_note = (
-            "목록 anchor와 번호 항목을 함께 확인했습니다."
-            if extraction.status == "COMPLETE"
-            else "서식명은 확인했지만 첨부목록이 완전히 이어졌는지는 추가 확인이 필요합니다."
+            "목록 anchor와 번호 항목 또는 공식 서식의 첨부목록을 함께 확인했습니다."
+            if extraction.evidence_level == "SPECIFIC_LIST"
+            else (
+                "법령에서 해당 거래에 특화된 서류 설명을 확인했습니다."
+                if extraction.evidence_level == "SPECIFIC_DESCRIPTION"
+                else (
+                "법령에는 거래별 서류명이 아닌 공통 증빙 범위만 명시되어 있습니다. "
+                "구체 서류명을 임의 생성하지 않았으므로 거래 증빙의 종류를 원문과 함께 확인해야 합니다."
+                if extraction.evidence_level == "GENERIC"
+                else "서식명은 확인했지만 첨부목록이 완전히 이어졌는지는 추가 확인이 필요합니다."
+                )
+            )
         )
         return RequiredDocumentsResult(
             items=[
@@ -478,7 +603,8 @@ def build_required_documents_result(
                     name=item.name,
                     checked=False,
                     is_conditional=item.is_conditional,
-                    source_article=extraction.article,
+                    source_article=item.source_article or extraction.article,
+                    source_law_name=item.source_law_name,
                     form_reference=item.form_reference,
                 )
                 for item in extraction.documents
@@ -492,11 +618,11 @@ def build_required_documents_result(
         )
 
     return RequiredDocumentsResult(
-        items=[RequiredDocumentItem(name=doc, checked=False) for doc in reason_code.required_documents],
-        is_sample=True,
+        items=[],
+        is_sample=False,
         extraction_status=extraction.status,
         source_note=(
-            f"RAG 추출 상태가 {extraction.status}라 사유코드 {reason_code.code} "
-            f"({reason_code.name})의 테스트용 목록을 표시합니다."
+            f"외국환거래규정 검색 결과에서 {reason_code.code} ({reason_code.name})의 "
+            "필요서류 근거를 추출하지 못했습니다. 예시 데이터는 반환하지 않습니다."
         ),
     )

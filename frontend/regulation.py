@@ -303,8 +303,7 @@ def render() -> None:
 
                 if st.session_state.required_documents is None:
                     # UI는 그대로 유지하되, 체크박스 데이터는 우선 RAG로 검색된
-                    # 관련 법령 원문에서 추출한다. 추출 실패 시 mapper 내부에서
-                    # 기존 reason_codes.csv 테스트 목록으로 자동 폴백한다.
+                    # 관련 법령 원문에서만 추출한다. 예시 정답 목록은 사용하지 않는다.
                     st.session_state.required_documents = build_required_documents_result(
                         reason_code,
                         regulation_matches=st.session_state.regulation_matches,
@@ -335,9 +334,27 @@ def render() -> None:
                         "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
                         "정확도는 낮을 수 있습니다."
                     )
-                matches = st.session_state.regulation_matches
+                # 상단 expander는 송금 처리 판정 조문을 별도로 보여준다. 이 영역에는
+                # 실제 필요서류 항목의 source_article로 채택된 조문만 표시해 두 근거가
+                # 섞이지 않게 한다.
+                source_citations = {
+                    (
+                        re.sub(r"\s+", "", item.source_law_name or ""),
+                        re.sub(r"\s+", "", item.source_article or ""),
+                    )
+                    for item in (required.items if required is not None else [])
+                    if item.source_article
+                }
+                matches = [
+                    match
+                    for match in st.session_state.regulation_matches
+                    if (
+                        re.sub(r"\s+", "", match.law_name or ""),
+                        re.sub(r"\s+", "", match.article or ""),
+                    ) in source_citations
+                ]
                 if not matches:
-                    st.warning("관련 법령 또는 규정 정보를 찾지 못했습니다. 최신 내부 규정 확인이 필요합니다.")
+                    st.warning("필요서류 산출에 직접 사용된 법령 근거를 찾지 못했습니다. 최신 원문을 확인해주세요.")
                 else:
                     for idx, m in enumerate(matches):
                         badge = " · 🧪 샘플 데이터" if m.is_sample else ""

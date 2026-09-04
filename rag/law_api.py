@@ -17,13 +17,17 @@ from __future__ import annotations
 import html
 import json
 import re
+import xml.etree.ElementTree as ET
+from io import BytesIO
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from zipfile import BadZipFile, ZipFile
 
 import requests
+from pypdf import PdfReader
 
 from config.settings import get_settings
 from utils.logging import get_logger
@@ -36,7 +40,7 @@ TARGET_REGULATIONS: tuple[tuple[str, str, str], ...] = (
     ("외국환거래규정", "admrul", "regulation_article"),
 )
 
-_CACHE_VERSION = 4
+_CACHE_VERSION = 5
 _TAG_RE = re.compile(r"<[^>]+>")
 _DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*/?\s*>", re.IGNORECASE)
 _SCRIPT_STYLE_RE = re.compile(
@@ -49,6 +53,12 @@ _ARTICLE_HEADING_RE = re.compile(
     r"(제\s*(\d+)(?:-(\d+))?\s*조(?:의\s*(\d+))?)\s*\(([^)]{1,100})\)"
 )
 _ARTICLE_RE = re.compile(r"제\s*\d+(?:-\d+)?\s*조(?:의\s*\d+)?")
+_INVALID_FORM_MARKERS = (
+    "페이지 접속에 실패하였습니다",
+    "접속하신 기관에 문의하여 주시기 바랍니다",
+    "법제처 공동활용 유지보수팀",
+    "서비스 이용에 불편을 드려 죄송합니다",
+)
 
 
 class LawApiError(RuntimeError):
@@ -114,6 +124,46 @@ def _clean_text(value: Any) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
     lines = [_SPACE_RE.sub(" ", line).strip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line).strip()
+
+
+def is_valid_form_text(value: str) -> bool:
+    """HTTP 200 오류 안내문을 실제 별지·서식 본문으로 저장하지 않는다."""
+
+    text = _clean_text(value)
+    return len(text) >= 20 and not any(marker in text for marker in _INVALID_FORM_MARKERS)
+
+
+def extract_hwpx_text(payload: bytes) -> str:
+    """공식 HWPX(Zip/XML) 서식에서 문단 텍스트를 추출한다."""
+
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            names = sorted(
+                name for name in archive.namelist()
+                if name.startswith("Contents/section") and name.endswith(".xml")
+            )
+            paragraphs: list[str] = []
+            for name in names:
+                root = ET.fromstring(archive.read(name))
+                for element in root.iter():
+                    if element.tag.rsplit("}", 1)[-1] != "p":
+                        continue
+                    value = "".join(
+                        node.text or "" for node in element.iter()
+                        if node.tag.rsplit("}", 1)[-1] == "t"
+                    ).strip()
+                    if value:
+                        paragraphs.append(value)
+    except (BadZipFile, KeyError, ET.ParseError, OSError):
+        return ""
+    return _clean_text("\n".join(paragraphs))
+
+
+def _administrative_chapter(article: str | None) -> str:
+    """외국환거래규정의 제9-39조 같은 번호에서 장 번호를 복원한다."""
+
+    match = re.match(r"제\s*(\d+)\s*-\s*\d+\s*조", str(article or ""))
+    return f"제{int(match.group(1))}장" if match else ""
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -395,6 +445,7 @@ def parse_admrul_articles(
             source_url=source_url,
             identifier=identifier,
             effective_date=effective_date,
+            chapter=_administrative_chapter(by_key[key][0]),
         )
         for key in order
     ]
@@ -468,7 +519,74 @@ class LawApiClient:
         except requests.RequestException:
             logger.warning("별표/서식 본문 HTML을 가져오지 못했습니다: %s", _safe_source_url(url))
             return ""
-        return _clean_text(response.text)
+        text = _clean_text(response.text)
+        if not is_valid_form_text(text):
+            logger.warning("별표/서식 HTML이 오류 안내 또는 빈 본문입니다: %s", _safe_source_url(url))
+            return ""
+        return text
+
+    def _get_form_json_text(self, link: str) -> str:
+        """상세 HTML이 오류이면 같은 공식 API의 JSON 본문을 시도한다."""
+
+        self._require_key()
+        absolute = urljoin("https://www.law.go.kr", link)
+        parsed = urlparse(absolute)
+        params = dict(parse_qsl(parsed.query))
+        params.update({"OC": self._api_key, "type": "JSON"})
+        try:
+            response = self._session.get(
+                urlunparse(parsed._replace(query="")), params=params, timeout=self._timeout
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError):
+            return ""
+        values = _collect_content_values(payload, {"서식내용", "별표내용", "본문", "내용", "조문내용"})
+        valid = [text for text in _dedupe(values) if is_valid_form_text(text)]
+        return max(valid, key=len) if valid else ""
+
+    def _get_form_file_text(self, link: str) -> str:
+        """공식 다운로드 링크의 PDF 또는 HWPX 서식 본문을 추출한다."""
+
+        if not link:
+            return ""
+        self._require_key()
+        absolute = urljoin("https://www.law.go.kr", link)
+        parsed = urlparse(absolute)
+        params = dict(parse_qsl(parsed.query))
+        params.setdefault("OC", self._api_key)
+        try:
+            response = self._session.get(
+                urlunparse(parsed._replace(query="")), params=params, timeout=self._timeout
+            )
+            response.raise_for_status()
+            payload = response.content
+            content_type = str(response.headers.get("content-type") or "").lower()
+            if payload.startswith(b"%PDF") or "application/pdf" in content_type:
+                reader = PdfReader(BytesIO(payload))
+                text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            elif payload.startswith(b"PK") or "hwp+zip" in content_type:
+                text = extract_hwpx_text(payload)
+            else:
+                return ""
+        except Exception:  # 다양한 파일·응답 오류는 다음 공식 경로로 폴백한다.
+            return ""
+        cleaned = _clean_text(text)
+        return cleaned if is_valid_form_text(cleaned) else ""
+
+    def _get_form_text(self, detail_link: str, download_link: str = "") -> str:
+        """동기화 시 공식 파일, HTML, JSON 순으로 유효한 서식 본문을 찾는다."""
+
+        if download_link:
+            text = self._get_form_file_text(download_link)
+            if text:
+                return text
+        if detail_link:
+            text = self._get_html(detail_link)
+            if text:
+                return text
+            return self._get_form_json_text(detail_link)
+        return ""
 
     def _search_exact(self, law_name: str, target: str) -> dict[str, Any]:
         payload = self._get_json(
@@ -549,11 +667,23 @@ class LawApiClient:
                 "서식상세링크",
                 "상세링크",
             )
+            download_link = _first_scalar(
+                record,
+                "별표서식파일링크",
+                "별표서식PDF파일링크",
+                "서식파일링크",
+                "별표파일링크",
+                "첨부파일링크",
+                "파일링크",
+            )
             key = "|".join((law_name, kind, number, branch, title, identifier))
             if not title or key in seen:
                 continue
             seen.add(key)
-            body = self._get_html(link) if link else ""
+            body = self._get_form_text(link, download_link)
+            if not is_valid_form_text(body):
+                logger.warning("정상 본문을 확인하지 못한 별표/서식 제외: %s %s", law_name, title)
+                continue
             forms.append(
                 LegalForm(
                     law_name=law_name,
@@ -563,7 +693,7 @@ class LawApiClient:
                     branch_number=branch,
                     form_kind=kind,
                     text=body,
-                    source_url=_safe_source_url(link),
+                    source_url=_safe_source_url(download_link or link),
                     identifier=identifier,
                 )
             )
@@ -616,7 +746,11 @@ class LawApiClient:
 
 def _document_from_dict(value: dict[str, Any]) -> LawApiDocument:
     articles = [LegalArticle(**item) for item in value.get("articles", [])]
-    forms = [LegalForm(**item) for item in value.get("forms", [])]
+    forms = [
+        LegalForm(**item)
+        for item in value.get("forms", [])
+        if is_valid_form_text(str(item.get("text") or ""))
+    ]
     data = {key: val for key, val in value.items() if key not in {"articles", "forms"}}
     return LawApiDocument(**data, articles=articles, forms=forms)
 
@@ -654,7 +788,7 @@ def load_target_regulations(
     """3개 외국환 법령을 API에서 동기화하거나 fresh/last-good cache로 읽는다."""
 
     settings = get_settings()
-    snapshot_path = Path(settings.law_api_cache_dir) / "foreign_exchange_snapshot_v4.json"
+    snapshot_path = Path(settings.law_api_cache_dir) / "foreign_exchange_snapshot_v5.json"
     synced_at, cached = _load_snapshot(snapshot_path)
     now = datetime.now(timezone.utc)
     is_fresh = bool(

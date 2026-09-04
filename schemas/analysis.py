@@ -58,6 +58,7 @@ class RequiredDocumentItem(BaseModel):
     checked: bool = False
     is_conditional: bool = False
     source_article: str | None = None
+    source_law_name: str | None = None
     form_reference: str | None = None
 
 
