@@ -30,4 +30,8 @@ export const api = {
   customers: (query, type) => request(`/api/customers?q=${encodeURIComponent(query || "")}&customer_type=${encodeURIComponent(type || "")}`),
   reasons: query => request(`/api/reason-codes?q=${encodeURIComponent(query || "")}`),
   purposes: query => request(`/api/purpose-codes?q=${encodeURIComponent(query || "")}`),
+  adminLogin: password => request("/api/admin/login", {method: "POST", headers: jsonHeaders, body: JSON.stringify({password})}),
+  adminList: (type, token) => request(`/api/admin/${type}`, {headers: {Authorization: `Bearer ${token}`}}),
+  adminCreate: (type, payload, token) => request(`/api/admin/${type}`, {method: "POST", headers: {...jsonHeaders, Authorization: `Bearer ${token}`}, body: JSON.stringify(payload)}),
+  adminUpdate: (type, id, payload, token) => request(`/api/admin/${type}/${id}`, {method: "PUT", headers: {...jsonHeaders, Authorization: `Bearer ${token}`}, body: JSON.stringify(payload)}),
 };
