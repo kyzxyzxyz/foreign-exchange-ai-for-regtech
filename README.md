@@ -445,9 +445,14 @@ pytest
 | 파일 | 범위 |
 |---|---|
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
+| `tests/test_vision_ocr.py` | Vision OCR의 PDF 지원(래스터화, 페이지 수, 렌더링 배율 캡)과 스키마 정규화(enum/금액) 폴백 |
+| `tests/test_validation.py` | 금액 파싱(쉼표 등), SWIFT BIC 정규화/형식 검증 유틸리티 |
 | `tests/test_llm.py` | Mock LLM 거래 문맥 구조화 (부동산/유학/무역/기타) |
 | `tests/test_reason_code.py` | 사유코드 Vector Search (명확/유사 목적, 복수 후보, 매칭 없음) |
+| `tests/test_law_api.py` | 국가법령정보 API JSON 파서 회귀(조문 정규화, 행정규칙 개행/삭제 항 처리, 실제 네트워크 호출 없음) |
 | `tests/test_rag.py` | Chunking, PDF 로더, 법령/조문 검색, 검색 없음, PDF 출처·페이지 표시 |
+| `tests/test_regulation_display.py` | 법령 원문 표시 형식(목록 번호·삭제 표시 보존) 회귀 |
+| `tests/test_payment_procedure.py` | 지급등의 절차 판정(제4-2/4-3조, 제10-9/10-11조) - 지정은행 상태별 차단/허용, 누계 한도 |
 | `tests/test_swift.py` | 정상/제재 은행, 8자리/11자리 BIC, 미등록 SWIFT |
 | `tests/test_integration_flow.py` | OCR→확정→분석→사유코드→RAG→SWIFT 전체 흐름 |
 
@@ -462,6 +467,10 @@ pytest
 
 ```text
 app.py                      # Streamlit 진입점 (Wizard 라우팅)
+render_api.py                # [팀 담당: 배포] 별도 Vanilla Web UI(web/, 이 저장소엔 없음)를 Render에 배포할 때
+                              # 붙이는 FastAPI 연결 계층 - services/schemas/database/rag를 그대로 재사용
+requirements-render.txt      # render_api.py 배포 전용 의존성(FastAPI/uvicorn/psycopg2 등) - 메인
+                              # Streamlit 앱은 그냥 requirements.txt만 쓰면 된다
 setup.ps1                   # 원클릭 셋업 - Windows (pip install + Ollama 설치 확인 + 모델 pull + DB seed)
 setup.sh                    # 원클릭 셋업 - macOS/Linux (setup.ps1과 동일한 절차)
 config/settings.py          # 환경변수 기반 전역 설정
@@ -469,6 +478,10 @@ database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조 (고객/거래/사유코드/SWIFT/분석)
 rag/                        # [팀 담당: RAG] 법령 API/PDF 로더 · Chunker · Embedder · Retriever
   law_api.py                # 법령 API 원문·별지·별표 서식 수집 및 유효성 검증
+  document_loader.py        # data/regulations/ PDF를 페이지 단위 텍스트로 추출(출처·페이지 보존)
+  chunker.py                # 조(Article) 단위 Parent + 항·호·목 경계 기반 Child 계층적 Chunking
+  embedder.py                # RAG 청크 Embedding (사유코드와 동일한 EmbeddingClient 재사용)
+  sample_regulations.py     # RAG_MODE=mock용 샘플 규정 텍스트
   retriever.py              # 거래 범위 기반 검색·후보 조문 확장·근거 역할 분리
   legal_scope.py            # 거래 유형과 조문 적용 범위 판정
   form_resolver.py          # 조문이 참조하는 공식 서식과 첨부서류 해석
@@ -478,19 +491,22 @@ services/
   ocr/                      # OCR Service (Mock / Ollama Vision)
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search 및 법령 원문 기반 필요서류 추출
+  payment_procedure.py      # 지급등의 절차 판정 (외국환거래규정 제4-2/4-3조, 제10-9/10-11조)
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
   designated_purpose_codes.py  # 기존지정목적 3자리 코드 체계 (대분류/중분류/소분류, 시연용 임의 정의)
 data/                       # Mock 데이터(CSV), RAG 원문 PDF, SQLite, Chroma 인덱스, 참고용 실제 서식(forms/)
 static/fonts/                # 하나체(Hana2) TTF 6종 - .streamlit/config.toml의 [[theme.fontFaces]]가 참조
 frontend/                   # [팀 담당: 프론트엔드] Streamlit 화면
-  theme.py                  # 디자인 테마 (네이비 사이드바 + 화이트 카드)
+  theme.py                  # 디자인 테마 (하나은행 CI 그린 사이드바 + 화이트 카드)
   upload.py / ocr_result.py / transaction_analysis.py / regulation.py / swift.py / summary.py
                               # regulation.py는 송금 처리 조문과 필요서류 근거 조문을 분리 표시
-  processing_log.py         # ⑦ 처리 로그 - COMPLETED 처리된 거래를 DB에서 조회(마법사 순번 아님)
-  customer_data.py          # ⑧ 고객 데이터 - 당행 등록 고객 마스터 100건 조회(마법사 순번 아님)
-  reason_codes.py           # ⑨ 사유코드 - 사유코드 마스터 100건 조회(마법사 순번 아님)
-  purpose_codes.py          # ⑩ 지정목적코드 - 기존지정목적 코드 100가지 조회(마법사 순번 아님)
+  processing_log.py         # ⑦ 처리 로그 - COMPLETED 처리된 거래를 DB에서 조회
+  customer_data.py          # ⑧ 고객 데이터 - 당행 등록 고객 마스터 100건 조회
+  reason_codes.py           # ⑨ 사유코드 - 사유코드 마스터 100건 조회
+  purpose_codes.py          # ⑩ 지정목적코드 - 기존지정목적 코드 100가지 조회
+                              # ⑦~⑩은 ①~⑥처럼 "다음"으로 순서대로 도달하는 마법사 단계가 아니라
+                              # 사이드바에서 언제든 바로 들어가는 별도 조회 화면이다(섹션 6 참고)
 tests/                      # pytest
 ```
 
