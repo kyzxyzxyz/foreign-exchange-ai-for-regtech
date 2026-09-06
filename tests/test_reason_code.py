@@ -81,9 +81,25 @@ def test_no_match_when_reason_code_table_is_empty(monkeypatch, tmp_path):
 
 
 def test_required_documents_result_from_reason_code():
+    """build_required_documents_result는 RAG 조문 매치가 있어야 서류를 추출한다.
+
+    matches 없이 호출하면 설계상 항상 빈 결과만 반환하므로(render_api.py/
+    frontend/regulation.py와 동일한 순서), 실제 서비스와 동일하게
+    search_intent="required_documents"로 검색한 결과를 넘겨야 한다.
+    """
+
+    from rag.retriever import RagRetriever
+
     mapper = ReasonCodeMapper()
     candidates = mapper.search("해외 주택 구매 목적으로 계약금 송금하려고 함", top_k=1)
-    result = build_required_documents_result(candidates[0].reason_code)
+    reason_code = candidates[0].reason_code
+    regulation_matches = RagRetriever().search(
+        reason_code.name,
+        top_k=3,
+        regulation_tags=reason_code.regulation_tags,
+        search_intent="required_documents",
+    )
+    result = build_required_documents_result(reason_code, regulation_matches)
 
     assert result.items
     assert all(item.checked is False for item in result.items)
@@ -130,7 +146,13 @@ def test_required_documents_are_extracted_from_rag_core_article():
 
 
 def test_institution_reporting_article_falls_back_to_reason_code_documents():
-    """기관장이 제출하는 보고서는 고객 필요서류로 오인하지 않는다."""
+    """기관장이 제출하는 보고서는 고객 필요서류로 오인하지 않는다.
+
+    다만 폴백 시 ``reason_codes.csv``의 예시 목록은 사용하지 않는다(설계 변경,
+    ``build_required_documents_result`` 독스트링 참고) - 법령 원문에서 거래
+    당사자 제출서류를 찾지 못하면 예시 데이터 대신 빈 목록과 안내 문구를
+    반환해야 한다.
+    """
 
     from schemas.analysis import RegulationMatch
     from schemas.reason_code import ReasonCode
@@ -152,12 +174,18 @@ def test_institution_reporting_article_falls_back_to_reason_code_documents():
     )
 
     result = build_required_documents_result(reason_code, [match])
-    assert [item.name for item in result.items] == ["기존 테스트 서류"]
-    assert "테스트용 목록" in (result.source_note or "")
+    assert result.items == []
+    assert "예시 데이터는 반환하지 않습니다" in (result.source_note or "")
 
 
 def test_parenthesized_real_estate_form_name_is_extracted():
-    """부동산취득신고(수리)서처럼 괄호가 포함된 별지 서식명도 추출한다."""
+    """부동산취득신고(수리)서처럼 괄호가 포함된 별지 서식명도 추출한다.
+
+    FormResolver가 본문의 "별지 제9-12호" 참조를 실제 색인된 공식 서식과
+    매칭하면 그 서식의 첨부서류 목록(부동산매매계약서 등)까지 함께 반환한다
+    - 서식명 하나만 있는 PARTIAL이 아니라 첨부목록까지 확인된 COMPLETE가
+    맞는 동작이다.
+    """
 
     from schemas.analysis import RegulationMatch
     from schemas.reason_code import ReasonCode
@@ -183,8 +211,10 @@ def test_parenthesized_real_estate_form_name_is_extracted():
     )
 
     result = build_required_documents_result(reason_code, [match])
-    assert [item.name for item in result.items] == ["부동산취득신고(수리)서"]
-    assert result.extraction_status == "PARTIAL"
+    names = [item.name for item in result.items]
+    assert names[0] == "부동산취득신고(수리)서"
+    assert "부동산매매계약서" in names
+    assert result.extraction_status == "COMPLETE"
 
 
 def test_mixed_actor_parent_does_not_add_bank_report():
