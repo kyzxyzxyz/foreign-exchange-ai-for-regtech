@@ -174,7 +174,7 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석 + 사유코드/RAG 임베딩까지 수행 |
-| `OCR_MODE` | `mock` (기본) / `vision` | 아래 "OCR 모드" 참고 |
+| `OCR_MODE` | `mock` (기본) / `vision` / `qwen_cloud` | 아래 "OCR 모드" 참고 |
 | `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문 snapshot을 색인 |
 
 ### OCR 모드
@@ -182,7 +182,13 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 | 모드 | 방식 | 지원 파일 | 비고 |
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
-| `vision` **(권장)** | Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 |
+| `vision` **(로컬 개발 권장)** | 로컬 Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 - 실측 결과 `qwen_cloud`보다 정확도가 높다. **다만 배포 환경(Streamlit Cloud/Netlify+Render)에서는 로컬 Ollama 프로세스를 띄울 수 없어 동작하지 않는다** |
+| `qwen_cloud` **(배포 환경 전용)** | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - `vision`을 쓸 수 없는 환경(Netlify+Render 등)에서 대신 쓴다. 아래 "Qwen Cloud 설정" 참고 |
+
+두 모드 모두 `OCR_MODE` 값만 바꾸면 언제든 전환할 수 있습니다(로컬 개발
+중에도 `qwen_cloud`로 클라우드 API를 그대로 테스트할 수 있습니다) - **로컬
+개발 환경에서는 `vision`을, 로컬 Ollama를 띄울 수 없는 배포 환경(Netlify
+프론트엔드 + Render 백엔드 등)에서는 `qwen_cloud`를 권장합니다.**
 
 > **과거 PaddleOCR 모드는 제거했습니다.** 실제 손글씨 신청서 예시
 > (`data/forms/`)로 직접 비교한 결과입니다:
@@ -190,8 +196,12 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 > | 모드 | 소요 시간 | 정확도 |
 > |---|---|---|
 > | PaddleOCR(제거됨) | 약 5분(2480×3507px 이미지 1장 기준) | 라벨이 밀집된 레이아웃에서 다수 필드가 깨짐(성명·목적 등) |
-> | `vision` (`qwen2.5vl`) | **콜드 스타트 약 70~90초** / 캐시 재사용 시 약 17초 | 이름·주민번호·계좌번호·SWIFT·금액 등 거의 전부 정확히 추출 |
-> | `vision` (`llava`) | 약 29초 | ❌ 이미지를 읽지 않고 프롬프트의 필드 설명 문구를 그대로 베낌 - **사용 비권장** |
+> | `vision` (`qwen2.5vl`, 로컬) | **콜드 스타트 약 70~90초** / 캐시 재사용 시 약 17초 | 이름·주민번호·계좌번호·SWIFT·금액 등 거의 전부 정확히 추출 |
+> | `vision` (`llava`, 로컬) | 약 29초 | ❌ 이미지를 읽지 않고 프롬프트의 필드 설명 문구를 그대로 베낌 - **사용 비권장** |
+> | `qwen_cloud` (`qwen-vl-max`) | 수 초~10여 초 | 이름·계좌번호·SWIFT·금액·통화 등 대부분 정확, 손글씨 숫자 1~2자리 오인식 정도만 남음 |
+> | `qwen_cloud` (`qwen-vl-plus`) | 수 초~10여 초 | `qwen-vl-max`와 비슷한 수준(약간 더 저렴, 정확도는 근소하게 낮음) |
+> | `qwen_cloud` (`qwen2.5-omni-7b`) | 수 초~10여 초 | ❌ 실시간 멀티모달 대화/음성용 모델이라 문서 인식이 약함 - `customer_type`을 매번 잘못 판단하고 이름/계좌번호를 다른 필드 텍스트로 착각하는 등 심각한 오인식 - **사용 비권장** |
+> | `qwen_cloud` (`qwen-vl-ocr`) | 수 초 | ❌ 프롬프트의 필드 설명 문구를 값으로 그대로 베낌(`llava`와 동일한 패턴) - **사용 비권장** |
 >
 > PaddleOCR은 신청서 레이아웃을 이해하는 게 아니라 "성명/SWIFT/금액" 같은
 > 라벨 주변 텍스트를 규칙으로 찾는 방식이라 라벨이 밀집된 실제 서식에서
@@ -273,6 +283,49 @@ Ollama(로컬/Cloud 모두) 연결이 실패하면 LLM 분석은 화면에 오�
 표시되고, 임베딩(사유코드/RAG 검색)은 자동으로 경량 해시 기반 임베딩으로
 폴백하여 검색 파이프라인 자체는 계속 동작합니다 (정확도는 낮아질 수
 있습니다).
+
+### Qwen Cloud 설정 (OCR_MODE=qwen_cloud, 배포 환경 전용)
+
+`vision` 모드(로컬 Ollama `qwen2.5vl`)가 실측 정확도는 더 높지만, 로컬
+Ollama 프로세스가 반드시 떠 있어야 해서 Streamlit Community Cloud나
+Netlify(프론트엔드)+Render(백엔드) 같은 배포 환경에서는 OCR만 동작하지
+않는 문제가 있습니다. `vision`을 쓸 수 없는 이런 배포 환경에서만
+`qwen_cloud`로 바꿔 REST API로 대신합니다 - render.yaml에는 이미
+`OCR_MODE=qwen_cloud`가 기본으로 들어있어 `QWEN_OCR_API_KEY`만 Render
+대시보드에 채우면 됩니다(로컬 개발 환경은 계속 `vision`을 쓰면 됩니다).
+
+```dotenv
+OCR_MODE=qwen_cloud
+QWEN_OCR_API_KEY=발급받은_API_Key
+```
+
+- [https://www.qwencloud.com](https://www.qwencloud.com)에서 계정을 만들고
+  API Key를 발급받아 `QWEN_OCR_API_KEY`에 채워주세요.
+- 내부적으로 Alibaba Cloud Model Studio(DashScope)의 OpenAI 호환
+  (`/compatible-mode/v1`) Chat Completions 엔드포인트를 REST로 직접
+  호출합니다(`QWEN_OCR_BASE_URL`) - 로컬 설치나 별도 SDK가 필요 없어
+  배포된 링크에서도 그대로 동작합니다.
+- 기본 모델은 `qwen-vl-max`(`QWEN_OCR_MODEL`)입니다. 처음에는 이 프로젝트
+  이름과 같은 `qwen2.5-omni-7b`로 시작했으나, 실제 손글씨 신청서 샘플로
+  검증한 결과 실시간 멀티모달 대화/음성용 모델이라 문서 인식이 약해(위
+  "OCR 모드" 실측 비교 표 참고) `qwen-vl-max`로 바꿨습니다. 프롬프트/JSON
+  파싱/스키마 정규화 로직은 `vision` 모드(`services/ocr/vision_ocr.py`)와
+  `services/ocr/_common.py`를 공유합니다.
+- **모델을 바꾸려면 코드 수정 없이 `QWEN_OCR_MODEL` 값만 바꾸면 됩니다.**
+  단, DashScope 계정마다 사용 가능한 모델이 다를 수 있습니다 - 예를 들어
+  실측 중 `qwen2.5-vl-72b/32b/7b/3b-instruct`는 이 프로젝트의 테스트
+  계정에서 `access_denied`(403)로 거부됐습니다(Model Studio 콘솔에서
+  모델별 사용 권한을 별도로 활성화해야 하는 것으로 보입니다). 다른 모델을
+  쓰려면 먼저 [Model Studio 콘솔](https://www.alibabacloud.com/help/en/model-studio/)에서
+  해당 모델이 활성화돼 있는지 확인하세요.
+- DashScope Qwen-Omni 계열(`*-omni-*`)은 스트리밍 응답(`stream=true`)이
+  아니면 API 오류가 나므로, 내부에서 SSE 스트림을 직접 읽어 텍스트를
+  이어붙인 뒤 한 번에 처리합니다 - 화면에는 최종 결과만 표시됩니다.
+  `qwen-vl-max`/`qwen-vl-plus`처럼 스트리밍이 필수가 아닌 모델에도 항상
+  `stream=true`로 보내는데, 정상 동작하며(스트리밍만 될 뿐 결과는 동일)
+  코드를 모델별로 분기하지 않아도 되는 이점이 있습니다.
+- `QWEN_OCR_TIMEOUT`(기본 `120`초): 이미지 처리 콜드 스타트를 감안해
+  `vision` 모드와 동일하게 여유를 뒀습니다.
 
 ### 국가법령정보 공동활용 API (RAG_MODE=api, 최종 권장)
 
@@ -446,6 +499,7 @@ pytest
 |---|---|
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
 | `tests/test_vision_ocr.py` | Vision OCR의 PDF 지원(래스터화, 페이지 수, 렌더링 배율 캡)과 스키마 정규화(enum/금액) 폴백 |
+| `tests/test_qwen_ocr.py` | Qwen Cloud OCR - API Key 검증, SSE 스트림 조각 이어붙이기, 빈 응답 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_validation.py` | 금액 파싱(쉼표 등), SWIFT BIC 정규화/형식 검증 유틸리티 |
 | `tests/test_llm.py` | Mock LLM 거래 문맥 구조화 (부동산/유학/무역/기타) |
 | `tests/test_reason_code.py` | 사유코드 Vector Search (명확/유사 목적, 복수 후보, 매칭 없음) |
@@ -488,7 +542,7 @@ rag/                        # [팀 담당: RAG] 법령 API/PDF 로더 · Chunker
 services/
   ollama_client.py          # LLM·임베딩 공용 Ollama Client 헬퍼 (로컬/Cloud, API Key)
   embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트
-  ocr/                      # OCR Service (Mock / Ollama Vision)
+  ocr/                      # OCR Service (Mock / Ollama Vision / Qwen Cloud)
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search 및 법령 원문 기반 필요서류 추출
   payment_procedure.py      # 지급등의 절차 판정 (외국환거래규정 제4-2/4-3조, 제10-9/10-11조)
@@ -619,8 +673,9 @@ tests/                      # pytest
 - 법령 원문에서 필요서류 근거를 찾지 못해도 사유코드 CSV의 예시 정답으로
   대체하지 않으므로 체크리스트가 비어 있을 수 있습니다. 공식 서식의 첨부서류도
   법령 API에서 내려받은 HWPX/PDF가 정상적으로 검증·추출된 경우에만 반영됩니다.
-- Vision OCR(`OCR_MODE=vision`)은 PDF를 지원하지만 **첫 페이지만
-  인식에 사용합니다**(`pypdfium2`로 첫 페이지를 이미지로 변환 후 처리).
+- Vision 기반 OCR(`OCR_MODE=vision`/`qwen_cloud`)은 PDF를 지원하지만
+  **첫 페이지만 인식에 사용합니다**(`pypdfium2`로 첫 페이지를 이미지로
+  변환 후 처리).
   여러 페이지가 있으면 2페이지 이후 내용은 반영되지 않으며, 이 경우 OCR
   결과 확인 화면에 경고가 함께 표시됩니다. 외화송금신청서는 1페이지에
   필요한 정보가 모두 있어 실사용에는 문제가 없습니다(2페이지는 자동화기기
@@ -645,6 +700,22 @@ tests/                      # pytest
   것처럼 조용히 기본값이 채워졌었는데(⑦ 처리 로그의 OCR 수정 내역을
   오염시킴), 이제는 기본값 없이 미인식이면 그대로 빈 값(`None`)으로
   남는다(프롬프트 md 41.56 참고).
+- **`qwen_cloud` 모드는 `QWEN_OCR_MODEL`로 어떤 모델을 고르느냐에 따라
+  인식 품질이 크게 갈립니다.** 실제 손글씨 신청서 샘플로 비교한 결과
+  기본값(`qwen-vl-max`)과 `qwen-vl-plus`는 대부분 필드를 정확히
+  인식했지만, 실시간 멀티모달 대화/음성용으로 튜닝된 `qwen2.5-omni-7b`는
+  `customer_type`을 매번 잘못 판단하고 이름/계좌번호를 다른 필드의
+  텍스트로 착각하는 등 심각하게 부정확했고, 문서 OCR 전용 모델인
+  `qwen-vl-ocr`은 프롬프트의 필드 설명 문구를 값으로 그대로 베끼는
+  문제가 있었습니다(`llava`와 동일한 패턴). 게다가 `qwen2.5-vl-*`
+  계열은 DashScope 계정에 따라 `access_denied`(403)로 아예 호출이
+  거부될 수 있습니다 - Model Studio 콘솔에서 모델별 사용 권한을 별도로
+  활성화해야 하는 것으로 보입니다. 자세한 비교는 프롬프트 md 41.57
+  참고.
+- 로컬 Ollama Vision(`OCR_MODE=vision`, `qwen2.5vl`)이 `qwen_cloud`
+  모드보다 실측 정확도가 더 높습니다 - 로컬 개발 환경에서는 `vision`을
+  권장하고, 로컬 Ollama를 띄울 수 없는 배포 환경(Netlify+Render 등)에서만
+  `qwen_cloud`로 대신합니다(위 "OCR 모드" 참고).
 - 콘솔에 한글 로그가 깨져 보이면 터미널 인코딩이 UTF-8이 아닌 경우입니다
   (Windows `cmd`/PowerShell에서는 `chcp 65001` 실행 권장).
 - Mock 모드의 경량 해시 임베딩은 실제 의미 기반 검색만큼 정교하지 않습니다.

@@ -204,7 +204,7 @@ def health(): return {"status":"ok"}
 def config():
     s=get_settings()
     llm=s.ollama_model+" (Ollama)" if s.llm_mode=="live" else "Mock"
-    ocr=s.ollama_vision_model+" (Ollama)" if s.ocr_mode=="vision" else "Mock"
+    ocr=s.ollama_vision_model+" (Ollama)" if s.ocr_mode=="vision" else (s.qwen_ocr_model+" (Qwen Cloud)" if s.ocr_mode=="qwen_cloud" else "Mock")
     embed=s.ollama_embed_model+" + ChromaDB" if s.llm_mode=="live" else "해시 임베딩 + ChromaDB"
     return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"}]}
 
