@@ -64,10 +64,17 @@ def test_end_to_end_real_estate_scenario():
     confirmed_reason_code = candidates[0].reason_code
 
     # ⑥ RAG - 관련 법령 + 필요서류
+    # search_intent="required_documents"로 검색해야 "신고서/신청서 + 제출/첨부"
+    # 패턴의 조문이 우선 검색되고, 그 결과(matches)를 build_required_documents_result에
+    # 넘겨야 실제로 서류가 추출된다(render_api.py/frontend/regulation.py와 동일한
+    # 순서 - matches 없이 호출하면 설계상 항상 빈 결과만 반환한다).
     regulation_matches = RagRetriever().search(
-        confirmed_reason_code.name, top_k=3, regulation_tags=confirmed_reason_code.regulation_tags
+        confirmed_reason_code.name,
+        top_k=3,
+        regulation_tags=confirmed_reason_code.regulation_tags,
+        search_intent="required_documents",
     )
-    required_documents = build_required_documents_result(confirmed_reason_code)
+    required_documents = build_required_documents_result(confirmed_reason_code, regulation_matches)
     assert required_documents.items
 
     # ⑦ SWIFT 조회

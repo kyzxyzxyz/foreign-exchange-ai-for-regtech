@@ -8,7 +8,7 @@ const listText=v=>(v||[]).join("\n");
 
 const TYPES={
   logs:{title:"처리 로그",key:x=>`${x.customer_name} · ${x.currency} ${x.amount} · ${x.recipient_name}`,form:x=>
-    field("customer_name","고객명",x.customer_name,"text","required")+field("currency","통화",x.currency||"USD","text","required maxlength=3 pattern='[A-Z]{3}'")+
+    field("customer_name","고객명",x.customer_name,"text","required")+field("currency","통화",x.currency||"USD","text","required")+
     field("amount","금액",x.amount,"number","required min=0.01 step=0.01")+field("recipient_name","수취인",x.recipient_name,"text","required")+
     field("bank_name","수취은행",x.bank_name,"text","required")+field("swift_bic","SWIFT BIC",x.swift_bic,"text","required minlength=8 maxlength=11")+
     field("reason_code","사유코드",x.reason_code||"")+area("required_documents_checked","필요서류 JSON",JSON.stringify(x.required_documents_checked||{},null,2)),
