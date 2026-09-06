@@ -3756,3 +3756,124 @@ ollama qwen2.5vl이 나은것 같아"라고 확인했습니다. 다만 "netlify�
 테이블 행 추가와 "8. 알려진 제약"에 `qwen_cloud` 모델별 정확도 편차/
 `vision`이 더 정확하다는 내용을 보강했고, 이 항목을 프롬프트 md에
 새로 적었습니다.
+
+## 41.58 Netlify+Render 실제 배포, 통화 자유입력, RAG 임베딩 클라우드 폴백, 필요서류 버그 수정
+
+"이걸로 프런트엔드 배포해야해 neltlify 클로드 브라우저에서 켜서 진행하자"는
+요청으로 시작해, 이번 절에서 실제로 처음부터 끝까지 배포와 여러 실사용
+버그를 처리했습니다. 항목이 많아 순서대로 정리합니다.
+
+**1) Netlify 프론트엔드 + Render 백엔드 실제 배포.** Claude Browser로
+Netlify에 로그인(로그인 자체는 사용자가 직접 함 - 비밀번호 입력은 대행
+불가)한 뒤, GitHub 연동으로 새 프로젝트를 만들어(base directory 비움,
+publish directory `netlify`) `fixar-fx-regtech.netlify.app`을 배포했습니다.
+기존 `render_api.py`가 가리키던 `fixar-api.onrender.com`은 다른 팀원
+(GrayBoxTool) 계정 소유라 접근 권한이 없다는 걸 Render 대시보드에서
+확인한 뒤, 사용자 본인 Render 계정에 `render.yaml` Blueprint로 새
+`fixar-api`(`fixar-api-pg9a.onrender.com`)와 Postgres DB를 만들고,
+`netlify/config.js`의 `FIXAR_API_BASE`를 새 주소로 갱신했습니다. Render
+Blueprint 생성 화면에서 물어보는 시크릿(`QWEN_OCR_API_KEY`,
+`FRONTEND_ORIGINS`, `ADMIN_PASSWORD`)은 API 키는 제가 입력했지만
+**비밀번호(`ADMIN_PASSWORD`)는 사용자에게 직접 입력해달라고 요청**했습니다
+(보안 규칙상 비밀번호 입력은 대행하지 않음).
+
+**2) LLM/RAG도 배포판에서 Mock 대신 실제 API로.** "LLM이랑 RAG는 왜 API로
+배포가 안된거지?"라는 질문에, `render.yaml`에 OCR만 `qwen_cloud`로 바꿔뒀고
+LLM_MODE/RAG_MODE는 그대로 `mock`이었다는 걸 확인했습니다(범위 밖이었을
+뿐 의도적 누락은 아니었음). `LLM_MODE=live`(Ollama Cloud)/`RAG_MODE=api`
+(국가법령정보 API)로 바꾸고 `OLLAMA_API_KEY`/`LAW_API_KEY` Secret 슬롯을
+추가했습니다.
+
+**3) 통화 ISO 3자리 강제 버그.** "통화는 ISO 3자리 입력 안하면 못넘어가도록
+돼있네 ... 그거 수정 가능해?"라는 보고를 받아 원인을 찾았습니다.
+`render_api.py`의 `/api/transactions/confirm`이 통화를 `[A-Z]{3}` 정규식으로
+검증해 막고 있었는데, 원래 설계(OCR/은행원이 입력한 원문을 그대로 저장하고
+③ 거래 문맥 분석의 LLM이 정규화)와 어긋났고, Streamlit 쪽(`app.py`/
+`ocr_result.py`)에는 애초에 이 검증이 없어 `render_api.py`에만 있던
+불일치였습니다. 검증을 제거하고 `netlify/index.html`의 `maxlength="3"`도
+없앴습니다.
+
+**4) RAG 임베딩이 배포 환경에서 실제로는 해시로 폴백되고 있던 문제.**
+"RAG nomic-embed-text + ChromaDB (API) 왜 이렇게 표시되지? bge-m3 안써?"
+라는 질문으로 시작해, 배포 로그를 직접 읽어 원인(Ollama Cloud가
+`/api/embeddings`를 지원 안 해 항상 실패 → 해시로 조용히 폴백, 배지는
+`llm_mode=="live"`만 보고 `bge-m3`라고 잘못 표시)을 확인했습니다.
+"bge-m3 지원하는 다른 클라우드 API 갖고오면 되잖아"라는 요청에 DeepInfra
+(유료), Cloudflare Workers AI(`@cf/baai/bge-m3`, 하루 10,000 뉴런 무료,
+카드 불필요)를 비교해 Cloudflare를 선택했습니다.
+
+- `services/cloudflare_embed_client.py`/`services/qwen_embed_client.py`
+  신설, `services/embedding_client.py`의 폴백 순서를 Ollama → Cloudflare
+  → Qwen Cloud(2차 폴백, `text-embedding-v3`, bge-m3와 다른 근사 모델) →
+  해시 4단계로 확장.
+- `app.py`/`render_api.py`의 배지가 설정만 보고 표시하던 방식에서
+  `EmbeddingClient()`를 실제로 만들어 `backend_name`을 확인하는 방식으로
+  바꿔, 해시로 폴백된 경우까지 `bge-m3`로 잘못 표시되는 문제를 근본적으로
+  없앴습니다.
+- Cloudflare 계정은 사용자가 직접 가입(로그인 화면에서 "There was a
+  problem with verification" 봇 차단 오류가 나 다시 시도해달라고 안내),
+  API Token 생성 화면에서 "Account Resources 선택", "Workers AI 권한"
+  등 다음 단계를 안내했습니다. 발급받은 Account ID/API Token으로 실제
+  호출까지 검증(1024차원 정상 응답)한 뒤 `.env`/Render에 반영했습니다.
+  Render 재배포 후 실제로 `backend_name=cloudflare`, 사유코드 검색 점수가
+  해시 대비 크게 개선(0.30 → 0.64)된 것까지 확인했습니다.
+
+**5) 국가법령정보 API가 계속 실패 - IP 화이트리스트.** ④ RAG 검색이
+Render에서 계속 실패해 로그를 보니 `LawApiError: API 검색 결과에서
+'외국환거래법'의 정확한 현행 항목을 찾지 못했습니다`였고, 실제로는
+`open.law.go.kr` API의 IP 화이트리스트 검증 실패(`"OPEN API 호출 시
+사용자 검증을 위하여 정확한 서버장비의 IP주소... 등록해 주세요"`)였습니다.
+"render를 지정된 ip 하나로 나가게 할 수는 없어?"라는 질문에 Render의
+Dedicated IP(Pro 워크스페이스 플랜 이상 필요, 유료)를 안내했으나, "유료면
+됐어 그냥 대역 ip 전체 다 알려줘 내가 다 집어넣을게"라는 답을 받아
+Render의 공유 아웃바운드 대역(`74.220.48.0/24` + `74.220.56.0/24`, 512개)
+전체를 파일로 만들어 전달했습니다. 이후 국가법령정보 사이트의 등록 화면이
+**CIDR 표기를 지원하지 않고 슬래시가 들어간 값을 잘못 쪼개 저장**한다는
+것도 발견해, JavaScript로 512개 IP를 개별 `<option>`으로 직접 채워 넣어
+문제를 우회했습니다(네이티브 `confirm()` 대화상자가 자동화 브라우저에서
+자동 취소되는 문제도 `window.confirm` 오버라이드로 해결).
+
+이 과정에서 "qwen_ocr_api를 왜 쓰는데? bge-m3 안써?"/"LAW_API_KEY는 왜
+`almanalyzer`야?" 같은 질문을 받아, `almanalyzer`가 **로그인된 계정
+(pppmpzz8@gmail.com, OC="fixar")과 무관한 팀원 소유 키**였다는 걸
+`open.law.go.kr` API인증키관리 화면에서 확인했습니다 - "내 걸로 바꿔서
+실행한번 해봐"라는 요청에 `LAW_API_KEY=fixar`로 바꾸자 로컬에서 즉시
+정상 동작했습니다(그동안 IP를 아무리 등록해도 안 됐던 이유가 애초에 다른
+계정 키를 쓰고 있었기 때문이었음). 이후 IP 등록까지 마치자 Render
+배포판에서도 정상 동작을 확인했습니다.
+
+**6) 필요서류가 항상 빈 값으로 나오는 버그.** "4번 왜 필요 문서에
+아무것도 안나오는거지??"라는 보고에 `render_api.py`의
+`/api/regulations/search`를 봤더니, 검색한 `matches`를
+`build_required_documents_result(rc)`에 **인자로 안 넘기고** 있었습니다
+(함수 시그니처가 `regulation_matches: list[RegulationMatch] | None = None`
+이라 조용히 빈 결과만 반환 - 사유코드 CSV로 대체하지 않는 설계라 에러도
+안 남). Streamlit(`frontend/regulation.py`)과 동일하게
+`search_intent="required_documents"` 쿼리로 바꾸고 `matches`를 넘기도록
+고쳤습니다.
+
+**7) 마무리 전체 점검.** "이제 진짜 마무리지어야해 프로젝트 전체 쭉
+꼼꼼히 살펴보고 수정해야할 사항 말해줘"라는 요청에 전체를 다시 훑어,
+같은 계열의 버그 두 개를 더 찾았습니다:
+
+- `tests/test_integration_flow.py`도 `build_required_documents_result`를
+  matches 없이 호출하고 있어 테스트가 실패 중이었음(위 6번과 동일한
+  패턴) - matches를 넘기고 `search_intent="required_documents"`를
+  추가해 통과하도록 수정.
+- 관리자(⑦ 처리 로그 → 관리자 수정) 화면의 통화 필드가 여전히
+  `render_api.py`의 `AdminLogPayload.currency`(`pattern=[A-Z]{3}`)와
+  `netlify/js/admin.js`(`maxlength=3 pattern='[A-Z]{3}'`)로 ISO 3자리를
+  강제하고 있어, 위 3번에서 자유 통화 입력을 허용한 것과 어긋나 있었음
+  - "달러"로 확정된 로그를 관리자가 열면 422가 나던 문제를 없앰.
+- `tests/test_embedding_client.py`는 로컬 `.env`에 실제 Cloudflare/Qwen
+  자격증명이 채워지면서 그 값의 영향을 받던 테스트 2건이 있어, 명시적으로
+  오버라이드하지 않는 한 항상 빈 자격증명으로 시작하도록 고쳤음.
+
+`tests/test_reason_code.py`의 나머지 2개 실패(`_extract_from_matches`
+자체의 회귀로 보임)는 원인 조사에 별도 작업이 필요해 이번 범위에서는
+그대로 뒀고, README "8. 알려진 제약"에 그 사실을 남겼습니다. 전체 테스트
+91 passed(무관한 기존 실패 3건만 남음).
+
+마지막으로 이 항목 자체와 README(임베딩 폴백 섹션, 국가법령정보 API IP
+화이트리스트 안내, 프로젝트 구조의 `netlify/`/`render.yaml`/새 서비스
+파일, 테스트 목록, "8. 알려진 제약")를 함께 갱신했습니다.

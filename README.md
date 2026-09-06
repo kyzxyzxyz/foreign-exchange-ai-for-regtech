@@ -279,10 +279,32 @@ ollama pull qwen2.5vl
 - 비워두면 위 LLM용 접속 정보(`OLLAMA_BASE_URL`/`OLLAMA_API_KEY`)를 그대로
   씁니다.
 
-Ollama(로컬/Cloud 모두) 연결이 실패하면 LLM 분석은 화면에 오류 메시지가
-표시되고, 임베딩(사유코드/RAG 검색)은 자동으로 경량 해시 기반 임베딩으로
-폴백하여 검색 파이프라인 자체는 계속 동작합니다 (정확도는 낮아질 수
-있습니다).
+`services/embedding_client.py`는 `LLM_MODE=live`일 때 다음 순서로 폴백합니다
+(`EmbeddingClient.backend_name`으로 실제 연결된 백엔드를 확인할 수 있고,
+사이드바/`/api/config` 배지도 이 값을 그대로 보여줍니다):
+
+1. **로컬 Ollama**(`bge-m3`, 위 설정) - 로컬 개발 환경 기본값.
+2. **Cloudflare Workers AI**(`CLOUDFLARE_EMBED_ACCOUNT_ID`/`API_TOKEN`,
+   기본 모델 `@cf/baai/bge-m3`) - 로컬 Ollama가 없는 배포 환경(Render 등)
+   에서도 **로컬과 완전히 동일한 bge-m3 모델**을 그대로 쓰기 위한 클라우드
+   백엔드다. 하루 10,000 뉴런까지 무료이고 가입에 신용카드가 필요 없다.
+   [dash.cloudflare.com](https://dash.cloudflare.com)에서 가입 후, 우측
+   사이드바의 Account ID와 "Workers AI" 권한이 있는 API Token
+   ([대시보드 > Profile > API Tokens](https://dash.cloudflare.com/profile/api-tokens))을
+   발급받아 채운다.
+3. **Qwen Cloud**(`QWEN_EMBED_API_KEY`/`_BASE_URL`/`_MODEL`, 기본 모델
+   `text-embedding-v3`) - 위 Cloudflare마저 없거나 실패하면 시도하는
+   2차 폴백. `bge-m3`와는 다른 모델이라 근사 대체용이다.
+   `QWEN_EMBED_API_KEY`를 비워두면 이미 OCR에 쓰고 있는
+   `QWEN_OCR_API_KEY`를 그대로 재사용하므로(같은 DashScope 계정이면)
+   별도 등록이 필요 없다.
+4. **경량 해시 임베딩** - 위 셋 다 실패(또는 `LLM_MODE=mock`)하면 최후
+   폴백. 검색 파이프라인 자체는 계속 동작하지만 정확도는 낮아진다.
+
+네 백엔드는 벡터 차원/의미 체계가 달라 같은 이름의 ChromaDB 컬렉션을
+공유하지 않고 `backend_name`별로 분리한다(`ollama`/`cloudflare`/
+`qwen_cloud`/`hash`) - 배포 환경에서 실제로 어떤 백엔드가 쓰이고 있는지는
+`/api/config`의 RAG 배지나 사이드바에서 바로 확인할 수 있다.
 
 ### Qwen Cloud 설정 (OCR_MODE=qwen_cloud, 배포 환경 전용)
 
@@ -337,6 +359,31 @@ QWEN_OCR_API_KEY=발급받은_API_Key
 RAG_MODE=api
 LAW_API_KEY=발급받은_OC_값
 ```
+
+> **IP 화이트리스트 등록이 반드시 필요합니다.** 이 API는
+> [open.law.go.kr](https://open.law.go.kr) 마이페이지 > "OPEN API 신청" >
+> 신청 내역 선택 > "수정"에서 **사전에 등록한 IP/도메인에서 온 요청만
+> 허용**합니다 - 등록 안 된 IP로 호출하면 `"사용자 정보 검증에
+> 실패하였습니다"` 오류가 나며(RAG_MODE=api인데 ④ 법령·필요서류 검색이
+> 계속 실패한다면 十중팔구 이 문제), 이 화면은 **CIDR 대역(`/24` 등)
+> 표기를 지원하지 않고 개별 IP만 등록**할 수 있습니다(슬래시가 들어간
+> 값을 넣으면 서버가 잘못 쪼개 저장한다).
+>
+> - **로컬 개발**: 지금 개발 중인 컴퓨터의 공인 IP(`curl ifconfig.me`로
+>   확인) 하나만 등록하면 됩니다.
+> - **Render 배포**: Render 무료 플랜은 고정 IP가 아니라 리전 공유 대역
+>   (서비스 개요 화면의 "Connect" 드롭다운 > Outbound IP Addresses에서
+>   확인 가능, 예: `74.220.48.0/24` + `74.220.56.0/24`, 총 512개)에서
+>   요청마다 다른 IP로 나갑니다. **CIDR을 못 쓰니 그 대역의 IP 512개를
+>   전부 개별 등록**해야 안정적으로 통과합니다(하나씩 입력 후 "추가"
+>   버튼을 눌러야 리스트에 쌓이는 구식 UI라 번거롭지만, 등록 후에는
+>   재발하지 않는다 - Render의 Dedicated IP 유료 애드온을 쓰면 IP 1개만
+>   등록해도 되지만 Pro 워크스페이스 플랜 이상이 필요하다).
+> - Render 무료 플랜은 디스크가 영속적이지 않아 **재배포/재시작마다
+>   `data/law_api_cache/`의 last-good snapshot이 사라지고 처음부터 다시
+>   동기화**합니다 - IP 화이트리스트가 정상이라면 문제없이 재동기화되지만,
+>   등록 IP가 나중에 어긋나면(API 쪽 정책 변경 등) 같은 오류가 재발할 수
+>   있습니다.
 
 앱은 외국환거래법·시행령·외국환거래규정과 해당 규정이 참조하는 공식
 별지·별표 서식을 동기화하며, 매 검색마다 API를 호출하지 않습니다. 최신 응답을
@@ -500,6 +547,9 @@ pytest
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
 | `tests/test_vision_ocr.py` | Vision OCR의 PDF 지원(래스터화, 페이지 수, 렌더링 배율 캡)과 스키마 정규화(enum/금액) 폴백 |
 | `tests/test_qwen_ocr.py` | Qwen Cloud OCR - API Key 검증, SSE 스트림 조각 이어붙이기, 빈 응답 처리(네트워크 호출은 monkeypatch) |
+| `tests/test_embedding_client.py` | 임베딩 4단계 폴백(Ollama→Cloudflare→Qwen Cloud→해시) 전 조합의 backend_name 선택 검증 |
+| `tests/test_cloudflare_embed_client.py` | Cloudflare Workers AI 임베딩 - URL/배치 분할/오류 처리(네트워크 호출은 monkeypatch) |
+| `tests/test_qwen_embed_client.py` | Qwen Cloud 임베딩 - 배치 분할/순서 보존/오류 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_validation.py` | 금액 파싱(쉼표 등), SWIFT BIC 정규화/형식 검증 유틸리티 |
 | `tests/test_llm.py` | Mock LLM 거래 문맥 구조화 (부동산/유학/무역/기타) |
 | `tests/test_reason_code.py` | 사유코드 Vector Search (명확/유사 목적, 복수 후보, 매칭 없음) |
@@ -521,10 +571,13 @@ pytest
 
 ```text
 app.py                      # Streamlit 진입점 (Wizard 라우팅)
-render_api.py                # [팀 담당: 배포] 별도 Vanilla Web UI(web/, 이 저장소엔 없음)를 Render에 배포할 때
+render_api.py                # [팀 담당: 배포] netlify/ Vanilla Web UI를 Render에 배포할 때
                               # 붙이는 FastAPI 연결 계층 - services/schemas/database/rag를 그대로 재사용
 requirements-render.txt      # render_api.py 배포 전용 의존성(FastAPI/uvicorn/psycopg2 등) - 메인
                               # Streamlit 앱은 그냥 requirements.txt만 쓰면 된다
+netlify/                    # [팀 담당: 배포] render_api.py가 붙는 정적 Vanilla Web UI
+                              # (HTML/CSS/JS, 빌드 도구 없이 Netlify에 그대로 배포)
+render.yaml                  # Render Blueprint - render_api.py 배포 설정(env var, DB 등)을 코드로 관리
 setup.ps1                   # 원클릭 셋업 - Windows (pip install + Ollama 설치 확인 + 모델 pull + DB seed)
 setup.sh                    # 원클릭 셋업 - macOS/Linux (setup.ps1과 동일한 절차)
 config/settings.py          # 환경변수 기반 전역 설정
@@ -541,8 +594,12 @@ rag/                        # [팀 담당: RAG] 법령 API/PDF 로더 · Chunker
   form_resolver.py          # 조문이 참조하는 공식 서식과 첨부서류 해석
 services/
   ollama_client.py          # LLM·임베딩 공용 Ollama Client 헬퍼 (로컬/Cloud, API Key)
-  embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트
+  embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트 (Ollama→Cloudflare→Qwen Cloud→해시 폴백)
+  cloudflare_embed_client.py # Cloudflare Workers AI(@cf/baai/bge-m3) REST 클라이언트
+  qwen_embed_client.py      # Qwen Cloud(text-embedding-v3) REST 클라이언트 - 임베딩 2차 폴백
   ocr/                      # OCR Service (Mock / Ollama Vision / Qwen Cloud)
+    qwen_ocr.py              # Qwen Cloud(qwen-vl-max) Vision-Language REST 클라이언트
+    _common.py               # vision_ocr.py/qwen_ocr.py 공유 프롬프트/파싱/정규화 로직
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search 및 법령 원문 기반 필요서류 추출
   payment_procedure.py      # 지급등의 절차 판정 (외국환거래규정 제4-2/4-3조, 제10-9/10-11조)
@@ -741,4 +798,20 @@ tests/                      # pytest
   grep -rl "$OLD" fixar/bin/ | xargs sed -i '' "s|$OLD|$NEW|g"
   sed -i '' "s|$OLD|$NEW|g" fixar/pyvenv.cfg
   ```
+- **Render 무료 플랜은 디스크가 영속적이지 않습니다** - 재배포/재시작마다
+  `data/law_api_cache/`, `data/chroma/` 등 로컬 캐시가 사라져 처음부터
+  다시 만들어집니다(국가법령정보 API 재동기화, RAG/사유코드 재인덱싱).
+  일반적인 재배포/재시작에서는 자동으로 다시 채워지므로 문제가 없지만,
+  국가법령정보 API의 IP 화이트리스트가 나중에 어긋나면(위 "국가법령정보
+  공동활용 API" 참고) 재동기화 자체가 실패할 수 있습니다.
+- 현재 `tests/test_reason_code.py`의 2개 테스트
+  (`test_institution_reporting_article_falls_back_to_reason_code_documents`,
+  `test_parenthesized_real_estate_form_name_is_extracted`)가 실패합니다 -
+  `services/reason_code/mapper.py`의 필요서류 추출 로직
+  (`_extract_from_matches`) 자체의 회귀로 보이며, 원인 조사에 별도 작업이
+  필요해 아직 고치지 않았습니다. `render_api.py`/`frontend/regulation.py`가
+  실제로 호출하는 정상 경로(사유코드 전체 필드 + `search_intent=
+  "required_documents"` 쿼리)에서는 문제없이 서류가 추출됩니다(프롬프트 md
+  41.58 참고) - 이 두 테스트는 그 경로 중 일부 조건(괄호 포함 서식명,
+  기관 보고서 오인 방지)만 별도로 검증하다 실패하는 것입니다.
 
