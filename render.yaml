@@ -12,7 +12,12 @@ services:
       - key: LLM_MODE
         value: mock
       - key: OCR_MODE
-        value: mock
+        # Render(Netlify 프론트엔드가 붙는 배포 환경)는 로컬 Ollama 프로세스를
+        # 띄울 수 없어 OCR_MODE=vision이 동작하지 않는다 - qwen_cloud(REST API)를
+        # 쓴다. 아래 QWEN_OCR_API_KEY만 Render 대시보드에 채우면 된다.
+        value: qwen_cloud
+      - key: QWEN_OCR_API_KEY
+        sync: false
       - key: RAG_MODE
         value: mock
       - key: FRONTEND_ORIGINS

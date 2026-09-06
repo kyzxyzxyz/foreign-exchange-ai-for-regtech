@@ -31,7 +31,7 @@ class Settings(BaseSettings):
 
     # ---- 실행 모드 ----
     llm_mode: Literal["mock", "live"] = "mock"
-    ocr_mode: Literal["mock", "vision"] = "mock"
+    ocr_mode: Literal["mock", "vision", "qwen_cloud"] = "mock"
     rag_mode: Literal["mock", "pdf", "api"] = "mock"
 
     # ---- Ollama (LLM 분석 전용) ----
@@ -67,6 +67,27 @@ class Settings(BaseSettings):
     # 난다(신청서 이미지 + 프롬프트 기준 약 4400 토큰 필요). 여유를 두고
     # 8192로 키운다. 필요하면 .env에서 조정한다.
     ollama_vision_num_ctx: int = 8192
+
+    # ---- Qwen Cloud Vision (OCR_MODE=qwen_cloud 전용) ----
+    # 로컬 Ollama 프로세스 없이 REST API만으로 동작하는 클라우드 Vision-Language
+    # 모델. Ollama Cloud가 Vision 모델을 제공하지 않아 Vision OCR이 로컬
+    # 실행을 강제했던 문제(배포 환경에서 OCR만 동작하지 않음)를 해결하기
+    # 위해 도입했다. https://www.qwencloud.com 에서 발급받은 API Key를
+    # 넣으면 된다 - Alibaba Cloud Model Studio(DashScope)의 OpenAI 호환
+    # (compatible-mode) 엔드포인트를 그대로 쓴다.
+    qwen_ocr_api_key: str | None = None
+    qwen_ocr_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    # 실제 손글씨 신청서 샘플 3장으로 비교 검증한 결과(README "OCR 모드" 참고),
+    # qwen2.5-omni-7b(실시간 멀티모달 대화/음성용으로 튜닝된 모델)는 인쇄된
+    # 영문(은행명/SWIFT)은 잘 읽지만 손글씨 필드(이름/주민번호/계좌번호/통화)에서
+    # customer_type을 매번 CORPORATE로 잘못 찍거나, 빈 칸이면 옆 라벨 문구를
+    # 그대로 베끼는 등 심각한 오류를 보였다. 문서 인식에 특화된 qwen-vl-max로
+    # 바꾸자 같은 필드들이 대부분 정확히 인식됐다(숫자 1~2자리 오인식 정도만
+    # 남음). qwen-vl-ocr도 시도했으나 프롬프트의 필드 설명 문구를 값으로 그대로
+    # 베끼는 문제가 있어(예전 llava와 동일한 패턴) 제외했다.
+    qwen_ocr_model: str = "qwen-vl-max"
+    # Vision OCR과 동일하게 콜드 스타트/큰 이미지 처리 시간을 감안해 여유를 둔다.
+    qwen_ocr_timeout: int = 120
 
     # ---- Ollama Embedding (사유코드/RAG 검색) ----
     # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형

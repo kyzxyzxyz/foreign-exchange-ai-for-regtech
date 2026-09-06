@@ -3640,3 +3640,119 @@ c.residence_status ...`)도 같이 고쳐지는 부수 효과가 있었습니다
 README는 ⑦ 처리 로그 항목에 "OCR 수정 내역 상세"가 Enum 필드를 한글
 라벨로 보여준다는 설명을 추가하고, "8. 알려진 제약"의 Vision OCR
 항목에 이번 기본값 누수 수정 내용을 덧붙였습니다.
+
+## 41.57 OCR을 로컬 API에서 클라우드 API로 - Qwen Cloud 도입 + 모델 비교 검증
+
+"지금 이 프로젝트 OCR이 로컬 api로 작동하게 되어 있는데 이러니까 배포한
+링크에서는 작동이 안되는 문제가 있어 그래서 OCR도 LLM과 RAG처럼 클라우드
+API로 바꾸려고 https://www.qwencloud.com/models/qwen2.5-omni-7b 이걸로
+바꿔줘 API키는 발급받았으니까 다 바꾸면 내가 넣을게"라는 요청으로
+시작했습니다.
+
+**1차 구현.** Vision OCR(`services/ocr/vision_ocr.py`)은 로컬 Ollama
+프로세스가 반드시 떠 있어야 해서 Streamlit Cloud/Netlify+Render 같은
+배포 환경에서는 아예 동작하지 않는 문제가 있었습니다(Ollama Cloud는
+Vision 모델을 제공하지 않아 애초에 Vision OCR을 Cloud로 옮길 수도
+없었음 - `config/settings.py` 주석 참고). WebFetch로
+`qwencloud.com`(Alibaba Cloud Model Studio/DashScope의 리셀러 격
+서비스로 보임) 문서를 확인해 OpenAI 호환 `/compatible-mode/v1/chat/
+completions` 엔드포인트, base64 `data:image/...;base64,...` 이미지
+입력 형식, Qwen-Omni 계열은 `stream=true`가 아니면 오류가 난다는 점을
+파악한 뒤 다음을 구현했습니다.
+
+- `services/ocr/_common.py` 신설: 프롬프트/JSON 파싱/스키마 정규화
+  로직을 `vision_ocr.py`에서 뽑아내 Ollama/Qwen Cloud 두 구현체가
+  공유하도록 했습니다(중복 제거) - `vision_ocr.py`는 이제 Ollama
+  호출 부분만 남습니다.
+- `services/ocr/qwen_ocr.py` 신설: `QwenCloudOCRService`. REST로
+  base64 이미지를 보내고, Qwen-Omni 계열의 필수 스트리밍 응답을
+  SSE로 직접 읽어 텍스트 조각을 이어붙입니다. 오디오 출력은
+  필요 없어 `modalities=["text"]`만 요청합니다.
+- `config/settings.py`: `OCR_MODE`에 `qwen_cloud` 추가, `QWEN_OCR_
+  API_KEY`/`BASE_URL`/`MODEL`/`TIMEOUT` 설정 추가(기본 모델은
+  일단 사용자가 요청한 `qwen2.5-omni-7b`로 시작).
+- `services/ocr/__init__.py`/`app.py`/`frontend/upload.py`/
+  `render_api.py`: 팩토리 연결과 OCR 모드 배지 라벨 갱신.
+- `requirements-render.txt`에 빠져 있던 `requests`를 추가(RAG_MODE=api
+  용 `rag/law_api.py`도 이미 `requests`를 쓰고 있었는데 이 파일에는
+  없었던 기존 누락 - Render 배포 시 두 기능 모두에 필요해 이번에
+  같이 채움).
+- `tests/test_qwen_ocr.py` 신설: API Key 검증, SSE 조각 이어붙이기,
+  빈 응답 처리(네트워크 호출은 monkeypatch로 대체, 기존 Vision OCR
+  테스트와 동일한 이유로 실제 네트워크 호출 없이 결정론적으로 검증).
+
+**모델 품질 문제 발견.** 이렇게 반영한 뒤 "뭐야 테스트중인데 왜 ocr
+작동 엉망이지"라는 보고를 받아, `data/forms/`의 실제 손글씨 신청서
+샘플로 직접 `QwenCloudOCRService.extract()`를 돌려 원인을 찾았습니다.
+`qwen2.5-omni-7b`(실시간 멀티모달 대화/음성용으로 튜닝된 모델)는
+인쇄된 영문(은행명·SWIFT 코드)은 잘 읽었지만:
+
+- `customer_type`을 테스트한 3장 모두 `CORPORATE`로 잘못 판단했습니다
+  (전부 실제로는 개인 - 주민등록번호 형식 ID였음).
+- 신청서 1번은 `name_ko`를 신청인 이름("최기영") 대신 상단의 수신처
+  문구("주식회사 하나은행 앞")로 착각했고, `identification_no`도 전혀
+  다른 숫자를 반환했습니다.
+- 신청서 2번은 계좌번호 칸이 비어 있자 `account_number`에 옆 라벨
+  문구("예금주명 (A/C HOLDER NAME)")를 그대로 베껴 넣었습니다 -
+  예전에 `llava`에서 봤던 것과 같은 패턴(41.17 참고)입니다.
+
+대안으로 같은 DashScope 계정에서 쓸 수 있는 다른 모델들을 실제
+이미지로 직접 호출해 비교했습니다.
+
+| 모델 | 결과 |
+|---|---|
+| `qwen2.5-vl-72b/32b/7b/3b-instruct` | `access_denied`(403) - 이 계정에서 아예 호출 불가(Model Studio 콘솔에서 모델별 권한을 따로 활성화해야 하는 것으로 보임) |
+| `qwen-vl-ocr` | 프롬프트의 필드 설명 문구를 값으로 그대로 베낌(`llava`와 동일한 패턴) - 사실상 지시를 따르지 않음 |
+| `qwen-vl-max` | 이름·계좌번호·SWIFT·금액·통화 등 대부분 정확, 손글씨 숫자 1~2자리 오인식 정도만 남음 |
+| `qwen-vl-plus` | `qwen-vl-max`와 비슷한 수준(정확도는 근소하게 낮음) |
+
+`qwen-vl-max`/`qwen-vl-plus`로 바꾸자 `customer_type`이 테스트한 모든
+샘플에서 정확히 `INDIVIDUAL`로 나왔고, 나머지 필드도 숫자 1~2자리
+오인식 정도로 크게 개선됐습니다. 기본 모델을 `qwen-vl-max`로
+바꿨습니다(`config/settings.py`, `.env.example`, 실제 사용 중인
+`.env`). README "OCR 모드" 표와 "Qwen Cloud 설정" 절에 이 비교
+결과를 그대로 기록했습니다.
+
+**로컬 vision과의 최종 역할 분담.** 이후 사용자가 직접 로컬에서
+"vision 모드(로컬 Ollama `qwen2.5vl`)"로 테스트해보고 "확실히 로컬
+ollama qwen2.5vl이 나은것 같아"라고 확인했습니다. 다만 "netlify로
+배포할때는 로컬 api 배포가 불가하니까 로컬 권장한다고 명시하고 둘다
+선택할 수 있도록 해 프론트엔드 배포 버전에는 qwen-vl-max 버전으로
+하고"라는 요청에 따라 역할을 분담했습니다(코드는 이미 `OCR_MODE`
+값만으로 두 모드를 전환할 수 있게 되어 있어 설정/문서만 정리):
+
+- 로컬 개발: `.env`의 `OCR_MODE`를 다시 `vision`으로 되돌림(`QWEN_OCR_*`
+  값은 그대로 남겨 필요하면 언제든 `qwen_cloud`로 전환 테스트 가능).
+- 배포(Netlify 프론트엔드 + Render 백엔드): `render.yaml`의 `OCR_MODE`
+  기본값을 `mock`에서 `qwen_cloud`로 바꾸고 `QWEN_OCR_API_KEY`를
+  Render 대시보드에서 채워 넣는 Secret 슬롯으로 추가. `.env.render.
+  example`도 동일하게 갱신.
+- README "OCR 모드" 표에 `vision`은 **(로컬 개발 권장)**,
+  `qwen_cloud`는 **(배포 환경 전용)** 태그를 달고, `OCR_MODE` 값만
+  바꾸면 언제든 전환 가능하다는 설명을 추가.
+
+**곁가지 - 용량/설치 시점 질문.** 이 과정에서 두 가지를 확인해
+답했습니다.
+
+1. "qwen2.5vl 설치한 프로젝트가 1기가바이트 안넘는거 같은데 왜 아까는
+   6기가가 넘는다고 말한거야?" - 프로젝트 폴더(945MB, 코드+데이터)와
+   Ollama가 받은 모델 가중치(`~/.ollama/models`, 홈 디렉토리 아래 OS
+   전역 저장소 - 프로젝트 폴더 밖)는 서로 다른 대상이라 두 숫자 모두
+   맞고 모순이 아니라는 걸 `du -sh`/`ollama list`로 직접 확인해
+   설명했습니다.
+2. "원클릭 셋업할때 까먹고 env다 mock으로 놔둔채 실행했거든? 근데
+   나중에 live랑 api로 모드 바꾸니까 작동 잘되는데 언제 설치한거지?" -
+   `setup.sh`는 스크립트를 "실행하는 그 순간"의 `.env` 값을 읽어
+   `LLM_MODE=live`/`OCR_MODE=vision`일 때만 무거운 모델을 pull한다는
+   점(41.30, `setup.sh` 5-1단계), 그리고 `~/.ollama/models/manifests/`
+   파일의 실제 수정 시각(`qwen2.5vl`과 `gpt-oss:120b-cloud`가 정확히
+   같은 시각에 pull됨 - 최초 mock 상태 실행 때가 아니라, `.env`를
+   `live`/`vision`으로 바꾼 뒤 스크립트를 다시 실행했거나 README의
+   수동 `ollama pull qwen2.5vl` 안내를 직접 실행했을 때임)를 근거로
+   답했습니다.
+
+마지막으로 "지금까지의 수정사항 readme랑 프롬프트md에 반영안돼있던데
+반영해서 수정해"라는 요청을 받아, README에 `tests/test_qwen_ocr.py`
+테이블 행 추가와 "8. 알려진 제약"에 `qwen_cloud` 모델별 정확도 편차/
+`vision`이 더 정확하다는 내용을 보강했고, 이 항목을 프롬프트 md에
+새로 적었습니다.
