@@ -65,15 +65,16 @@ _MODE_LABELS = {
 }
 
 
-def _model_mode_label(mode: str, model_name: str) -> str:
+def _model_mode_label(mode: str, model_name: str, backend_label: str = "Ollama") -> str:
     """LLM/OCR 모드 배지 라벨.
 
-    ``live``/``vision``이면 실제 사용 중인 모델명을 함께 보여준다
-    (예: ``qwen2.5vl (Ollama)``) - 그냥 "Live(Ollama)"라고만 나오면 어떤
-    모델을 쓰는지 화면만 봐서는 알 수 없다는 점을 개선했다.
+    ``live``/``vision``/``qwen_cloud``면 실제 사용 중인 모델명을 함께
+    보여준다(예: ``qwen2.5vl (Ollama)``, ``qwen2.5-omni-7b (Qwen Cloud)``) -
+    그냥 "Live(Ollama)"라고만 나오면 어떤 모델을 쓰는지 화면만 봐서는 알 수
+    없다는 점을 개선했다.
     """
-    if mode in ("live", "vision"):
-        return f"{model_name} (Ollama)"
+    if mode in ("live", "vision", "qwen_cloud"):
+        return f"{model_name} ({backend_label})"
     return _MODE_LABELS.get(mode, mode)
 
 
@@ -144,9 +145,14 @@ def main() -> None:
     _init_state()
 
     settings = get_settings()
+    ocr_model_name, ocr_backend_label = (
+        (settings.qwen_ocr_model, "Qwen Cloud")
+        if settings.ocr_mode == "qwen_cloud"
+        else (settings.ollama_vision_model, "Ollama")
+    )
     mode_badges = [
         ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
-        ("OCR", _model_mode_label(settings.ocr_mode, settings.ollama_vision_model)),
+        ("OCR", _model_mode_label(settings.ocr_mode, ocr_model_name, ocr_backend_label)),
         ("RAG", _rag_mode_label(settings.rag_mode, settings.llm_mode, settings.ollama_embed_model)),
     ]
     theme.render_sidebar(STEPS, st.session_state.step, st.session_state.max_step_reached, mode_badges)
