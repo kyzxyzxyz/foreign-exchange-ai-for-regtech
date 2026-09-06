@@ -12,8 +12,19 @@ services:
       - key: LLM_MODE
         # Ollama Cloud(REST, 로컬 프로세스 불필요)라 배포 환경에서도 그대로
         # 동작한다. 아래 OLLAMA_API_KEY만 Render 대시보드에 채우면 된다.
+        # 단, Ollama Cloud는 임베딩 모델을 제공하지 않아 사유코드/RAG
+        # 검색용 임베딩(OLLAMA_EMBED_*, 기본 bge-m3)은 여기서 항상 실패하고
+        # 자동으로 Cloudflare Workers AI(로컬과 동일한 bge-m3, 아래
+        # CLOUDFLARE_EMBED_*) -> Qwen Cloud(근사 대체, QWEN_EMBED_*) 순으로
+        # 폴백한다 - services/embedding_client.py 참고. QWEN_EMBED_API_KEY를
+        # 따로 등록하지 않으면 아래 QWEN_OCR_API_KEY를 그대로 재사용하므로
+        # 이 배포에서는 별도 등록이 필요 없다.
         value: live
       - key: OLLAMA_API_KEY
+        sync: false
+      - key: CLOUDFLARE_EMBED_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_EMBED_API_TOKEN
         sync: false
       - key: OCR_MODE
         # Render(Netlify 프론트엔드가 붙는 배포 환경)는 로컬 Ollama 프로세스를
