@@ -37,7 +37,7 @@ from database.models import (
     TransactionRequest as TransactionORM,
     TransactionStatus,
 )
-from rag.retriever import RagRetriever
+from rag.retriever import RagRetriever, build_required_document_query
 from schemas.analysis import TransactionAnalysisInput
 from schemas.customer import CustomerProfile
 from schemas.reason_code import ReasonCode
@@ -78,7 +78,10 @@ class AdminLoginPayload(BaseModel):
 
 class AdminLogPayload(BaseModel):
     customer_name: str = Field(min_length=1, max_length=200)
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    # ISO 3자리로 강제하지 않는다 - /api/transactions/confirm이 "달러"/"USD $"
+    # 같은 원문 통화를 그대로 저장할 수 있게 되면서, 그 값을 가진 로그를
+    # 관리자가 조회·수정할 때도 막히면 안 된다(_validate_transaction 참고).
+    currency: str = Field(min_length=1, max_length=20)
     amount: Decimal = Field(gt=0)
     recipient_name: str = Field(min_length=1, max_length=200)
     bank_name: str = Field(min_length=1, max_length=200)
@@ -314,8 +317,34 @@ def confirm_reason(transaction_id:int,payload:ReasonConfirmPayload):
 @app.post("/api/regulations/search")
 def regulations(payload:RegulationPayload):
     rc=payload.reason_code
-    retriever=RagRetriever();matches=retriever.search(f"{rc.name} {rc.description}",top_k=5,regulation_tags=rc.regulation_tags)
-    return {"matches":matches,"required_documents":build_required_documents_result(rc),"embedding_backend":retriever.embedding_backend}
+    analysis=payload.analysis or {}
+    tx=payload.transaction_request
+    # 필요서류 추출 품질을 위해 Streamlit(frontend/regulation.py)과 동일하게
+    # search_intent="required_documents"로 "신고서/신청서 + 제출/첨부" 패턴의
+    # Child를 우선 검색하고, 거래 문맥(정규화된 목적/거래 행위)까지 반영한
+    # Query를 만든다. 예전에는 f"{rc.name} {rc.description}"만 넘겨 일반
+    # 법령 검색과 구분이 없었다.
+    query_text=build_required_document_query(
+        reason_name=rc.name,
+        reason_category=rc.category,
+        reason_description=rc.description,
+        reason_keywords=rc.keywords,
+        normalized_purpose=analysis.get("normalized_purpose"),
+        raw_purpose=tx.raw_transaction_purpose if tx else None,
+    )
+    retriever=RagRetriever()
+    matches=retriever.search(
+        query_text,
+        top_k=5,
+        regulation_tags=rc.regulation_tags,
+        search_intent="required_documents",
+        focus_terms=[rc.name,rc.category,rc.description,*(rc.keywords or []),analysis.get("normalized_purpose") or ""],
+        action_terms=[rc.name,analysis.get("transaction_action") or ""],
+    )
+    # 필요서류는 반드시 위에서 검색한 matches를 근거로 추출해야 한다 - matches를
+    # 안 넘기면 build_required_documents_result가 법령 원문을 아예 못 보고
+    # 항상 빈 결과만 반환한다(사유코드 CSV 예시로 대체하지 않는 설계이므로).
+    return {"matches":matches,"required_documents":build_required_documents_result(rc,matches),"embedding_backend":retriever.embedding_backend}
 
 @app.post("/api/payment-procedure")
 def procedure(payload:ProcedurePayload):

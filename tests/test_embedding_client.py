@@ -15,6 +15,13 @@ from services.qwen_embed_client import QwenEmbedError
 
 
 def _fake_settings(**overrides) -> config_settings.Settings:
+    # 로컬 .env에 실제 Cloudflare/Qwen 자격증명이 들어있어도(배포 확인용으로
+    # 채워둔 값) 테스트가 그 값의 영향을 받지 않도록, 명시적으로 오버라이드하지
+    # 않는 한 항상 빈 값으로 시작한다.
+    overrides.setdefault("cloudflare_embed_account_id", None)
+    overrides.setdefault("cloudflare_embed_api_token", None)
+    overrides.setdefault("qwen_embed_api_key", None)
+    overrides.setdefault("qwen_ocr_api_key", None)
     return config_settings.Settings(**overrides)
 
 
