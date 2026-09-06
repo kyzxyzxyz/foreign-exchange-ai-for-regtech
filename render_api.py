@@ -270,7 +270,10 @@ def _corrections(original: OCRExtractionResult|None, customer: CustomerProfile, 
 
 def _validate_transaction(tx: TransactionRequest):
     if tx.remittance_amount is not None and (not tx.remittance_amount.is_finite() or tx.remittance_amount<=0): raise HTTPException(422,"송금 금액은 0보다 큰 유한한 숫자여야 합니다.")
-    if tx.remittance_currency and not re.fullmatch(r"[A-Z]{3}",tx.remittance_currency.upper()): raise HTTPException(422,"통화는 ISO 3자리 코드로 입력하세요.")
+    # 통화는 ISO 3자리로 강제하지 않는다 - "달러"/"USD"/"$" 등 OCR·은행원이 입력한
+    # 원문 그대로 받아 다음 단계(③ 거래 문맥 분석)의 LLM이 정규화하도록 설계되어
+    # 있다(섹션 3). 여기서 형식을 막으면 그 설계와 어긋나 원문이 아예 저장/전달되지
+    # 못한다.
     country=tx.recipient_info.recipient_country
     if country and not re.fullmatch(r"[A-Z]{2}",country.upper()): raise HTTPException(422,"국가는 ISO 2자리 코드로 입력하세요.")
     bic=tx.recipient_info.swift_bic
