@@ -3877,3 +3877,94 @@ Render의 공유 아웃바운드 대역(`74.220.48.0/24` + `74.220.56.0/24`, 512
 마지막으로 이 항목 자체와 README(임베딩 폴백 섹션, 국가법령정보 API IP
 화이트리스트 안내, 프로젝트 구조의 `netlify/`/`render.yaml`/새 서비스
 파일, 테스트 목록, "8. 알려진 제약")를 함께 갱신했습니다.
+
+## 41.59 tests/test_reason_code.py 나머지 2개(+1개) 실패 원인 조사 및 수정
+
+섹션 41.58에서 "원인 조사에 별도 작업이 필요해 남겨뒀다"고 적었던
+`tests/test_reason_code.py`의 2개 테스트를 "이것도 문제점 파악해봐"라는
+요청에 따라 실제로 조사했습니다.
+
+**조사 결과: `_extract_from_matches` 자체의 회귀가 아니라, 팀원이 만든
+의도적인 설계 변경을 테스트가 못 따라간 것이었습니다.** `git log -p`로
+정확히 특정:
+
+- `tests/test_reason_code.py`는 `d530a1e`("rag update 09.02")에서
+  작성됨.
+- 그런데 `_extract_from_matches`/`build_required_documents_result`의
+  현재 설계는 **그 다음** 커밋인 `6ebaee5`("RAG Update")에서 바뀌었음 -
+  같은 커밋에서 `rag/form_resolver.py`(FormResolver)도 함께 추가됨.
+  즉 테스트가 기능이 바뀌기 *전* 버전을 기준으로 작성된 뒤 갱신되지
+  않은 것.
+
+두 테스트 각각의 정확한 원인:
+
+1. `test_institution_reporting_article_falls_back_to_reason_code_documents`
+   - 법령에서 서류를 못 찾으면 `reason_code.required_documents`(CSV
+     예시 목록)로 폴백해야 한다고 기대했음.
+   - `6ebaee5`에서 `build_required_documents_result`의 독스트링이
+     "reason_codes.csv의 테스트용 목록으로 폴백한다" →
+     "reason_codes.csv의 테스트용 목록은 최종 결과에 사용하지 않는다"로
+     바뀌었고, 실패 시 `source_note` 문구도 "테스트용 목록을
+     표시합니다" → "예시 데이터는 반환하지 않습니다"로 바뀌었음(의도된
+     설계 변경, 사유코드 CSV의 임의 예시를 실제 처리 화면에 절대 안
+     보여준다는 원칙). 테스트만 옛 기대값 그대로 남아있었음.
+2. `test_parenthesized_real_estate_form_name_is_extracted`
+   - 서식명(`부동산취득신고(수리)서`) 하나만 나와야 한다고 기대했음.
+   - `6ebaee5`에서 추가된 FormResolver가 본문 중 "별지 제9-12호" 참조를
+     실제 색인된 공식 서식 데이터와 매칭해, 그 서식의 첨부서류까지
+     자동으로 붙여줌 - 실제 확인해보면
+     `('부동산매매계약서', '부동산감정서', '기타 부동산 취득신고수리시
+     필요한 서류')`가 색인 데이터에 존재해서 결과에 추가됨. 이는 버그가
+     아니라 체크리스트를 더 완전하게 만드는 개선사항이며, 테스트는 이
+     기능이 생기기 전 동작을 기준으로 작성되어 실패한 것.
+
+전체 테스트를 다시 돌려보니 실은 **3개**가 실패 중이었음(41.58에서는
+2개만 언급) -
+`test_required_documents_result_from_reason_code`도 41.58에서 이미
+`render_api.py`/`test_integration_flow.py`에서 고친 것과 정확히 같은
+패턴(`build_required_documents_result()`를 `regulation_matches` 없이
+호출)이었습니다.
+
+**수정:** 3개 테스트 모두 코드가 아니라 테스트 쪽을 현재(의도된) 동작에
+맞게 갱신했습니다.
+
+- `test_institution_reporting_article_falls_back_to_reason_code_documents`:
+  기대값을 `result.items == []` + `"예시 데이터는 반환하지 않습니다"`
+  문구 확인으로 변경.
+- `test_parenthesized_real_estate_form_name_is_extracted`: 서식명이
+  첫 항목인지 + FormResolver가 붙인 첨부서류(`부동산매매계약서`)가
+  포함되는지 + `extraction_status == "COMPLETE"`로 변경(기존
+  `"PARTIAL"` 기대는 첨부목록이 없던 시절 기준).
+- `test_required_documents_result_from_reason_code`: `RagRetriever().
+  search(..., search_intent="required_documents")`로 실제 매치를 구해
+  `build_required_documents_result`에 넘기도록 수정(41.58과 동일한
+  패턴).
+
+전체 테스트 94 passed(0 failed) - 알려진 실패가 하나도 남지 않았습니다.
+README "8. 알려진 제약"의 관련 문구도 제거했습니다.
+
+## 41.60 OCR 모델 선택 이유 명시: qwen2.5vl(로컬)이 더 좋지만 배포 한계로 qwen-vl-max 사용
+
+"qwen2.5vl이 성능이 더 좋지만 배포의 한계로 인하여 클라우드 api를
+사용해야 하기 때문에 qwen-vl-max를 사용했고 실사용에서는 qwen2.5vl를
+권장한다 - 이 내용 넣었었나?"라는 질문에 README를 다시 확인했습니다.
+
+같은 취지의 내용은 이미 여러 곳에 흩어져 있었습니다(OCR 모드 표의
+"로컬 개발 권장"/"배포 환경 전용" 표기, "실측 결과 qwen_cloud보다
+정확도가 높다", "Qwen Cloud 설정" 절의 "vision 모드가 실측 정확도는
+더 높지만 로컬 Ollama 프로세스가 반드시 떠 있어야 해서 배포 환경에서는
+동작하지 않는 문제가 있다", "8. 알려진 제약"의 동일 문구 반복 - 41.57
+참고). 다만 "실사용에서는 qwen2.5vl을 권장한다"는 결론 문장이 한 곳에
+명확히 요약돼 있지는 않아서, README의 OCR 모드 표 바로 아래에 요약
+인용구를 새로 추가했습니다:
+
+> `qwen2.5vl`(로컬 Ollama Vision)이 `qwen-vl-max`(Qwen Cloud)보다 실측
+> 정확도가 더 좋다. 다만 이번 프로토타입의 배포 환경(Netlify+Render)은
+> 로컬 Ollama 프로세스를 띄울 수 없다는 한계가 있어, 배포판에서는
+> 어쩔 수 없이 클라우드 API(`qwen-vl-max`)를 쓴다. 따라서 실제 운영
+> 환경에 적용할 때는 가능하면 `qwen2.5vl`(또는 동급의 자체 호스팅
+> Vision 모델)을 쓰는 쪽을 권장하며, `qwen-vl-max`는 로컬 Vision을
+> 띄울 수 없는 배포 제약 하의 대안으로 이해해야 한다.
+
+기존 정확도 실측 비교표/설정 안내 내용은 그대로 두고, 결론만 한 문단으로
+분명하게 못 박은 것이라 코드 변경은 없습니다.
