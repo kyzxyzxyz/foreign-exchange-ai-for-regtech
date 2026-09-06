@@ -91,13 +91,41 @@ class Settings(BaseSettings):
 
     # ---- Ollama Embedding (사유코드/RAG 검색) ----
     # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형
-    # 모델, 임베딩은 로컬 Ollama의 경량 모델(예: bge-m3) 조합. 비워두면
+    # 모델, 임베딩은 로컬 Ollama의 경량 모델(bge-m3) 조합. 비워두면
     # 위의 ollama_base_url/ollama_api_key를 그대로 사용한다. Vision과
     # 마찬가지로 Ollama Cloud는 임베딩 모델을 제공하지 않으므로 로컬로
-    # 분리한다.
-    ollama_embed_model: str = "nomic-embed-text"
+    # 분리한다. 다국어(한국어 포함) 검색 품질이 좋아 bge-m3를 기본값으로
+    # 쓴다(.env.example/README 권장값과 일치 - OLLAMA_EMBED_MODEL을 명시
+    # 안 하는 배포 환경에서도 이 기본값이 그대로 적용된다).
+    ollama_embed_model: str = "bge-m3"
     ollama_embed_base_url: str | None = None
     ollama_embed_api_key: str | None = None
+
+    # ---- Cloudflare Workers AI Embedding (LLM_MODE=live인데 로컬 Ollama가 없는
+    # 배포 환경에서 "진짜 bge-m3"를 쓰기 위한 폴백) ----
+    # 로컬 Ollama(위 OLLAMA_EMBED_*)에 연결하지 못하면(배포 환경 등) 이 클라우드
+    # 임베딩을 시도한다. Cloudflare Workers AI가 로컬과 완전히 동일한 모델
+    # (``@cf/baai/bge-m3``)을 그대로 호스팅하므로(아래 Qwen Cloud 임베딩과
+    # 달리 근사 대체 모델이 아니다), 배포 환경에서도 로컬과 동일한 벡터
+    # 공간을 쓸 수 있다. 하루 10,000 뉴런까지 무료(가입에 신용카드 불필요) -
+    # https://dash.cloudflare.com/profile/api-tokens 에서 "Workers AI" 권한이
+    # 있는 API Token을, 대시보드 우측 사이드바에서 Account ID를 확인한다.
+    cloudflare_embed_account_id: str | None = None
+    cloudflare_embed_api_token: str | None = None
+    cloudflare_embed_model: str = "@cf/baai/bge-m3"
+    cloudflare_embed_base_url: str = "https://api.cloudflare.com/client/v4"
+    cloudflare_embed_timeout: int = 30
+
+    # ---- Qwen Cloud Embedding (위 Cloudflare마저 없거나 실패했을 때의 2차 폴백) ----
+    # Ollama Cloud는 임베딩 모델을 제공하지 않지만, 이미 OCR에 쓰고 있는 Qwen
+    # Cloud(DashScope) 계정은 별도 텍스트 임베딩 모델(text-embedding-v3, bge-m3와는
+    # 다른 모델 - 근사 대체용)도 제공하므로 로컬 설치 없이 배포 환경에서도 최소한
+    # 의미 기반 임베딩은 쓸 수 있다. 비워두면 QWEN_OCR_API_KEY를 그대로
+    # 재사용한다(같은 DashScope 계정이면 키를 따로 안 받아도 됨).
+    qwen_embed_api_key: str | None = None
+    qwen_embed_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    qwen_embed_model: str = "text-embedding-v3"
+    qwen_embed_timeout: int = 30
 
     # ---- Database ----
     database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'fx_remittance.db').as_posix()}"
