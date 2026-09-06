@@ -49,7 +49,7 @@
                 <label>고객명(한글)<input name="name_ko"></label><label>고객명(영문)<input name="name_eng"></label>
                 <label>식별번호<input name="identification_no" autocomplete="off"></label><label>출금 계좌번호<input name="account_number" autocomplete="off"></label>
               </div></fieldset>
-              <fieldset><legend>거래 정보</legend><label>송금 목적 / 적요<textarea name="raw_transaction_purpose" rows="3"></textarea></label><div class="form-grid two"><label>송금 통화<input name="remittance_currency" maxlength="3" value="USD"></label><label>송금 금액<input name="remittance_amount" inputmode="decimal"></label></div></fieldset>
+              <fieldset><legend>거래 정보</legend><label>송금 목적 / 적요<textarea name="raw_transaction_purpose" rows="3"></textarea></label><div class="form-grid two"><label>송금 통화<input name="remittance_currency" placeholder="USD, 달러, $ 등 원문 그대로" value="USD"></label><label>송금 금액<input name="remittance_amount" inputmode="decimal"></label></div></fieldset>
               <fieldset><legend>수취인 / 수취은행</legend><div class="form-grid two">
                 <label>수취인 유형*<select name="recipient_type" required><option value="">-</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select></label>
                 <label>수취 국가*<select name="recipient_country" id="countrySelect"><option value="">국가 선택</option></select></label>
