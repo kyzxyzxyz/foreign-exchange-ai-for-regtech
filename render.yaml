@@ -10,7 +10,11 @@ services:
       - key: PYTHON_VERSION
         value: 3.11.11
       - key: LLM_MODE
-        value: mock
+        # Ollama Cloud(REST, 로컬 프로세스 불필요)라 배포 환경에서도 그대로
+        # 동작한다. 아래 OLLAMA_API_KEY만 Render 대시보드에 채우면 된다.
+        value: live
+      - key: OLLAMA_API_KEY
+        sync: false
       - key: OCR_MODE
         # Render(Netlify 프론트엔드가 붙는 배포 환경)는 로컬 Ollama 프로세스를
         # 띄울 수 없어 OCR_MODE=vision이 동작하지 않는다 - qwen_cloud(REST API)를
@@ -19,7 +23,11 @@ services:
       - key: QWEN_OCR_API_KEY
         sync: false
       - key: RAG_MODE
-        value: mock
+        # 국가법령정보 공동활용 API(REST)라 배포 환경에서도 그대로 동작한다.
+        # 아래 LAW_API_KEY만 Render 대시보드에 채우면 된다.
+        value: api
+      - key: LAW_API_KEY
+        sync: false
       - key: FRONTEND_ORIGINS
         sync: false
       - key: ADMIN_PASSWORD
