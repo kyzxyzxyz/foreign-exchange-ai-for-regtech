@@ -43,6 +43,7 @@ from schemas.customer import CustomerProfile
 from schemas.reason_code import ReasonCode
 from schemas.transaction import TransactionRequest
 from services.designated_purpose_codes import all_purpose_code_entries
+from services.embedding_client import EmbeddingClient
 from services.llm import get_llm_service
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
@@ -205,7 +206,18 @@ def config():
     s=get_settings()
     llm=s.ollama_model+" (Ollama)" if s.llm_mode=="live" else "Mock"
     ocr=s.ollama_vision_model+" (Ollama)" if s.ocr_mode=="vision" else (s.qwen_ocr_model+" (Qwen Cloud)" if s.ocr_mode=="qwen_cloud" else "Mock")
-    embed=s.ollama_embed_model+" + ChromaDB" if s.llm_mode=="live" else "해시 임베딩 + ChromaDB"
+    # 임베딩은 llm_mode=="live"라고 무조건 ollama_embed_model이 쓰이는 게 아니다 -
+    # services/embedding_client.py가 Ollama -> Cloudflare Workers AI -> Qwen
+    # Cloud -> 해시 순으로 실제 연결에 성공한 백엔드로 폴백하므로, 배지도
+    # 실제로 연결해본 backend_name을 그대로 반영한다(설정만 보고 표시하면
+    # Ollama Cloud처럼 설정상 live여도 실제로는 해시로 폴백된 경우까지 실제
+    # 모델명으로 잘못 표시된다).
+    if s.llm_mode!="live":
+        embed="해시 임베딩 + ChromaDB"
+    else:
+        backend=EmbeddingClient()
+        embed_label={"ollama":("Ollama",s.ollama_embed_model),"cloudflare":("Cloudflare",s.cloudflare_embed_model),"qwen_cloud":("Qwen Cloud",s.qwen_embed_model)}.get(backend.backend_name)
+        embed=f"{embed_label[1]} ({embed_label[0]}) + ChromaDB" if embed_label else "해시 임베딩 + ChromaDB"
     return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"}]}
 
 @app.get("/api/countries")

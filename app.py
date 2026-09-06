@@ -15,6 +15,7 @@ import streamlit as st
 
 from config.settings import get_settings
 from database.connection import init_db
+from services.embedding_client import EmbeddingClient
 from frontend import (
     customer_data,
     ocr_result,
@@ -78,7 +79,29 @@ def _model_mode_label(mode: str, model_name: str, backend_label: str = "Ollama")
     return _MODE_LABELS.get(mode, mode)
 
 
-def _rag_mode_label(rag_mode: str, llm_mode: str, embed_model: str) -> str:
+@st.cache_resource(ttl=30, show_spinner=False)
+def _current_embedding_backend() -> tuple[str, str]:
+    """실제로 연결에 성공한 임베딩 백엔드와 그 모델명을 반환한다.
+
+    ``services/embedding_client.py``가 시도하는 순서(Ollama → Cloudflare
+    Workers AI → Qwen Cloud → 해시)대로 실제 연결을 한 번 확인해야 정확히
+    알 수 있어(설정만 보고는 Ollama Cloud처럼 설정상 "live"여도 실제로는
+    임베딩을 지원하지 않아 런타임에 폴백되는 경우를 판단할 수 없다),
+    ``EmbeddingClient()``를 직접 만들어 ``backend_name``을 읽는다. 매
+    리런마다 다시 연결을 확인하면 느려지므로 짧게(30초) 캐싱한다.
+    """
+    settings = get_settings()
+    backend = EmbeddingClient()
+    if backend.backend_name == "ollama":
+        return "ollama", settings.ollama_embed_model
+    if backend.backend_name == "cloudflare":
+        return "cloudflare", settings.cloudflare_embed_model
+    if backend.backend_name == "qwen_cloud":
+        return "qwen_cloud", settings.qwen_embed_model
+    return "hash", "해시 임베딩"
+
+
+def _rag_mode_label(rag_mode: str, llm_mode: str) -> str:
     """RAG 모드 배지 라벨.
 
     RAG_MODE(mock/pdf/api)는 색인하는 원문이 샘플 텍스트/PDF/API냐만
@@ -86,16 +109,24 @@ def _rag_mode_label(rag_mode: str, llm_mode: str, embed_model: str) -> str:
     (rag/retriever.py): 임베딩(텍스트→벡터 변환)과 ChromaDB
     (``chromadb.PersistentClient``, 벡터 저장/검색)다.
 
-    다만 임베딩 쪽은 ``OLLAMA_EMBED_MODEL``이 아니라 **``LLM_MODE``**에
-    따라 갈린다(``services/embedding_client.py``가 ``llm_mode == "live"``
-    일 때만 Ollama를 시도하고, 아니면 곧장 경량 해시 임베딩으로
-    폴백한다 - ``RAG_MODE``와는 무관). 그래서 배지도 ``llm_mode``를 보고
-    "bge-m3 + ChromaDB (PDF)" 또는 "해시 임베딩 + ChromaDB (PDF)"처럼
-    실제로 쓰일 임베딩 방식을 반영한다. (Ollama가 설정상 live여도 연결
-    실패 시 런타임에 해시로 폴백하는 경우까지는 배지가 반영하지 못한다 -
-    그건 화면별 폴백 경고 문구가 담당한다.)
+    임베딩은 ``LLM_MODE=live``일 때만 시도하며(``RAG_MODE``와는 무관),
+    로컬 Ollama(``bge-m3``) → Cloudflare Workers AI(``@cf/baai/bge-m3``,
+    로컬과 동일한 모델을 그대로 쓰는 배포 환경용) → Qwen Cloud
+    (``text-embedding-v3``, 근사 대체 2차 폴백) → 경량 해시 순서로 폴백한다
+    (``services/embedding_client.py``). 배지도 실제로 어느 백엔드에
+    연결됐는지(``_current_embedding_backend``) 그대로 보여준다 - 예전에는
+    ``llm_mode=="live"``면 무조건 ``bge-m3``라고만 표시해서, Ollama Cloud처럼
+    설정상 live여도 실제로는 임베딩을 지원하지 않아 해시로 폴백된 경우까지
+    "bge-m3"로 잘못 표시되는 문제가 있었다.
     """
-    embedding = f"{embed_model} + ChromaDB" if llm_mode == "live" else "해시 임베딩 + ChromaDB"
+    if llm_mode != "live":
+        embedding = "해시 임베딩 + ChromaDB"
+    else:
+        backend_name, model_name = _current_embedding_backend()
+        backend_label = {"ollama": "Ollama", "cloudflare": "Cloudflare", "qwen_cloud": "Qwen Cloud"}.get(
+            backend_name
+        )
+        embedding = f"{model_name} + ChromaDB" if backend_label is None else f"{model_name} ({backend_label}) + ChromaDB"
     return f"{embedding} ({_MODE_LABELS.get(rag_mode, rag_mode)})"
 
 
@@ -153,7 +184,7 @@ def main() -> None:
     mode_badges = [
         ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
         ("OCR", _model_mode_label(settings.ocr_mode, ocr_model_name, ocr_backend_label)),
-        ("RAG", _rag_mode_label(settings.rag_mode, settings.llm_mode, settings.ollama_embed_model)),
+        ("RAG", _rag_mode_label(settings.rag_mode, settings.llm_mode)),
     ]
     theme.render_sidebar(STEPS, st.session_state.step, st.session_state.max_step_reached, mode_badges)
 
