@@ -190,6 +190,14 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 개발 환경에서는 `vision`을, 로컬 Ollama를 띄울 수 없는 배포 환경(Netlify
 프론트엔드 + Render 백엔드 등)에서는 `qwen_cloud`를 권장합니다.**
 
+> **요약**: `qwen2.5vl`(로컬 Ollama Vision)이 `qwen-vl-max`(Qwen Cloud)보다
+> 실측 정확도가 더 좋습니다. 다만 이번 프로토타입의 배포 환경(Netlify+Render)은
+> 로컬 Ollama 프로세스를 띄울 수 없다는 한계가 있어, 배포판에서는 어쩔 수 없이
+> 클라우드 API(`qwen-vl-max`)를 씁니다. **따라서 실제 운영 환경에 적용할 때는
+> 가능하면 `qwen2.5vl`(또는 동급의 자체 호스팅 Vision 모델)을 쓰는 쪽을
+> 권장하며, `qwen-vl-max`는 로컬 Vision을 띄울 수 없는 배포 제약 하의
+> 대안으로 이해해야 합니다.**
+
 > **과거 PaddleOCR 모드는 제거했습니다.** 실제 손글씨 신청서 예시
 > (`data/forms/`)로 직접 비교한 결과입니다:
 >
@@ -804,14 +812,3 @@ tests/                      # pytest
   일반적인 재배포/재시작에서는 자동으로 다시 채워지므로 문제가 없지만,
   국가법령정보 API의 IP 화이트리스트가 나중에 어긋나면(위 "국가법령정보
   공동활용 API" 참고) 재동기화 자체가 실패할 수 있습니다.
-- 현재 `tests/test_reason_code.py`의 2개 테스트
-  (`test_institution_reporting_article_falls_back_to_reason_code_documents`,
-  `test_parenthesized_real_estate_form_name_is_extracted`)가 실패합니다 -
-  `services/reason_code/mapper.py`의 필요서류 추출 로직
-  (`_extract_from_matches`) 자체의 회귀로 보이며, 원인 조사에 별도 작업이
-  필요해 아직 고치지 않았습니다. `render_api.py`/`frontend/regulation.py`가
-  실제로 호출하는 정상 경로(사유코드 전체 필드 + `search_intent=
-  "required_documents"` 쿼리)에서는 문제없이 서류가 추출됩니다(프롬프트 md
-  41.58 참고) - 이 두 테스트는 그 경로 중 일부 조건(괄호 포함 서식명,
-  기관 보고서 오인 방지)만 별도로 검증하다 실패하는 것입니다.
-
