@@ -36,12 +36,17 @@ async function init(){
 }
 
 const fileInput=$("#applicationFile");
-const isPdfFile=file=>file&&(file.type==="application/pdf"||/\.pdf$/i.test(file.name||""));
-const isImageFile=file=>file&&(file.type.startsWith("image/")||/\.(jpe?g|png)$/i.test(file.name||""));
-// 드래그앤드롭 등에서는 브라우저/OS가 file.type을 빈 값으로 줄 수 있어, 확장자로 추정한
-// MIME 타입을 Blob에 명시해야 <iframe>/<img> 미리보기가 정상적으로 렌더링된다.
+// 브라우저/OS가 file.type을 비우거나(특히 드래그앤드롭) 엉뚱한 값(예: application/octet-stream)으로
+// 줄 수 있어, MIME 타입만으로 판단/사용하지 않고 항상 파일 확장자를 우선한다.
+const extMime=name=>/\.pdf$/i.test(name||"")?"application/pdf":/\.png$/i.test(name||"")?"image/png":/\.jpe?g$/i.test(name||"")?"image/jpeg":"";
+const isPdfFile=file=>file&&(extMime(file.name)==="application/pdf"||(!extMime(file.name)&&file.type==="application/pdf"));
+const isImageFile=file=>file&&(extMime(file.name).startsWith("image/")||(!extMime(file.name)&&file.type.startsWith("image/")));
+// <iframe>/<img>가 blob: URL을 PDF/이미지로 렌더링하려면 그 blob 자체의 Content-Type이
+// 정확해야 한다(파일의 원래 file.type을 그대로 물려받으므로), 확장자로 추정한 타입을 명시한
+// Blob으로 다시 감싸서 만든다.
 function previewableUrl(file){
-  if(!file.type){const mime=/\.pdf$/i.test(file.name||"")?"application/pdf":/\.png$/i.test(file.name||"")?"image/png":/\.jpe?g$/i.test(file.name||"")?"image/jpeg":"";if(mime)return URL.createObjectURL(new Blob([file],{type:mime}))}
+  const mime=extMime(file.name);
+  if(mime&&mime!==file.type)return URL.createObjectURL(new Blob([file],{type:mime}));
   return URL.createObjectURL(file);
 }
 fileInput.onchange=()=>selectFile(fileInput.files[0]);
