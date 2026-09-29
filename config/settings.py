@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 프로젝트 루트 (이 파일 기준 상위 디렉토리)
@@ -31,7 +32,7 @@ class Settings(BaseSettings):
 
     # ---- 실행 모드 ----
     llm_mode: Literal["mock", "live"] = "mock"
-    ocr_mode: Literal["mock", "vision", "qwen_cloud"] = "mock"
+    ocr_mode: Literal["mock", "vision", "qwen_cloud", "claude"] = "mock"
     rag_mode: Literal["mock", "pdf", "api"] = "mock"
 
     # ---- Ollama (LLM 분석 전용) ----
@@ -88,6 +89,31 @@ class Settings(BaseSettings):
     qwen_ocr_model: str = "qwen-vl-max"
     # Vision OCR과 동일하게 콜드 스타트/큰 이미지 처리 시간을 감안해 여유를 둔다.
     qwen_ocr_timeout: int = 120
+
+    # ---- Claude Vision (OCR_MODE=claude 전용) ----
+    # Anthropic Messages API로 이미지를 보내 구조화된 JSON을 추출한다. 키와
+    # 접속 주소를 모두 환경변수로만 받으므로, 테스트 기간에는 SSAFY GMS 같은
+    # 프록시 키로 쓰다가 제출 시에는 코드 수정 없이 본인의 Anthropic API 키로
+    # 바꿀 수 있다.
+    #   - 프록시(GMS 등): CLAUDE_OCR_API_KEY=<프록시 키>, CLAUDE_OCR_BASE_URL=<프록시 주소>
+    #   - Anthropic 직접: CLAUDE_OCR_API_KEY=<sk-ant-... 키>, CLAUDE_OCR_BASE_URL은 비움
+    claude_ocr_api_key: str | None = None
+    # 비워두면 Anthropic 공식 엔드포인트(https://api.anthropic.com)를 쓴다.
+    claude_ocr_base_url: str | None = None
+    # 프록시마다 인증 헤더 형식이 다를 수 있어 선택할 수 있게 둔다.
+    # x-api-key: "x-api-key: <키>" (Anthropic 공식 방식, 기본값)
+    # bearer: "Authorization: Bearer <키>"
+    claude_ocr_auth_header: Literal["x-api-key", "bearer"] = "x-api-key"
+    claude_ocr_model: str = "claude-opus-4-8"
+    claude_ocr_timeout: int = 120
+
+    @field_validator("claude_ocr_auth_header", mode="before")
+    @classmethod
+    def _default_auth_header(cls, value: object) -> object:
+        # .env에 "CLAUDE_OCR_AUTH_HEADER="처럼 빈 값으로 두면 기본값을 쓴다.
+        if isinstance(value, str):
+            return value.strip().lower() or "x-api-key"
+        return value
 
     # ---- Ollama Embedding (사유코드/RAG 검색) ----
     # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형

@@ -28,10 +28,22 @@ services:
         sync: false
       - key: OCR_MODE
         # Render(Netlify 프론트엔드가 붙는 배포 환경)는 로컬 Ollama 프로세스를
-        # 띄울 수 없어 OCR_MODE=vision이 동작하지 않는다 - qwen_cloud(REST API)를
-        # 쓴다. 아래 QWEN_OCR_API_KEY만 Render 대시보드에 채우면 된다.
-        value: qwen_cloud
+        # 띄울 수 없어 OCR_MODE=vision이 동작하지 않는다 - claude(Anthropic
+        # Claude Vision API)를 쓴다. 아래 CLAUDE_OCR_*를 Render 대시보드에 채운다.
+        value: claude
+      - key: CLAUDE_OCR_API_KEY
+        # GMS 등 프록시 키 또는 Anthropic 직접 발급 키. 전환 시 이 값과
+        # 아래 CLAUDE_OCR_BASE_URL만 바꾸면 된다(코드 수정 불필요).
+        sync: false
+      - key: CLAUDE_OCR_BASE_URL
+        # 프록시 주소. Anthropic 직접 호출이면 빈 값으로 둔다.
+        sync: false
+      - key: CLAUDE_OCR_AUTH_HEADER
+        # 프록시가 Bearer 인증을 요구하면 이 값을 bearer로 바꾼다(Blueprint
+        # 동기화 시 대시보드 값을 덮어쓰므로 여기서 바꿔야 한다).
+        value: x-api-key
       - key: QWEN_OCR_API_KEY
+        # OCR에는 더 이상 쓰지 않지만 임베딩 2차 폴백(Qwen Cloud)이 재사용한다.
         sync: false
       - key: RAG_MODE
         # 국가법령정보 공동활용 API(REST)라 배포 환경에서도 그대로 동작한다.
