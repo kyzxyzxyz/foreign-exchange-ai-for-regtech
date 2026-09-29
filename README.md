@@ -183,21 +183,21 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
 | `vision` **(로컬 개발 권장)** | 로컬 Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 - 실측 결과 `qwen_cloud`보다 정확도가 높다. **다만 배포 환경(Streamlit Cloud/Netlify+Render)에서는 로컬 Ollama 프로세스를 띄울 수 없어 동작하지 않는다** |
-| `qwen_cloud` **(배포 환경 전용)** | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - `vision`을 쓸 수 없는 환경(Netlify+Render 등)에서 대신 쓴다. 아래 "Qwen Cloud 설정" 참고 |
+| `qwen_cloud` | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - 이전 배포 기본값. 현재 배포는 `claude`를 쓴다. 아래 "Qwen Cloud 설정" 참고 |
 | `claude` **(배포 환경 권장)** | Anthropic Claude Vision(기본 `claude-opus-4-8`)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 공식 Anthropic Python SDK 사용. 키와 접속 주소를 환경변수로만 받아 SSAFY GMS 같은 프록시 키와 Anthropic 직접 키를 코드 수정 없이 전환한다 - 아래 "Claude 설정" 참고 |
 
-두 모드 모두 `OCR_MODE` 값만 바꾸면 언제든 전환할 수 있습니다(로컬 개발
-중에도 `qwen_cloud`로 클라우드 API를 그대로 테스트할 수 있습니다) - **로컬
-개발 환경에서는 `vision`을, 로컬 Ollama를 띄울 수 없는 배포 환경(Netlify
-프론트엔드 + Render 백엔드 등)에서는 `qwen_cloud`를 권장합니다.**
+모든 모드는 `OCR_MODE` 값만 바꾸면 언제든 전환할 수 있습니다(로컬 개발
+중에도 `claude`/`qwen_cloud`로 클라우드 API를 그대로 테스트할 수 있습니다) -
+**로컬 개발 환경에서는 `vision`을, 로컬 Ollama를 띄울 수 없는 배포 환경(Netlify
+프론트엔드 + Render 백엔드 등)에서는 `claude`를 씁니다(`render.yaml` 기본값).**
 
 > **요약**: `qwen2.5vl`(로컬 Ollama Vision)이 `qwen-vl-max`(Qwen Cloud)보다
-> 실측 정확도가 더 좋습니다. 다만 이번 프로토타입의 배포 환경(Netlify+Render)은
-> 로컬 Ollama 프로세스를 띄울 수 없다는 한계가 있어, 배포판에서는 어쩔 수 없이
-> 클라우드 API(`qwen-vl-max`)를 씁니다. **따라서 실제 운영 환경에 적용할 때는
-> 가능하면 `qwen2.5vl`(또는 동급의 자체 호스팅 Vision 모델)을 쓰는 쪽을
-> 권장하며, `qwen-vl-max`는 로컬 Vision을 띄울 수 없는 배포 제약 하의
-> 대안으로 이해해야 합니다.**
+> 실측 정확도가 더 좋았습니다. 다만 이번 프로토타입의 배포 환경(Netlify+Render)은
+> 로컬 Ollama 프로세스를 띄울 수 없어 배포판은 클라우드 API를 씁니다. 처음에는
+> `qwen-vl-max`를 썼고, Qwen Cloud 키 만료(2026-10-10)에 맞춰 지금은 Claude
+> Vision(`claude-opus-4-8`, `OCR_MODE=claude`)으로 바꿨습니다. **실제 운영
+> 환경에 적용할 때는 고객 개인정보가 외부 API로 나가지 않도록 `qwen2.5vl`(또는
+> 동급의 자체 호스팅 Vision 모델)을 쓰는 쪽도 검토해야 합니다.**
 
 > **과거 PaddleOCR 모드는 제거했습니다.** 실제 손글씨 신청서 예시
 > (`data/forms/`)로 직접 비교한 결과입니다:
@@ -315,15 +315,15 @@ ollama pull qwen2.5vl
 `qwen_cloud`/`hash`) - 배포 환경에서 실제로 어떤 백엔드가 쓰이고 있는지는
 `/api/config`의 RAG 배지나 사이드바에서 바로 확인할 수 있다.
 
-### Qwen Cloud 설정 (OCR_MODE=qwen_cloud, 배포 환경 전용)
+### Qwen Cloud 설정 (OCR_MODE=qwen_cloud)
 
 `vision` 모드(로컬 Ollama `qwen2.5vl`)가 실측 정확도는 더 높지만, 로컬
 Ollama 프로세스가 반드시 떠 있어야 해서 Streamlit Community Cloud나
 Netlify(프론트엔드)+Render(백엔드) 같은 배포 환경에서는 OCR만 동작하지
-않는 문제가 있습니다. `vision`을 쓸 수 없는 이런 배포 환경에서만
-`qwen_cloud`로 바꿔 REST API로 대신합니다 - render.yaml에는 이미
-`OCR_MODE=qwen_cloud`가 기본으로 들어있어 `QWEN_OCR_API_KEY`만 Render
-대시보드에 채우면 됩니다(로컬 개발 환경은 계속 `vision`을 쓰면 됩니다).
+않는 문제가 있습니다. 이런 배포 환경에서 REST API로 대신하려고 처음 도입한
+모드입니다. **현재 `render.yaml`의 배포 기본값은 `OCR_MODE=claude`**로
+바뀌었고(위 "Claude 설정" 참고), `QWEN_OCR_API_KEY`는 임베딩 2차 폴백(Qwen
+Cloud 임베딩)이 재사용하므로 키가 유효한 동안은 Render에 그대로 둡니다.
 
 ```dotenv
 OCR_MODE=qwen_cloud
@@ -455,6 +455,15 @@ python -m database.seed            # 최초 1회 (또는 데이터가 비어있�
 python -m database.seed --reset    # 기존 데이터를 지우고 CSV로 다시 적재
 ```
 
+배포 환경(Render)은 `DATABASE_URL`로 PostgreSQL을 씁니다. Render가 주는
+연결 문자열은 드라이버 없이 `postgresql://...` 형태인데, SQLAlchemy 2.1부터
+이 주소의 기본 드라이버가 psycopg2에서 psycopg(3)로 바뀌어 빌드 단계의
+`python -m database.seed`가 `No module named 'psycopg'`로 실패한 적이 있습니다.
+그래서 `database/connection.py`가 드라이버 없는 `postgresql://`(와 옛 표기
+`postgres://`) 주소를 `postgresql+psycopg2://`로 바꿔, 배포 의존성에 들어 있는
+`psycopg2-binary`를 쓰도록 합니다. 드라이버가 이미 적힌 주소와 SQLite 주소는
+그대로 둡니다.
+
 사유코드/SWIFT 원본 데이터는 코드가 아닌 `data/reason_codes.csv`,
 `data/swift_sanction_master.csv` 에서 관리합니다. `data/reason_codes.csv`는
 `data/generate_reason_codes.py` 로 생성된 약 100건의 테스트용 사유코드입니다
@@ -574,6 +583,7 @@ pytest
 |---|---|
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
 | `tests/test_vision_ocr.py` | Vision OCR의 PDF 지원(래스터화, 페이지 수, 렌더링 배율 캡)과 스키마 정규화(enum/금액) 폴백 |
+| `tests/test_database_url.py` | DATABASE_URL 정규화 - 드라이버 없는 PostgreSQL 주소에 psycopg2 명시(SQLAlchemy 2.1 기본 드라이버 변경 회귀 방지) |
 | `tests/test_claude_ocr.py` | Claude OCR - 키/프록시 주소/인증 헤더 설정, 요청 형식, 큰 이미지 축소, API 오류·거절 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_qwen_ocr.py` | Qwen Cloud OCR - API Key 검증, SSE 스트림 조각 이어붙이기, 빈 응답 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_embedding_client.py` | 임베딩 4단계 폴백(Ollama→Cloudflare→Qwen Cloud→해시) 전 조합의 backend_name 선택 검증 |
@@ -741,6 +751,39 @@ tests/                      # pytest
   지정하지 않으면 Streamlit 기본값인 내부 함수명(`_get_reason_code_mapper()`
   등)이 그대로 화면에 노출됩니다.
 
+### 배포 화면(Netlify)의 확인 장치
+
+위 항목은 Streamlit 화면 기준입니다. 실제 배포 화면(`netlify/`)은 같은
+원칙("자동으로 막거나 거절하지 않고 은행원이 명시적으로 확인")을 다음과
+같이 구현합니다.
+
+- **③ 사유코드 확인**: '분석 시작' 후 사유코드 후보를 하나 선택해야
+  '사유코드 확인' 버튼이 켜집니다. 그 전까지는 버튼 옆에 안내 문구가
+  보입니다. 다시 분석하거나 ②를 재확정하면 후보 목록과 버튼 상태가
+  초기화됩니다.
+- **④ 지급절차 판정**: '증빙'이면 필요서류를 모두 체크해야 '다음'이
+  켜집니다. 판정 결과가 '선택한 방식으로 처리 불가'(예: 타행 지정 고객의
+  건당 미화 5,000불 초과 무증빙)면 판정 결과 아래 확인 체크를 해야
+  '다음'이 켜지고, 판정을 새로 받으면 체크가 다시 풀립니다. 판정이
+  '처리 가능'이면 확인 체크는 나타나지 않습니다.
+- **④ 무증빙 시 필요서류**: '무증빙'을 골랐고 판정도 '무증빙으로 처리
+  가능'(증빙서류 불필요)이면 필요서류 목록을 참고용으로 바꿉니다 - 제목이
+  "(무증빙 - 참고용)"으로 바뀌고, "증빙서류 제출이 필요하지 않다"는 안내가
+  뜨며, 체크박스는 흐리게 비활성화됩니다. 이때 ⑥ 요약의 필요서류는
+  "무증빙 - 증빙서류 불필요"로 표시되고 미체크 항목으로 잡지 않습니다.
+  무증빙이라도 판정이 '불가'면 목록은 그대로 두고 위 확인 체크를 요구합니다.
+- **⑤ SWIFT 조회**: 제재 데이터 등재 은행이거나 처리 안내사항이 있는
+  은행이면 조회 결과 아래 확인 체크를 해야 '다음'이 켜집니다. 다시
+  조회하면 체크가 풀립니다.
+- **⑥ 최종 처리 요약**: 제재 등재 은행, 지급절차 판정 '불가', 필요서류
+  미체크, SWIFT 재조회 누락이 하나라도 있으면 확인 항목으로 모아 보여주고,
+  확인 체크를 해야 '처리 완료'가 켜집니다.
+- **처음으로 / 새 거래 시작**: ①~⑥ 진행 중에는 페이지 제목 오른쪽에
+  '처음으로' 버튼이 보입니다. 완료 처리 전이면 확인 창을 한 번 띄운 뒤,
+  상태뿐 아니라 화면에 그려진 내용(원본 미리보기, 분석 결과, 후보 목록,
+  고객 조회·판정, SWIFT 입력값과 결과, 요약, 확인 체크, 목차 체크 표시)까지
+  모두 초기화하고 ①로 돌아갑니다. ⑥의 '새 거래 시작'도 같은 동작입니다.
+
 ---
 
 ## 7. 범위 밖 (구현하지 않음)
@@ -843,10 +886,13 @@ tests/                      # pytest
   내장 PDF 뷰어로 열도록) 정상 표시되는 것을 실사용자 환경에서
   확인했습니다. 코드로 우회할 수 없는 브라우저 정책 설정이라 안내만
   가능합니다.
-  그다음으로 확인할 것은 브라우저 캐시입니다 - `netlify/_headers`가
-  `/js/*`를 `max-age=3600`으로 캐시하므로, 배포 직전에 사이트를 이미
-  열어봤다면 최대 1시간 동안 옛 `js/app.js`가 캐시돼 있을 수 있습니다
-  (`Ctrl+Shift+R` 강력 새로고침으로 확인).
+  그다음으로 확인할 것은 브라우저 캐시입니다 - 예전에는 `netlify/_headers`가
+  `/js/*`, `/css/*`를 `max-age=3600`으로 캐시해서, 배포 직후 최대 1시간 동안
+  새 `index.html`과 옛 `js/app.js`가 섞여 새 기능이 안 보일 수 있었습니다.
+  지금은 두 경로 모두 `no-cache`(매번 서버에 새 버전이 있는지 확인하고,
+  바뀌지 않았으면 브라우저에 있던 파일을 그대로 씀)로 바꿔 배포 즉시
+  반영됩니다. 그래도 옛 화면이 보이면 `Ctrl+Shift+R` 강력 새로고침으로
+  확인하세요.
   마지막으로, 신청서 파일을 업로드하면(특히 드래그앤드롭) 브라우저/OS가
   `File.type`을 빈 문자열이나 `application/octet-stream`처럼 틀린
   값으로 줄 수 있습니다. 예전에는 이 경우 `file.type==="application/pdf"`
