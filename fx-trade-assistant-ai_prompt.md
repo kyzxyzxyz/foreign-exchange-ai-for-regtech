@@ -56,7 +56,8 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
       ├─ LLM     : Ollama Cloud (gpt-oss:120b-cloud, LLM_MODE=live)
       ├─ 임베딩  : Cloudflare Workers AI (bge-m3) → Qwen Cloud → 해시 폴백
       ├─ 벡터 DB : ChromaDB (서버 디스크)
-      └─ 법령    : 국가법령정보 공동활용 API (RAG_MODE=api, 스냅샷 캐시)
+      ├─ 법령    : 국가법령정보 공동활용 API (RAG_MODE=api, 스냅샷 캐시)
+      └─ 환율    : 한국은행 ECOS 매매기준율 (④ 미화 환산)
 ```
 
 두 화면은 `services/`, `rag/`, `schemas/`, `database/`를 그대로 공유합니다.
@@ -71,6 +72,9 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
 | `LLM_MODE` | `mock` / `live` | `live`면 Ollama(로컬 또는 Cloud)로 거래 문맥 분석 |
 | `OCR_MODE` | `mock` / `vision` / `qwen_cloud` / `claude` | 8절 참고 |
 | `RAG_MODE` | `mock` / `pdf` / `api` | 15절 참고 |
+
+`BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌 송금액을
+한국은행 ECOS 매매기준율로 미화 환산합니다(29절).
 
 ---
 
@@ -226,8 +230,8 @@ OCR → 원본 신청서와 OCR 결과를 함께 표시 → 은행원이 직접 
 - `raw_transaction_purpose`: 신청서의 송금 목적/적요 원문입니다.
 - `remittance_currency`: ISO 3자리로 강제하지 않고 원문을 그대로 받습니다.
   OCR 모델은 프롬프트 지시에 따라 "유로"를 `EUR`처럼 통화 코드로 바꿔 돌려주는
-  경우가 많지만, 은행원이 "달러"처럼 직접 입력해도 막지 않습니다. 단, ④ 지급절차
-  판정은 통화가 `USD`일 때만 금액을 계산에 넣습니다(29절).
+  경우가 많지만, 은행원이 "달러"처럼 직접 입력해도 막지 않습니다. ④ 지급절차
+  판정에서는 이 원문을 ISO 코드로 바꿔 미화로 환산합니다(29절).
 - `recipient_country`: ISO 2자리 국가코드입니다.
 
 OCR로 읽기 어렵거나 누락된 값은 은행원이 확인하고 직접 수정합니다.
@@ -625,11 +629,23 @@ PDF·JPG·PNG(최대 20MB)를 업로드하고 "OCR 분석 시작"을 누릅니�
    당행이 아니면 → 처리 불가. 지정은행 변경(제10-11조⑤) 또는 신규 지정(제10-11조①)이
    먼저 필요합니다(제10-9조①).
 2. 증빙 → 처리 가능. 연간 누계에 반영하지 않습니다(제4-2조①).
-3. 무증빙(금액을 알 수 없거나 통화가 USD가 아니면 판정 불가)
+3. 무증빙(미화 환산액을 알 수 없으면 판정 불가)
    - 지정은행이 당행이 아니고 건당 USD 5,000 초과 → 처리 불가. 당행은 다른 은행
      거래까지 합산한 누계를 확인할 수 없기 때문입니다(제4-3조①2호 가목).
    - 반영 후 연간 누계가 USD 100,000 초과 → 처리 불가, 증빙 필요(제4-3조①1호).
    - 그 외 → 무증빙 처리 가능. 연간 누계에 반영합니다.
+
+**미화 환산**(`services/fx_rate.py`): 무증빙 한도는 미화 기준이라 송금 통화가 USD가
+아니면 한국은행 ECOS "주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)로
+교차 환산합니다. `USD 환산액 = 송금액 × (원/해당통화 ÷ 고시 단위) ÷ (원/미국달러)`입니다.
+
+- 인증키는 `BOK_ECOS_API_KEY` 환경변수로만 받습니다. 비어 있으면 자동 환산을 하지
+  않습니다.
+- 항목코드는 하드코딩하지 않고 통계표 항목 목록에서 항목명으로 찾습니다.
+- 최근 14일 중 가장 최근 값을 쓰고, 기준일을 화면에 표시합니다.
+- 환산에 실패하면 사유를 보여줍니다. 은행원이 USD 환산액을 직접 입력하면 그 값이
+  자동 환산보다 우선합니다.
+- 증빙 처리는 금액 한도를 보지 않으므로 배포 화면에서는 환산 영역을 숨깁니다.
 
 판정 결과가 "선택한 방식으로 처리 불가"면 판정 아래 확인 체크를 해야 다음으로
 넘어갑니다. 판정을 새로 받으면 체크가 풀립니다. 판정 결과에는 근거 조문을 함께
@@ -722,6 +738,7 @@ foreign-exchange-ai-for-regtech/
 │   ├── cloudflare_embed_client.py
 │   ├── qwen_embed_client.py
 │   ├── payment_procedure.py   # 지급절차 판정
+│   ├── fx_rate.py             # 한국은행 ECOS 미화 환산
 │   ├── designated_purpose_codes.py
 │   ├── ocr/                   # 8절
 │   ├── llm/                   # 10절
@@ -808,10 +825,11 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | 사유코드·필요서류 | `test_reason_code.py` |
 | RAG | `test_rag.py`, `test_law_api.py`, `test_regulation_display.py` |
 | 지급절차 판정 | `test_payment_procedure.py` |
+| 미화 환산 | `test_fx_rate.py` |
 | SWIFT | `test_swift.py` |
 | 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
 
-**현재 상태**: 111건 중 108건 통과, 3건 실패합니다.
+**현재 상태**: 128건 중 125건 통과, 3건 실패합니다.
 
 - `test_integration_flow.py::test_end_to_end_real_estate_scenario`
 - `test_reason_code.py::test_required_documents_result_from_reason_code`
@@ -1284,3 +1302,20 @@ JS·CSS를 1시간 캐시하던 설정 때문에, 배포 직후 새 화면과 �
 - 예시 데이터에서 `BKTRUS33`을 CHASE BANK로 적던 부분을 뺐습니다. 이 BIC는 실제로는
   Deutsche Bank Trust Company Americas입니다. 데이터 파일(`data/swift_sanction_master.csv`,
   Mock OCR 시나리오)에는 아직 남아 있습니다.
+
+## 41.71 ④ 지급절차 판정의 미화 환산
+
+배포 화면에서 송금 통화가 EUR처럼 USD가 아니면 무증빙 판정이 항상 "송금액이 확인되지
+않아 판정할 수 없다"로 나왔습니다. 화면이 USD일 때만 금액을 보내고 나머지는 빈 값으로
+보냈기 때문입니다. 로컬 Streamlit 화면은 반대로 금액을 그대로 USD로 간주했습니다.
+
+- 한국은행 ECOS 매매기준율로 미화 환산하는 `services/fx_rate.py`를 추가했습니다.
+- `/api/payment-procedure`가 송금 통화·금액 원문을 받아 서버에서 환산하고, 환산 결과
+  (`usd_conversion`)를 판정과 함께 돌려줍니다. 은행원이 입력한 USD 환산액이 있으면 그
+  값을 우선합니다.
+- ④ 화면에 환산 결과와 기준일, 'USD 환산액 직접 입력' 칸을 추가했습니다. Streamlit
+  화면도 같은 환산을 씁니다.
+- 판정 요청이 연달아 나가면 늦게 도착한 이전 응답이 최신 결과를 덮어쓰던 문제를
+  고쳤습니다. 마지막 요청의 응답만 반영합니다.
+- 금액을 모를 때의 안내 문구를 "미화(USD) 환산액을 확인할 수 없어..."로 바꿨습니다.
+- 사이드바 모드 표시에 "환율" 항목을 추가했습니다.

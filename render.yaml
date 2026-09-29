@@ -51,6 +51,10 @@ services:
         value: api
       - key: LAW_API_KEY
         sync: false
+      - key: BOK_ECOS_API_KEY
+        # 한국은행 ECOS 인증키. ④ 지급절차 판정에서 USD가 아닌 송금액을
+        # 미화로 환산한다. 비워두면 은행원이 USD 환산액을 직접 입력한다.
+        sync: false
       - key: FRONTEND_ORIGINS
         sync: false
       - key: ADMIN_PASSWORD
