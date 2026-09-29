@@ -44,6 +44,7 @@ from schemas.reason_code import ReasonCode
 from schemas.transaction import TransactionRequest
 from services.designated_purpose_codes import all_purpose_code_entries
 from services.embedding_client import EmbeddingClient
+from services.fx_rate import convert_to_usd
 from services.llm import get_llm_service
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
@@ -147,8 +148,12 @@ class ProcedurePayload(BaseModel):
     designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
     is_capital_transaction: bool
     is_documented: bool
+    # 은행원이 직접 입력한 USD 환산액. 있으면 자동 환산보다 우선한다.
     amount_usd: Decimal | None = None
     accumulated_usd: Decimal = Decimal("0")
+    # 신청서의 송금 통화·금액 원문. USD가 아니면 한국은행 ECOS 환율로 환산한다.
+    currency: str | None = Field(default=None, max_length=20)
+    amount: Decimal | None = None
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -221,7 +226,8 @@ def config():
         backend=EmbeddingClient()
         embed_label={"ollama":("Ollama",s.ollama_embed_model),"cloudflare":("Cloudflare",s.cloudflare_embed_model),"qwen_cloud":("Qwen Cloud",s.qwen_embed_model)}.get(backend.backend_name)
         embed=f"{embed_label[1]} ({embed_label[0]}) + ChromaDB" if embed_label else "해시 임베딩 + ChromaDB"
-    return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"}]}
+    fx="한국은행 ECOS 매매기준율" if s.bok_ecos_api_key else "미설정 (USD 환산액 직접 입력)"
+    return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"},{"label":"환율","value":fx}]}
 
 @app.get("/api/countries")
 def countries(): return [{"code":k,"name":v} for k,v in COUNTRIES.items()]
@@ -348,9 +354,24 @@ def regulations(payload:RegulationPayload):
 
 @app.post("/api/payment-procedure")
 def procedure(payload:ProcedurePayload):
-    for value,label in ((payload.amount_usd,"송금액"),(payload.accumulated_usd,"누계액")):
+    for value,label in ((payload.amount_usd,"USD 환산액"),(payload.amount,"송금액"),(payload.accumulated_usd,"누계액")):
         if value is not None and (not value.is_finite() or value<0): raise HTTPException(422,f"{label}이 올바르지 않습니다.")
-    return evaluate_payment_procedure(**payload.model_dump())
+    amount_usd=payload.amount_usd
+    if amount_usd is not None:
+        conversion={"source":"manual","amount_usd":str(amount_usd)}
+    else:
+        converted,error=convert_to_usd(payload.currency,payload.amount)
+        if converted:
+            amount_usd=converted.amount_usd
+            conversion={"source":converted.source,"currency":converted.currency,"amount":str(converted.amount),"amount_usd":str(converted.amount_usd),
+                        "rate_to_usd":str(converted.rate_to_usd),"krw_per_unit":str(converted.krw_per_unit) if converted.krw_per_unit is not None else None,
+                        "krw_per_usd":str(converted.krw_per_usd) if converted.krw_per_usd is not None else None,
+                        "rate_date":converted.rate_date.isoformat() if converted.rate_date else None}
+        else:
+            conversion={"source":None,"error":error}
+    result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,is_capital_transaction=payload.is_capital_transaction,
+                                      is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd)
+    return {**jsonable_encoder(result),"usd_conversion":conversion}
 
 @app.put("/api/transactions/{transaction_id}/documents")
 def documents(transaction_id:int,payload:DocumentsPayload):
