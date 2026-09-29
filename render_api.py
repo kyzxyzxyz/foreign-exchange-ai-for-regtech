@@ -208,7 +208,7 @@ def health(): return {"status":"ok"}
 def config():
     s=get_settings()
     llm=s.ollama_model+" (Ollama)" if s.llm_mode=="live" else "Mock"
-    ocr=s.ollama_vision_model+" (Ollama)" if s.ocr_mode=="vision" else (s.qwen_ocr_model+" (Qwen Cloud)" if s.ocr_mode=="qwen_cloud" else "Mock")
+    ocr={"vision":s.ollama_vision_model+" (Ollama)","qwen_cloud":s.qwen_ocr_model+" (Qwen Cloud)","claude":s.claude_ocr_model+" (Claude)"}.get(s.ocr_mode,"Mock")
     # 임베딩은 llm_mode=="live"라고 무조건 ollama_embed_model이 쓰이는 게 아니다 -
     # services/embedding_client.py가 Ollama -> Cloudflare Workers AI -> Qwen
     # Cloud -> 해시 순으로 실제 연결에 성공한 백엔드로 폴백하므로, 배지도

@@ -36,6 +36,7 @@ def render() -> None:
             "mock": "Mock OCR",
             "vision": f"Vision OCR - {settings.ollama_vision_model} (Ollama)",
             "qwen_cloud": f"Vision OCR - {settings.qwen_ocr_model} (Qwen Cloud)",
+            "claude": f"Vision OCR - {settings.claude_ocr_model} (Claude)",
         }.get(settings.ocr_mode, settings.ocr_mode)
         st.info(
             f"현재 OCR 모드: **{mode_label}**  \n"

@@ -69,12 +69,12 @@ _MODE_LABELS = {
 def _model_mode_label(mode: str, model_name: str, backend_label: str = "Ollama") -> str:
     """LLM/OCR 모드 배지 라벨.
 
-    ``live``/``vision``/``qwen_cloud``면 실제 사용 중인 모델명을 함께
+    ``live``/``vision``/``qwen_cloud``/``claude``면 실제 사용 중인 모델명을 함께
     보여준다(예: ``qwen2.5vl (Ollama)``, ``qwen2.5-omni-7b (Qwen Cloud)``) -
     그냥 "Live(Ollama)"라고만 나오면 어떤 모델을 쓰는지 화면만 봐서는 알 수
     없다는 점을 개선했다.
     """
-    if mode in ("live", "vision", "qwen_cloud"):
+    if mode in ("live", "vision", "qwen_cloud", "claude"):
         return f"{model_name} ({backend_label})"
     return _MODE_LABELS.get(mode, mode)
 
@@ -176,11 +176,10 @@ def main() -> None:
     _init_state()
 
     settings = get_settings()
-    ocr_model_name, ocr_backend_label = (
-        (settings.qwen_ocr_model, "Qwen Cloud")
-        if settings.ocr_mode == "qwen_cloud"
-        else (settings.ollama_vision_model, "Ollama")
-    )
+    ocr_model_name, ocr_backend_label = {
+        "qwen_cloud": (settings.qwen_ocr_model, "Qwen Cloud"),
+        "claude": (settings.claude_ocr_model, "Claude"),
+    }.get(settings.ocr_mode, (settings.ollama_vision_model, "Ollama"))
     mode_badges = [
         ("LLM", _model_mode_label(settings.llm_mode, settings.ollama_model)),
         ("OCR", _model_mode_label(settings.ocr_mode, ocr_model_name, ocr_backend_label)),

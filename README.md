@@ -174,7 +174,7 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석 + 사유코드/RAG 임베딩까지 수행 |
-| `OCR_MODE` | `mock` (기본) / `vision` / `qwen_cloud` | 아래 "OCR 모드" 참고 |
+| `OCR_MODE` | `mock` (기본) / `vision` / `qwen_cloud` / `claude` | 아래 "OCR 모드" 참고 |
 | `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문 snapshot을 색인 |
 
 ### OCR 모드
@@ -184,6 +184,7 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
 | `vision` **(로컬 개발 권장)** | 로컬 Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 - 실측 결과 `qwen_cloud`보다 정확도가 높다. **다만 배포 환경(Streamlit Cloud/Netlify+Render)에서는 로컬 Ollama 프로세스를 띄울 수 없어 동작하지 않는다** |
 | `qwen_cloud` **(배포 환경 전용)** | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - `vision`을 쓸 수 없는 환경(Netlify+Render 등)에서 대신 쓴다. 아래 "Qwen Cloud 설정" 참고 |
+| `claude` **(배포 환경 권장)** | Anthropic Claude Vision(기본 `claude-opus-4-8`)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 공식 Anthropic Python SDK 사용. 키와 접속 주소를 환경변수로만 받아 SSAFY GMS 같은 프록시 키와 Anthropic 직접 키를 코드 수정 없이 전환한다 - 아래 "Claude 설정" 참고 |
 
 두 모드 모두 `OCR_MODE` 값만 바꾸면 언제든 전환할 수 있습니다(로컬 개발
 중에도 `qwen_cloud`로 클라우드 API를 그대로 테스트할 수 있습니다) - **로컬
@@ -356,6 +357,25 @@ QWEN_OCR_API_KEY=발급받은_API_Key
   코드를 모델별로 분기하지 않아도 되는 이점이 있습니다.
 - `QWEN_OCR_TIMEOUT`(기본 `120`초): 이미지 처리 콜드 스타트를 감안해
   `vision` 모드와 동일하게 여유를 뒀습니다.
+
+### Claude 설정 (OCR_MODE=claude)
+
+키와 접속 주소만 바꾸면 코드 수정 없이 전환됩니다.
+
+```dotenv
+OCR_MODE=claude
+# 테스트 기간 - SSAFY GMS 등 프록시 키
+CLAUDE_OCR_API_KEY=프록시_키
+CLAUDE_OCR_BASE_URL=프록시_주소
+# 제출/운영 - Anthropic 직접 발급 키 (https://platform.claude.com)
+# CLAUDE_OCR_API_KEY=sk-ant-...
+# CLAUDE_OCR_BASE_URL=            (비우면 https://api.anthropic.com)
+```
+
+- 프록시가 `Authorization: Bearer <키>` 헤더를 요구하면 `CLAUDE_OCR_AUTH_HEADER=bearer`로 바꿉니다(기본 `x-api-key`).
+- 모델은 `CLAUDE_OCR_MODEL`(기본 `claude-opus-4-8`)로 바꿀 수 있습니다.
+- 긴 변이 1800px을 넘거나 3.5MB를 넘는 사진은 보내기 전에 JPEG로 축소합니다(API의 이미지 크기 상한 대비).
+- 구현: `services/ocr/claude_ocr.py`(프롬프트/파싱/정규화는 `services/ocr/_common.py` 공유).
 
 ### 국가법령정보 공동활용 API (RAG_MODE=api, 최종 권장)
 
@@ -554,6 +574,7 @@ pytest
 |---|---|
 | `tests/test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 체크박스형 필드, SWIFT 인식, 은행원 수정 |
 | `tests/test_vision_ocr.py` | Vision OCR의 PDF 지원(래스터화, 페이지 수, 렌더링 배율 캡)과 스키마 정규화(enum/금액) 폴백 |
+| `tests/test_claude_ocr.py` | Claude OCR - 키/프록시 주소/인증 헤더 설정, 요청 형식, 큰 이미지 축소, API 오류·거절 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_qwen_ocr.py` | Qwen Cloud OCR - API Key 검증, SSE 스트림 조각 이어붙이기, 빈 응답 처리(네트워크 호출은 monkeypatch) |
 | `tests/test_embedding_client.py` | 임베딩 4단계 폴백(Ollama→Cloudflare→Qwen Cloud→해시) 전 조합의 backend_name 선택 검증 |
 | `tests/test_cloudflare_embed_client.py` | Cloudflare Workers AI 임베딩 - URL/배치 분할/오류 처리(네트워크 호출은 monkeypatch) |
@@ -605,7 +626,8 @@ services/
   embedding_client.py       # 사유코드·RAG 공용 Embedding 클라이언트 (Ollama→Cloudflare→Qwen Cloud→해시 폴백)
   cloudflare_embed_client.py # Cloudflare Workers AI(@cf/baai/bge-m3) REST 클라이언트
   qwen_embed_client.py      # Qwen Cloud(text-embedding-v3) REST 클라이언트 - 임베딩 2차 폴백
-  ocr/                      # OCR Service (Mock / Ollama Vision / Qwen Cloud)
+  ocr/                      # OCR Service (Mock / Ollama Vision / Qwen Cloud / Claude)
+    claude_ocr.py            # Claude Vision(Anthropic Messages API) 클라이언트 - 키/주소는 환경변수로만 받음
     qwen_ocr.py              # Qwen Cloud(qwen-vl-max) Vision-Language REST 클라이언트
     _common.py               # vision_ocr.py/qwen_ocr.py 공유 프롬프트/파싱/정규화 로직
   llm/                      # LLM Service (Mock / Ollama)
