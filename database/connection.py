@@ -21,18 +21,36 @@ class Base(DeclarativeBase):
     """모든 ORM 모델의 공통 Base."""
 
 
+def _normalize_database_url(url: str) -> str:
+    """드라이버가 지정되지 않은 PostgreSQL 주소에 psycopg2 드라이버를 명시한다.
+
+    SQLAlchemy 2.1부터 ``postgresql://``의 기본 드라이버가 psycopg2에서
+    psycopg(3)로 바뀌었다. Render가 주는 연결 문자열은 드라이버 없이
+    ``postgresql://``로 오는데, 배포 의존성에는 ``psycopg2-binary``만 있어
+    ``No module named 'psycopg'``로 빌드(시딩)가 실패했다. 설치된 psycopg2를
+    쓰도록 드라이버를 명시한다. Heroku 계열의 옛 ``postgres://`` 표기도 같이
+    처리한다. ``postgresql+psycopg://``처럼 이미 드라이버가 있으면 그대로 둔다.
+    """
+
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg2://" + url[len(prefix) :]
+    return url
+
+
 def _make_engine():
     settings = get_settings()
+    database_url = _normalize_database_url(settings.database_url)
 
     # SQLite 파일 사용 시 상위 디렉토리(data/)가 없으면 생성한다.
-    if settings.database_url.startswith("sqlite:///"):
-        db_path = settings.database_url.replace("sqlite:///", "", 1)
+    if database_url.startswith("sqlite:///"):
+        db_path = database_url.replace("sqlite:///", "", 1)
         Path(db_path).resolve().parent.mkdir(parents=True, exist_ok=True)
         connect_args = {"check_same_thread": False}
     else:
         connect_args = {}
 
-    return create_engine(settings.database_url, connect_args=connect_args, future=True)
+    return create_engine(database_url, connect_args=connect_args, future=True)
 
 
 engine = _make_engine()
