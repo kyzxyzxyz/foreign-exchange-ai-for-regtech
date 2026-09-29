@@ -32,7 +32,7 @@ function resetDownstream(){Object.assign(state,{analysis:null,candidates:[],reas
 // 이미 그려진 분석 결과/후보/법령/SWIFT 결과가 화면에 그대로 남아 헷갈린다.
 function clearDownstreamViews(){
   $("#analysisResult").innerHTML="";$("#reasonCandidates").innerHTML="";resetReasonGate();
-  $("#lookupPanel").innerHTML="";$("#procedureResult").innerHTML="";$("#documentsList").innerHTML="";$("#regulationsList").innerHTML="";
+  $("#lookupPanel").innerHTML="";$("#procedureResult").innerHTML="";$("#fxBox").hidden=true;$("#fxInfo").innerHTML="";$("#usdManual").value="";$("#documentsList").innerHTML="";$("#regulationsList").innerHTML="";
   const documented=$('input[name=documented][value="true"]');if(documented)documented.checked=true;$("#documentsNext").disabled=false;
   $("#procedureAckWrap").hidden=true;$("#procedureAck").checked=false;$("#docsModeNote").hidden=true;$("#docsCaption").textContent="(은행원 직접 확인)";$("#documentsList").classList.remove("docs-reference");
   $("#swiftInput").value="";$("#swiftResult").innerHTML="";$("#swiftStale").hidden=true;$("#swiftAckWrap").hidden=true;$("#swiftAck").checked=false;$("#swiftNext").disabled=false;
@@ -113,8 +113,19 @@ function updateDocsGate(){
   $("#documentsNext").disabled=docsPending||(procedureBlocked&&!$("#procedureAck").checked);
 }
 $("#procedureAck").onchange=updateDocsGate;
-$$('input[name=documented]').forEach(x=>x.onchange=()=>{updateDocsGate();evaluateProcedure()});$("#procedureBtn").onclick=evaluateProcedure;
-async function evaluateProcedure(){if(!state.reason)return;const documented=$("input[name=documented]:checked").value==="true";state.procedure=await api.procedure({designated_bank_status:state.lookup?.designated_bank_status||"NONE",is_capital_transaction:state.reason.category==="자본거래",is_documented:documented,amount_usd:state.transaction?.remittance_currency==="USD"?state.transaction.remittance_amount:null,accumulated_usd:state.lookup?.annual_accumulated_usd||0});$("#procedureResult").innerHTML=`<div class="${state.procedure.can_proceed_as_selected?"success":"warning"}"><strong>${esc(state.procedure.message)}</strong><br><small>${esc(state.procedure.citation)}</small></div>`;$("#procedureAck").checked=false;updateDocsGate()}
+$$('input[name=documented]').forEach(x=>x.onchange=()=>{updateDocsGate();evaluateProcedure()});$("#procedureBtn").onclick=evaluateProcedure;$("#usdManual").onchange=evaluateProcedure;
+// 송금 통화가 USD가 아니면 서버가 한국은행 ECOS 매매기준율로 미화 환산한 뒤
+// 판정한다. 은행원이 USD 환산액을 직접 입력하면 그 값이 우선한다. 증빙 처리는
+// 금액 한도를 보지 않으므로 환산 정보를 숨긴다.
+function renderFx(conv,documented){const c=conv||{};$("#fxBox").hidden=documented||c.source==="USD";if($("#fxBox").hidden)return;
+  if(c.source==="manual"){$("#fxInfo").innerHTML=`<p class="info">은행원이 입력한 USD 환산액 <strong>USD ${esc(money(c.amount_usd))}</strong>로 판정했습니다.</p>`;return}
+  if(c.error){$("#fxInfo").innerHTML=`<p class="warning">미화 자동 환산 실패: ${esc(c.error)} USD 환산액을 직접 입력하세요.</p>`;return}
+  const rate=c.currency==="KRW"?"":` · 1 ${esc(c.currency)} = ${esc(money(c.krw_per_unit))}원, 1 USD = ${esc(money(c.krw_per_usd))}원`;
+  $("#fxInfo").innerHTML=`<p class="info"><strong>${esc(c.currency)} ${esc(money(c.amount))} → USD ${esc(money(c.amount_usd))}</strong>${rate}<br><small>${esc(c.source)} ${esc(c.rate_date||"")} 기준 · 참고용이며 창구 적용 환율은 은행원이 확인합니다.</small></p>`}
+// 증빙/무증빙 전환과 환산액 입력이 연달아 일어나면 응답 순서가 뒤바뀔 수 있어
+// 마지막 요청의 응답만 화면에 반영한다.
+let procedureSeq=0;
+async function evaluateProcedure(){if(!state.reason)return;const seq=++procedureSeq;const documented=$("input[name=documented]:checked").value==="true";const t=state.transaction||{};const manual=$("#usdManual").value.trim();const result=await api.procedure({designated_bank_status:state.lookup?.designated_bank_status||"NONE",is_capital_transaction:state.reason.category==="자본거래",is_documented:documented,amount_usd:manual&&Number(manual)>=0?manual:null,currency:t.remittance_currency||null,amount:t.remittance_amount??null,accumulated_usd:state.lookup?.annual_accumulated_usd||0});if(seq!==procedureSeq||!state.reason)return;state.procedure=result;renderFx(state.procedure.usd_conversion,documented);$("#procedureResult").innerHTML=`<div class="${state.procedure.can_proceed_as_selected?"success":"warning"}"><strong>${esc(state.procedure.message)}</strong><br><small>${esc(state.procedure.citation)}</small></div>`;$("#procedureAck").checked=false;updateDocsGate()}
 $("#documentsNext").onclick=async()=>{const checked=Object.fromEntries(state.documents.map(x=>[x.name,x.checked]));if(state.transactionId)await api.documents(state.transactionId,checked);$("#swiftInput").value=state.transaction?.recipient_info?.swift_bic||"";advance(5)};
 
 $("#swiftInput").oninput=e=>{$("#swiftStale").hidden=!(state.swift&&e.target.value.trim().toUpperCase()!==state.swiftQueried)};

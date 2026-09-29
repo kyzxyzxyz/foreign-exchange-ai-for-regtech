@@ -171,6 +171,15 @@ class Settings(BaseSettings):
     law_api_refresh_hours: int = 24
     law_api_include_appendices: bool = True
 
+    # ---- 한국은행 ECOS Open API (④ 지급절차 판정의 미화 환산) ----
+    # 송금 통화가 USD가 아니면 무증빙 한도(미화 5천불/10만불)를 판정하기 전에
+    # 미화로 환산해야 한다. https://ecos.bok.or.kr/api 에서 발급받은 인증키를
+    # 넣으면 "주요국 통화의 대원화환율"(매매기준율)로 교차 환산한다. 비워두면
+    # 자동 환산을 하지 않고 은행원이 USD 환산액을 직접 입력한다.
+    bok_ecos_api_key: str | None = None
+    bok_ecos_base_url: str = "https://ecos.bok.or.kr/api"
+    bok_ecos_timeout: int = 10
+
     # ---- Logging ----
     log_level: str = "INFO"
 

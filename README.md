@@ -1,10 +1,20 @@
 # FIXAR (ForeIgn eXchange AI for RegTech) - 외환거래 업무 지원 AI 시스템 (프로토타입)
 
-은행 창구 직원의 외환거래 업무를 지원하는 Streamlit 프로토타입입니다.
+은행 창구 직원의 외화송금 업무를 지원하는 AI 프로토타입입니다.
 
-고객이 수기로 작성한 외화송금신청서를 OCR로 구조화하고, 은행원이 결과를
-확인/수정한 뒤, Ollama LLM 문맥 분석 → 사유코드 검색 → 국가법령정보센터 PDF
-기반 RAG → SWIFT/제재 DB 조회까지 이어지는 업무 흐름을 시연합니다.
+고객이 손으로 작성한 외화송금신청서를 Vision 모델 OCR로 구조화하고, 은행원이
+결과를 확인·수정한 뒤, LLM 거래 문맥 분석 → 사유코드 검색 → 외국환거래 법령
+원문 기반 RAG(필요서류·지급절차 판정) → SWIFT/제재 DB 조회까지 이어지는 업무
+흐름을 지원합니다.
+
+- **배포판**: Netlify 웹 화면(`netlify/`) + Render FastAPI 서버(`render_api.py`) +
+  PostgreSQL. OCR은 Claude Vision, LLM은 Ollama Cloud, 법령 원문은 국가법령정보
+  공동활용 API를 씁니다.
+- **로컬 프로토타입**: Streamlit 화면(`app.py`) + SQLite. 아래 "빠른 시작"대로
+  API 키 없이 Mock 모드로 전체 흐름을 실행할 수 있습니다.
+
+설계 명세와 개발 이력은 [`fx-trade-assistant-ai_prompt.md`](fx-trade-assistant-ai_prompt.md)를
+참고하세요.
 
 > 이 시스템은 은행원의 업무를 **지원**하는 도구입니다. AI가 법률적 최종
 > 판단이나 실제 송금 승인 여부를 자동으로 결정하지 않으며, 모든 최종 확인은
@@ -36,9 +46,8 @@
 > **파이썬 버전**: 이 저장소는 특정 Python 버전을 강제로 고정하지 않습니다
 > (`pyproject.toml`/`.python-version` 없음). 아래 스크립트는 그냥 PATH에 있는
 > `python`(Windows) 또는 `python3`(macOS/Linux) 명령을 그대로 써서 `fixar/`
-> 가상환경을 만듭니다. 이 세션에서는 macOS + **Python 3.13.13**으로 전체
-> 플로우(Vision OCR 실기 인식 + Ollama Live + 실제 법령 PDF RAG)까지 정상
-> 동작하는 것을 확인했습니다 - 다만 강제된 버전은 아니므로, 사용하시는
+> 가상환경을 만듭니다. macOS + **Python 3.13.13**(로컬), Python 3.11(Render
+> 배포)에서 동작을 확인했습니다. 다만 강제된 버전은 아니므로, 사용하시는
 > Python이 너무 오래된 버전(3.9 이하 등)이면 문제가 생길 수 있습니다. 미리
 > `python3 --version`으로 확인해주세요(3.10 이상 권장).
 
@@ -94,7 +103,7 @@ fixar/bin/streamlit run app.py             # macOS/Linux
 
 ```bash
 python -m venv fixar
-fixar\Scripts\activate       # Windows (PowerShell 실행 정책 오류가 나면 아래 "직접 실행" 참고)
+fixar\Scripts\activate       # Windows (PowerShell 실행 정책 오류가 나면 아래 설명처럼 실행 파일을 직접 호출)
 # source fixar/bin/activate  # macOS/Linux
 
 pip install -r requirements.txt
@@ -139,10 +148,11 @@ clone만 하면 자동으로 딸려옵니다 - 별도로 구할 필요 없습니
 > 금지) 재배포 제한이 없어 `static/fonts/*.ttf`를 저장소에 그대로
 > 커밋해뒀습니다.
 
-**작성자(이 프로젝트를 처음 만든 사람)와 완전히 동일한 상태**(Vision OCR 실제
-인식 + Ollama Cloud LLM(`gpt-oss:120b-cloud`) + 로컬 bge-m3 임베딩)로
-맞추려면, `copy .env.example .env` 후 `LLM_MODE=live`/`OCR_MODE=vision`으로
-바꾸고 본인의 Ollama Cloud API 키를 `OLLAMA_API_KEY`에 채워주세요 -
+**로컬에서 실제 모델로 전체 기능을 쓰려면**(로컬 Vision OCR + Ollama Cloud
+LLM(`gpt-oss:120b-cloud`) + 로컬 bge-m3 임베딩), `copy .env.example .env` 후
+`LLM_MODE=live`/`OCR_MODE=vision`으로 바꾸고 본인의 Ollama Cloud API 키를
+`OLLAMA_API_KEY`에 채워주세요. 법령 원문까지 실제로 쓰려면 `RAG_MODE=api`와
+`LAW_API_KEY`도 채웁니다 -
 모델명(`OLLAMA_MODEL`/`OLLAMA_VISION_MODEL`)과 접속 주소는 이미 기본값으로
 맞춰져 있습니다(자세한 내용은 "2. 실행 모드" 섹션 참고). 하나체는 이미
 저장소에 포함되어 있어 별도 작업이 필요 없습니다.
@@ -177,13 +187,17 @@ Cloud나 별도 인증 엔드포인트로 바꿀 때만 채우면 됩니다).
 | `OCR_MODE` | `mock` (기본) / `vision` / `qwen_cloud` / `claude` | 아래 "OCR 모드" 참고 |
 | `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문 snapshot을 색인 |
 
+모드와 별개로 `BOK_ECOS_API_KEY`를 넣으면 ④ 지급절차 판정에서 USD가 아닌
+송금액을 미화로 자동 환산합니다. 비워두면 은행원이 USD 환산액을 직접
+입력합니다(아래 "한국은행 ECOS 환율 API" 참고).
+
 ### OCR 모드
 
 | 모드 | 방식 | 지원 파일 | 비고 |
 |---|---|---|---|
 | `mock` | 파일명 키워드로 고정된 시나리오 반환 | 무관 | 아무 설치 없이 바로 시연 가능 |
-| `vision` **(로컬 개발 권장)** | 로컬 Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 - 실측 결과 `qwen_cloud`보다 정확도가 높다. **다만 배포 환경(Streamlit Cloud/Netlify+Render)에서는 로컬 Ollama 프로세스를 띄울 수 없어 동작하지 않는다** |
-| `qwen_cloud` | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - 이전 배포 기본값. 현재 배포는 `claude`를 쓴다. 아래 "Qwen Cloud 설정" 참고 |
+| `vision` **(로컬 개발 권장)** | 로컬 Ollama Vision(멀티모달 LLM)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | Ollama + Vision 모델(`qwen2.5vl` 권장) 설치 필요 - 실측 결과 `qwen_cloud`보다 정확도가 높습니다. **다만 배포 환경(Streamlit Cloud/Netlify+Render)에서는 로컬 Ollama 프로세스를 띄울 수 없어 동작하지 않습니다** |
+| `qwen_cloud` | Qwen Cloud(Alibaba Cloud Model Studio, 기본 `qwen-vl-max`) REST API가 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 로컬 설치 불필요, API Key만 있으면 배포된 링크에서도 그대로 동작 - 이전 배포 기본값입니다. 현재 배포는 `claude`를 씁니다. 아래 "Qwen Cloud 설정" 참고 |
 | `claude` **(배포 환경 권장)** | Anthropic Claude Vision(기본 `claude-opus-4-8`)이 이미지에서 직접 구조화된 JSON 추출 | JPG/PNG/PDF(PDF는 첫 페이지만) | 공식 Anthropic Python SDK 사용. 키와 접속 주소를 환경변수로만 받아 SSAFY GMS 같은 프록시 키와 Anthropic 직접 키를 코드 수정 없이 전환한다 - 아래 "Claude 설정" 참고 |
 
 모든 모드는 `OCR_MODE` 값만 바꾸면 언제든 전환할 수 있습니다(로컬 개발
@@ -272,9 +286,9 @@ ollama pull qwen2.5vl
   모델을 못 찾을 것이므로, 값을 지우지 말고 그대로 두는 걸 권장합니다.
 - `OLLAMA_VISION_NUM_CTX`(기본 `8192`): 이미지 인코딩 토큰이 모델/서버
   기본 컨텍스트 크기(흔히 4096)를 넘기면
-  `exceed_context_size_error`가 발생한다. 신청서 이미지 + 프롬프트
-  기준 약 4400 토큰이 필요해 여유를 두고 8192로 잡았다. 더 큰 이미지를
-  쓰거나 여전히 초과 오류가 나면 이 값을 올린다(프롬프트 md 41.52
+  `exceed_context_size_error`가 발생합니다. 신청서 이미지 + 프롬프트
+  기준 약 4400 토큰이 필요해 여유를 두고 8192로 잡았습니다. 더 큰 이미지를
+  쓰거나 여전히 초과 오류가 나면 이 값을 올리세요(프롬프트 md 41.52
   참고).
 
 **임베딩 - 사유코드/RAG 검색 (`OLLAMA_EMBED_BASE_URL` / `OLLAMA_EMBED_MODEL` / `OLLAMA_EMBED_API_KEY`)**
@@ -296,24 +310,24 @@ ollama pull qwen2.5vl
 2. **Cloudflare Workers AI**(`CLOUDFLARE_EMBED_ACCOUNT_ID`/`API_TOKEN`,
    기본 모델 `@cf/baai/bge-m3`) - 로컬 Ollama가 없는 배포 환경(Render 등)
    에서도 **로컬과 완전히 동일한 bge-m3 모델**을 그대로 쓰기 위한 클라우드
-   백엔드다. 하루 10,000 뉴런까지 무료이고 가입에 신용카드가 필요 없다.
+   백엔드입니다. 하루 10,000 뉴런까지 무료이고 가입에 신용카드가 필요 없습니다.
    [dash.cloudflare.com](https://dash.cloudflare.com)에서 가입 후, 우측
    사이드바의 Account ID와 "Workers AI" 권한이 있는 API Token
    ([대시보드 > Profile > API Tokens](https://dash.cloudflare.com/profile/api-tokens))을
-   발급받아 채운다.
+   발급받아 채웁니다.
 3. **Qwen Cloud**(`QWEN_EMBED_API_KEY`/`_BASE_URL`/`_MODEL`, 기본 모델
    `text-embedding-v3`) - 위 Cloudflare마저 없거나 실패하면 시도하는
-   2차 폴백. `bge-m3`와는 다른 모델이라 근사 대체용이다.
+   2차 폴백입니다. `bge-m3`와는 다른 모델이라 근사 대체용입니다.
    `QWEN_EMBED_API_KEY`를 비워두면 이미 OCR에 쓰고 있는
    `QWEN_OCR_API_KEY`를 그대로 재사용하므로(같은 DashScope 계정이면)
-   별도 등록이 필요 없다.
+   별도 등록이 필요 없습니다.
 4. **경량 해시 임베딩** - 위 셋 다 실패(또는 `LLM_MODE=mock`)하면 최후
-   폴백. 검색 파이프라인 자체는 계속 동작하지만 정확도는 낮아진다.
+   폴백. 검색 파이프라인 자체는 계속 동작하지만 정확도는 낮아집니다.
 
 네 백엔드는 벡터 차원/의미 체계가 달라 같은 이름의 ChromaDB 컬렉션을
-공유하지 않고 `backend_name`별로 분리한다(`ollama`/`cloudflare`/
+공유하지 않고 `backend_name`별로 분리합니다(`ollama`/`cloudflare`/
 `qwen_cloud`/`hash`) - 배포 환경에서 실제로 어떤 백엔드가 쓰이고 있는지는
-`/api/config`의 RAG 배지나 사이드바에서 바로 확인할 수 있다.
+`/api/config`의 RAG 배지나 사이드바에서 바로 확인할 수 있습니다.
 
 ### Qwen Cloud 설정 (OCR_MODE=qwen_cloud)
 
@@ -393,9 +407,9 @@ LAW_API_KEY=발급받은_OC_값
 > 신청 내역 선택 > "수정"에서 **사전에 등록한 IP/도메인에서 온 요청만
 > 허용**합니다 - 등록 안 된 IP로 호출하면 `"사용자 정보 검증에
 > 실패하였습니다"` 오류가 나며(RAG_MODE=api인데 ④ 법령·필요서류 검색이
-> 계속 실패한다면 十중팔구 이 문제), 이 화면은 **CIDR 대역(`/24` 등)
+> 계속 실패한다면 십중팔구 이 문제), 이 화면은 **CIDR 대역(`/24` 등)
 > 표기를 지원하지 않고 개별 IP만 등록**할 수 있습니다(슬래시가 들어간
-> 값을 넣으면 서버가 잘못 쪼개 저장한다).
+> 값을 넣으면 서버가 잘못 쪼개 저장합니다).
 >
 > - **로컬 개발**: 지금 개발 중인 컴퓨터의 공인 IP(`curl ifconfig.me`로
 >   확인) 하나만 등록하면 됩니다.
@@ -429,6 +443,32 @@ API 장애 시 정상 snapshot이 있으면 그것을 사용합니다. HWPX/PDF 
 않습니다. 삭제된 항·호는 번호만 남기지 않고 `삭제`로 표시하며 원래 호 번호도
 그대로 유지합니다. 자세한 내용은
 [`RAG_API_GENERALIZED_V6.md`](rag/RAG_API_GENERALIZED_V6.md)를 참고하세요.
+
+### 한국은행 ECOS 환율 API (④ 미화 환산)
+
+무증빙 송금 한도(건당 미화 5,000불, 연간 누계 미화 100,000불)는 미화
+기준입니다. 송금 통화가 EUR·JPY처럼 USD가 아니면 먼저 미화로 환산해야
+판정할 수 있어서, [한국은행 ECOS Open API](https://ecos.bok.or.kr/api)의
+"주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)을 씁니다.
+
+```env
+BOK_ECOS_API_KEY=발급받은_인증키
+```
+
+배포판은 Render 대시보드의 Environment에 `BOK_ECOS_API_KEY`를 Secret으로
+추가하면 됩니다(`render.yaml`에 자리만 잡아 두었습니다). 코드 수정은
+필요 없습니다.
+
+- 환산 방식: `USD 환산액 = 송금액 × (원/해당통화) ÷ (원/미국달러)`입니다.
+  원/일본엔처럼 100단위로 고시하는 통화는 100으로 나눕니다.
+- 주말·공휴일에는 값이 없으므로 최근 14일 중 가장 최근 영업일 값을 쓰고,
+  화면에 기준일을 함께 보여줍니다. 같은 날에는 서버 메모리 캐시를 씁니다.
+- 통화는 "EUR", "유로", "엔화", "USD $"처럼 적혀 있어도 ISO 코드로 바꿔
+  찾습니다. 통계표에 없는 통화이거나 API 호출이 실패하면 사유를 보여주고
+  은행원이 USD 환산액을 직접 입력하게 합니다.
+- 인증키는 URL 경로에 들어가므로 오류 메시지와 로그에서는 가립니다.
+- 환산 결과는 참고용입니다. 창구에서 적용하는 환율은 은행원이 확인합니다.
+- 구현: `services/fx_rate.py`, 테스트: `tests/test_fx_rate.py`.
 
 ### RAG용 국가법령정보센터 PDF 등록 (RAG_MODE=pdf)
 
@@ -483,7 +523,7 @@ Bank `ECBFDEFFXXX` 포함). `services/ocr/mock_ocr.py` 데모 시나리오,
 > 여부와 무관하게 일괄 "정상"으로 조회되는 문제가 있었고(예: 러시아(RU)
 > 은행만 2,691건이 섞여 있었음), 출처 라이선스도 불명확하고 2019년
 > 스냅샷이라 오래되어 제거했습니다. 지금은 데모 시나리오와 정확히 맞는
-> 수기 큐레이션 29건만 남아있습니다.
+> 수기 큐레이션 데이터만 남아 있습니다(이후 2건을 추가해 지금은 31건).
 
 8자리 BIC로 조회하면(Branch Code 미포함) `services/swift/service.py`가
 한 은행의 여러 지점 중 관례상 본점을 뜻하는 `XXX` Branch Code를 우선
@@ -547,8 +587,10 @@ customers.py`로 생성)는 **당행에 이미 등록되어 있는 고객 마스
   검색을 한 번 더 실행해 "관련 조문 원문 확인" 펼침 메뉴에 보여줍니다
   (사유코드의 `regulation_tags`로 필터링하는 기존 "관련 법령" 검색과는
   별개 - 이 절차 조문은 거래 유형 태그와 무관하게 항상 적용되기 때문).
-- 이 프로토타입은 환전 기능이 없어 송금 통화를 그대로 USD로 간주해
-  계산합니다(통화가 USD/달러가 아니면 화면에 안내 문구가 뜹니다).
+- 무증빙 한도는 미화 기준이라, 송금 통화가 USD가 아니면 한국은행 ECOS
+  매매기준율로 미화 환산한 금액으로 판정합니다(아래 "한국은행 ECOS 환율
+  API" 참고). 환산 결과와 기준일을 화면에 보여주고, 은행원이 USD 환산액을
+  직접 입력하면 그 값을 우선합니다. 무증빙을 골랐을 때만 환산합니다.
 - **왼쪽 "필요서류" 체크리스트와의 연동**: "무증빙"을 선택하면(제4-3조
   예외 대상 - 애초에 증빙서류가 필요 없는 거래) 사유코드의 필요서류를
   전부 체크하지 않아도 "다음" 버튼이 활성화됩니다. 체크박스 자체는
@@ -596,6 +638,7 @@ pytest
 | `tests/test_rag.py` | Chunking, PDF 로더, 법령/조문 검색, 검색 없음, PDF 출처·페이지 표시 |
 | `tests/test_regulation_display.py` | 법령 원문 표시 형식(목록 번호·삭제 표시 보존) 회귀 |
 | `tests/test_payment_procedure.py` | 지급등의 절차 판정(제4-2/4-3조, 제10-9/10-11조) - 지정은행 상태별 차단/허용, 누계 한도 |
+| `tests/test_fx_rate.py` | 한국은행 ECOS 미화 환산 - 통화 표기 정규화, 100단위 통화, 캐시, 오류 시 인증키 노출 방지 |
 | `tests/test_swift.py` | 정상/제재 은행, 8자리/11자리 BIC, 미등록 SWIFT |
 | `tests/test_integration_flow.py` | OCR→확정→분석→사유코드→RAG→SWIFT 전체 흐름 |
 
@@ -643,6 +686,7 @@ services/
   llm/                      # LLM Service (Mock / Ollama)
   reason_code/              # 사유코드 Vector Search 및 법령 원문 기반 필요서류 추출
   payment_procedure.py      # 지급등의 절차 판정 (외국환거래규정 제4-2/4-3조, 제10-9/10-11조)
+  fx_rate.py                # 한국은행 ECOS 매매기준율로 미화 환산 (④ 무증빙 한도 판정용)
   swift/                    # SWIFT SQL 조회
   system_lookup/            # Mock System Lookup (금융결제원/Core DB/신용정보원 가정)
   designated_purpose_codes.py  # 기존지정목적 3자리 코드 체계 (대분류/중분류/소분류, 시연용 임의 정의)
@@ -698,7 +742,7 @@ tests/                      # pytest
   SWIFT 조회 결과가 제재 데이터 등재 은행이거나 필요서류 체크가 남아있으면,
   "위 사항을 확인했으며..." 체크박스를 직접 눌러야만 버튼이 활성화됩니다
   (자동으로 막지는 않고, 은행원이 명시적으로 확인하도록 요구합니다 -
-  섹션 6의 "자동 확정하지 않음" 원칙과 일치). 완료 처리되면 ⑦ 처리
+  "7. 범위 밖"의 "자동 확정하지 않음" 원칙과 일치). 완료 처리되면 ⑦ 처리
   로그에서 확인할 수 있습니다.
 - **SWIFT 재조회 안내**: SWIFT BIC를 조회한 뒤 입력값을 다시 수정하면
   "다시 조회해주세요" 캡션이 뜹니다 - 다만 사이드바 자유 이동 원칙과
@@ -772,6 +816,10 @@ tests/                      # pytest
   뜨며, 체크박스는 흐리게 비활성화됩니다. 이때 ⑥ 요약의 필요서류는
   "무증빙 - 증빙서류 불필요"로 표시되고 미체크 항목으로 잡지 않습니다.
   무증빙이라도 판정이 '불가'면 목록은 그대로 두고 위 확인 체크를 요구합니다.
+- **④ 미화 환산**: 무증빙이고 송금 통화가 USD가 아니면 판정 위에 환산
+  결과("EUR 10,000 → USD 11,500", 적용 환율, 한국은행 ECOS 기준일)를
+  보여줍니다. 자동 환산이 안 되면 사유를 보여주고, 'USD 환산액 직접 입력'
+  칸에 값을 넣으면 그 값으로 다시 판정합니다.
 - **⑤ SWIFT 조회**: 제재 데이터 등재 은행이거나 처리 안내사항이 있는
   은행이면 조회 결과 아래 확인 체크를 해야 '다음'이 켜집니다. 다시
   조회하면 체크가 풀립니다.
@@ -803,7 +851,18 @@ tests/                      # pytest
 - 법령 원문에서 필요서류 근거를 찾지 못해도 사유코드 CSV의 예시 정답으로
   대체하지 않으므로 체크리스트가 비어 있을 수 있습니다. 공식 서식의 첨부서류도
   법령 API에서 내려받은 HWPX/PDF가 정상적으로 검증·추출된 경우에만 반영됩니다.
-- Vision 기반 OCR(`OCR_MODE=vision`/`qwen_cloud`)은 PDF를 지원하지만
+- **테스트 3건이 실패합니다**(128건 중 125건 통과). 모두 필요서류 추출과
+  관련 있습니다.
+  - `test_integration_flow.py::test_end_to_end_real_estate_scenario`
+  - `test_reason_code.py::test_required_documents_result_from_reason_code`
+  - `test_reason_code.py::test_parenthesized_real_estate_form_name_is_extracted`
+
+  앞의 두 건은 Mock 샘플 규정이 "부동산 매매계약서, … 서류 등을 제출"처럼
+  쉼표로 나열하는 문장인데, 현재 추출 규칙이 이 형태를 읽지 못해 빈 목록이
+  나오기 때문입니다. 그래서 **Mock 모드에서는 해외부동산 시나리오의 필요서류
+  목록이 비어** 보입니다. 마지막 한 건은 국가법령정보 API로 받은 공식 서식
+  첨부목록이 있어야 통과하므로, 법령 API 캐시가 있는 환경에서만 통과합니다.
+- Vision 기반 OCR(`OCR_MODE=vision`/`qwen_cloud`/`claude`)은 PDF를 지원하지만
   **첫 페이지만 인식에 사용합니다**(`pypdfium2`로 첫 페이지를 이미지로
   변환 후 처리).
   여러 페이지가 있으면 2페이지 이후 내용은 반영되지 않으며, 이 경우 OCR
@@ -822,14 +881,14 @@ tests/                      # pytest
   스키마 값(`INDIVIDUAL`/`CORPORATE`/`RESIDENT`/`NON_RESIDENT`/
   `FOREIGN_RESIDENT`)과 정확히 일치하지 않는 값(한글, 오탈자 등)으로
   반환하거나, `remittance_amount`에 쉼표·통화 기호가 섞여 있어도 OCR
-  전체가 실패하지 않는다. 억지로 추측해 매핑하지 않고 해당 필드만 비운
+  전체가 실패하지 않습니다. 억지로 추측해 매핑하지 않고 해당 필드만 비운
   채 경고를 남기므로(쉼표/통화 기호는 정리해서 파싱), ② 화면에서
-  은행원이 직접 확인/입력하면 된다(프롬프트 md 41.53 참고). `customer_type`/
+  은행원이 직접 확인/입력하면 됩니다(프롬프트 md 41.53 참고). `customer_type`/
   `residence_status`는 `CustomerProfile` 스키마에 `INDIVIDUAL`/`RESIDENT`
   기본값이 있었던 탓에 한때 인식 실패 시에도 "OCR이 그렇게 인식했다"는
   것처럼 조용히 기본값이 채워졌었는데(⑦ 처리 로그의 OCR 수정 내역을
   오염시킴), 이제는 기본값 없이 미인식이면 그대로 빈 값(`None`)으로
-  남는다(프롬프트 md 41.56 참고).
+  남습니다(프롬프트 md 41.56 참고).
 - **`qwen_cloud` 모드는 `QWEN_OCR_MODEL`로 어떤 모델을 고르느냐에 따라
   인식 품질이 크게 갈립니다.** 실제 손글씨 신청서 샘플로 비교한 결과
   기본값(`qwen-vl-max`)과 `qwen-vl-plus`는 대부분 필드를 정확히

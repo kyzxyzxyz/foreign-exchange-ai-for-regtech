@@ -141,7 +141,10 @@ def evaluate_payment_procedure(
             requires_documents=False,
             counts_toward_cumulative=False,
             projected_cumulative_usd=None,
-            message="송금액이 확인되지 않아 무증빙 한도를 판정할 수 없습니다. ②단계에서 금액을 먼저 확인하세요.",
+            message=(
+                "송금액의 미화(USD) 환산액을 확인할 수 없어 무증빙 한도를 판정할 수 없습니다. "
+                "송금액을 확인하거나 USD 환산액을 직접 입력하세요."
+            ),
             citation="외국환거래규정 제4-3조제1항",
             citation_articles=("제4-3조",),
         )

@@ -17,6 +17,7 @@ from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever, build_required_document_query
+from services.fx_rate import convert_to_usd
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
@@ -209,14 +210,31 @@ def render() -> None:
                 is_capital = reason_code.category == "자본거래"
                 bank_status_pp = getattr(system_lookup, "designated_bank_status", "NONE") if system_lookup else "NONE"
                 accumulated_usd = system_lookup.annual_accumulated_usd if system_lookup else Decimal("0")
-                amount_usd = transaction.remittance_amount if transaction else None
-                currency = (transaction.remittance_currency or "").strip().upper() if transaction else ""
-
-                if currency and currency not in ("USD", "달러", "US DOLLAR"):
-                    st.caption(
-                        f"※ 송금 통화가 '{transaction.remittance_currency}'로 확인되나, "
-                        "이 프로토타입은 환전 기능이 없어 금액을 그대로 USD로 간주해 판정합니다(참고용)."
+                amount_usd = None
+                if transaction is not None and not is_documented:
+                    # 무증빙 한도는 미화 기준이라 USD가 아니면 한국은행 ECOS
+                    # 매매기준율로 환산한다. 실패하면 은행원이 직접 입력한다.
+                    conversion, fx_error = convert_to_usd(
+                        transaction.remittance_currency, transaction.remittance_amount
                     )
+                    if conversion is not None:
+                        amount_usd = conversion.amount_usd
+                        if conversion.currency != "USD":
+                            st.caption(
+                                f"※ {conversion.currency} {conversion.amount:,.2f} → USD {conversion.amount_usd:,.2f} "
+                                f"({conversion.source}, {conversion.rate_date} 기준, 참고용)"
+                            )
+                    else:
+                        st.warning(f"미화 자동 환산 실패: {fx_error}")
+                    manual_usd = st.number_input(
+                        "USD 환산액 직접 입력 (0이면 자동 환산액 사용)",
+                        min_value=0.0,
+                        step=100.0,
+                        value=0.0,
+                        key="payment_procedure_manual_usd",
+                    )
+                    if manual_usd > 0:
+                        amount_usd = Decimal(str(manual_usd))
 
                 result = evaluate_payment_procedure(
                     designated_bank_status=bank_status_pp,
