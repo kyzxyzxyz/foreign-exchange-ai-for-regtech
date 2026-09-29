@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # (compatible-mode) 엔드포인트를 그대로 쓴다.
     qwen_ocr_api_key: str | None = None
     qwen_ocr_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    # 실제 손글씨 신청서 샘플 3장으로 비교 검증한 결과(README "OCR 모드" 참고),
+    # 실제 손글씨 신청서 샘플 3장으로 비교 검증한 결과(프롬프트 md 8절·41.57 참고),
     # qwen2.5-omni-7b(실시간 멀티모달 대화/음성용으로 튜닝된 모델)는 인쇄된
     # 영문(은행명/SWIFT)은 잘 읽지만 손글씨 필드(이름/주민번호/계좌번호/통화)에서
     # customer_type을 매번 CORPORATE로 잘못 찍거나, 빈 칸이면 옆 라벨 문구를
