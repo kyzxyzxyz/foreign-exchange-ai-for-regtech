@@ -1,4 +1,4 @@
-import {api} from "./api.js";
+import {api, setActiveSignal} from "./api.js";
 import "./admin.js";
 
 const STEPS = [
@@ -17,7 +17,22 @@ const esc=value=>String(value??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;
 const money=value=>value==null||value===""?"-":new Intl.NumberFormat("ko-KR",{maximumFractionDigits:2}).format(Number(value));
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove("show"),3500)}
 function loading(on,text="처리 중입니다."){ $("#loading").hidden=!on; $("#loadingText").textContent=text; }
-async function task(text,fn){loading(true,text);try{return await fn()}catch(e){toast(e.message);throw e}finally{loading(false)}}
+// 서버 응답을 기다리는 동안 로딩 창을 띄운다. 로딩 창의 '취소' 버튼이나 제한 시간(3분)으로
+// 진행 중인 요청을 끊을 수 있다. 끊긴 작업은 다음 단계로 넘어가지 않으니 다시 시도하면 된다.
+// (Render 서버가 잠들었다 깨는 데 약 1분, Claude OCR이 최대 2분 걸려 제한 시간은 넉넉히 둔다.)
+const TASK_TIMEOUT_MS=3*60*1000;
+let currentTask=null;
+async function task(text,fn){
+  const controller=new AbortController();currentTask=controller;
+  const timer=setTimeout(()=>controller.abort(new Error("응답이 3분 넘게 없어 요청을 중단했습니다. 잠시 뒤 다시 시도하세요.")),TASK_TIMEOUT_MS);
+  setActiveSignal(controller.signal);loading(true,text);
+  try{return await fn()}
+  catch(e){const error=controller.signal.aborted?(controller.signal.reason instanceof Error?controller.signal.reason:new Error("요청을 취소했습니다.")):e;toast(error.message);error.handled=true;throw error}
+  finally{clearTimeout(timer);if(currentTask===controller){currentTask=null;setActiveSignal(null)}loading(false)}
+}
+// task가 이미 토스트로 알린 오류는 버튼 핸들러까지 올라가도 콘솔에 "처리되지 않은 오류"로 남기지 않는다.
+window.addEventListener("unhandledrejection",event=>{if(event.reason?.handled)event.preventDefault()});
+$("#loadingCancel").onclick=()=>currentTask?.abort(new Error("요청을 취소했습니다. 다시 시도할 수 있습니다."));
 
 function renderNav(){
   const nav=$("#stepNav");nav.innerHTML="";
@@ -94,7 +109,7 @@ $("#confirmForm").onsubmit=async e=>{e.preventDefault();if(!e.currentTarget.repo
 
 $("#analyzeBtn").onclick=async()=>{state.reason=null;state.candidates=[];$("#reasonCandidates").innerHTML="";resetReasonGate();const analysis=await task("AI가 거래 문맥을 분석하는 중입니다.",()=>api.analyze({customer_profile:state.customer||{},transaction_request:state.transaction||{}}));state.analysis=analysis;state.candidates=await task("사유코드 후보를 검색하는 중입니다.",()=>api.recommendReason({query_text:`${analysis.normalized_purpose} ${state.transaction?.raw_transaction_purpose||""}`}));renderAnalysis()};
 function renderAnalysis(){$("#analysisResult").innerHTML=`<div class="metrics"><div class="metric"><small>거래 유형</small><strong>${esc(state.analysis.transaction_category)}</strong></div><div class="metric"><small>거래 행위</small><strong>${esc(state.analysis.transaction_action)}</strong></div><div class="metric"><small>거래 성격</small><strong>${esc(state.analysis.transaction_nature)}</strong></div><div class="metric"><small>정규화 목적</small><strong>${esc(state.analysis.normalized_purpose)}</strong></div></div>`;$("#reasonCandidates").innerHTML=state.candidates.length?state.candidates.map((c,i)=>`<label class="candidate"><input type="radio" name="reasonCandidate" value="${i}"><span><strong>${esc(c.reason_code.code)} · ${esc(c.reason_code.name)}</strong><small>${esc(c.reason_code.category)} · 유사도 참고값 ${Math.round(c.score*100)}% · ${esc(c.matched_keywords.join(", ")||"키워드 직접 일치 없음")}</small></span></label>`).join(""):`<div class="warning">일치하는 사유코드 후보가 없습니다.</div>`;$("#reasonCandidates").onchange=()=>{$("#confirmReason").disabled=false;$("#reasonHint").hidden=true}}
-$("#confirmReason").onclick=async()=>{const radio=$("input[name=reasonCandidate]:checked");if(!radio)return;const reason=state.candidates[Number(radio.value)].reason_code;if(state.transactionId)await api.confirmReason(state.transactionId,reason.code);state.reason=reason;procedureSeq++;Object.assign(state,{regulations:[],documents:[],procedure:null});clearRegulationViews();advance(4)};
+$("#confirmReason").onclick=async()=>{const radio=$("input[name=reasonCandidate]:checked");if(!radio)return;const reason=state.candidates[Number(radio.value)].reason_code;if(state.transactionId)await task("확인한 사유코드를 저장하는 중입니다.",()=>api.confirmReason(state.transactionId,reason.code));state.reason=reason;procedureSeq++;Object.assign(state,{regulations:[],documents:[],procedure:null});clearRegulationViews();advance(4)};
 
 async function loadRegulation(){if(!state.reason){$("#documentsList").innerHTML='<p class="empty">사유코드를 확인하면 필요서류가 표시됩니다.</p>';$("#regulationsList").innerHTML='<p class="empty">사유코드를 확인하면 필요서류 법적 근거가 표시됩니다.</p>';return}if(!state.regulations.length){try{const result=await task("필요서류 법적 근거를 검색하는 중입니다.",()=>api.regulation({reason_code:state.reason,analysis:state.analysis,transaction_request:state.transaction}));state.regulations=result.matches;state.documents=result.required_documents.items;renderRegulations();await evaluateProcedure()}catch{}}else renderRegulations()}
 function renderRegulations(){$("#lookupPanel").innerHTML=state.lookup?`<div class="metrics"><div class="metric"><small>등록 고객</small><strong>${state.lookup.is_registered_customer?"등록":"미등록/신규"}</strong></div><div class="metric"><small>연간 누계액(USD)</small><strong>${money(state.lookup.annual_accumulated_usd)}</strong></div><div class="metric"><small>거래외국환은행</small><strong>${LABELS[state.lookup.designated_bank_status]||"-"}</strong></div><div class="metric"><small>체납 여부</small><strong>${state.lookup.is_delinquent_borrower?"확인 필요":"없음"}</strong></div></div>`:"";$("#documentsList").innerHTML=state.documents.map((d,i)=>`<label class="doc-item${d.fromProcedure?" doc-required":""}"><input type="checkbox" data-doc="${i}" ${d.checked?"checked":""}><span class="doc-item-text">${esc(d.name)}</span></label>`).join("")||'<p class="empty">필요서류 정보가 없습니다.</p>';$("#regulationsList").innerHTML=state.regulations.map(m=>`<details class="law-item"><summary>${esc(m.law_name)} ${esc(m.article||"")} ${m.is_sample?'<span class="badge">샘플</span>':""}</summary><div class="law-body"><p>${esc(m.content)}</p><p class="law-source">출처: ${esc(m.file_name)}${m.page_number?`, p.${m.page_number}`:""} · 유사도 참고값 ${Math.round(m.score*100)}%</p></div></details>`).join("")||'<div class="warning">관련 법령을 찾지 못했습니다. 최신 원문을 직접 확인하세요.</div>';$$('[data-doc]').forEach(x=>x.onchange=()=>{state.documents[Number(x.dataset.doc)].checked=x.checked;updateDocsGate()});updateDocsGate()}
@@ -144,7 +159,7 @@ async function evaluateProcedure(){if(!state.reason)return;const seq=++procedure
 function syncProcedureDocuments(names){const prev=new Map(state.documents.filter(d=>d.fromProcedure).map(d=>[d.name,d.checked]));const base=state.documents.filter(d=>!d.fromProcedure),extra=names.map(name=>({name,checked:prev.get(name)||false,fromProcedure:true}));
   // '(요구 시)' 조건부 서류는 선택 사항이라 판정이 붙인 필수 서류보다도 뒤, 맨 끝에 둔다.
   state.documents=[...base.filter(d=>!d.is_conditional),...extra,...base.filter(d=>d.is_conditional)];renderRegulations()}
-$("#documentsNext").onclick=async()=>{const checked=Object.fromEntries(state.documents.map(x=>[x.name,x.checked]));if(state.transactionId)await api.documents(state.transactionId,checked);$("#swiftInput").value=state.transaction?.recipient_info?.swift_bic||"";$("#swiftStale").hidden=!(state.swift&&$("#swiftInput").value.trim().toUpperCase()!==state.swiftQueried);updateSwiftGate();advance(5)};
+$("#documentsNext").onclick=async()=>{const checked=Object.fromEntries(state.documents.map(x=>[x.name,x.checked]));if(state.transactionId)await task("필요서류 확인 내역을 저장하는 중입니다.",()=>api.documents(state.transactionId,checked));$("#swiftInput").value=state.transaction?.recipient_info?.swift_bic||"";$("#swiftStale").hidden=!(state.swift&&$("#swiftInput").value.trim().toUpperCase()!==state.swiftQueried);updateSwiftGate();advance(5)};
 
 $("#swiftInput").oninput=e=>{$("#swiftStale").hidden=!(state.swift&&e.target.value.trim().toUpperCase()!==state.swiftQueried);updateSwiftGate()};
 $("#swiftForm").onsubmit=async e=>{e.preventDefault();const code=$("#swiftInput").value.trim().toUpperCase();if(!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(code)){toast("SWIFT BIC는 8자리 또는 11자리 형식이어야 합니다.");return}state.swift=await task("SWIFT·제재 데이터를 조회하는 중입니다.",()=>api.swift(code));state.swiftQueried=code;$("#swiftStale").hidden=true;renderSwift()};

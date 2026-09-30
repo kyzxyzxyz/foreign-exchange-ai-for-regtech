@@ -1,8 +1,13 @@
 const jsonHeaders = {"Content-Type": "application/json"};
 const apiBase = String(window.FIXAR_API_BASE || "").replace(/\/$/, "");
 
+// 화면의 로딩 창에서 '취소'를 누르거나 시간이 너무 오래 걸리면 진행 중인 요청을 끊을 수
+// 있도록, 지금 진행 중인 작업의 AbortSignal을 모든 요청에 붙인다(app.js의 task 참고).
+let activeSignal = null;
+export function setActiveSignal(signal) { activeSignal = signal; }
+
 async function request(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, options);
+  const response = await fetch(`${apiBase}${path}`, {...(activeSignal ? {signal: activeSignal} : {}), ...options});
   const type = response.headers.get("content-type") || "";
   const body = type.includes("application/json") ? await response.json() : await response.text();
   if (!response.ok) {
