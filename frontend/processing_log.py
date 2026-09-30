@@ -16,6 +16,7 @@ from database.models import TransactionRequest as TransactionORM
 from database.models import TransactionStatus
 from frontend import theme
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
+from utils.kst import format_kst
 
 _COLUMNS = [
     "처리일시", "고객명", "고객유형", "거주자구분", "통화", "금액",
@@ -25,6 +26,14 @@ _COLUMNS = [
 # 검색창 하나로 표에 보이는 모든 컬럼을 훑는다 - 처리일시(예: "2026-08-26"
 # 로 특정 날짜 찾기)도 검색되는 게 자연스럽다.
 _SEARCHABLE_COLUMNS = _COLUMNS
+
+
+def _format_amount(amount) -> str:
+    """배포 화면처럼 소수점은 있는 만큼(최대 둘째 자리)만 보여준다(30,000.5)."""
+
+    if amount is None:
+        return "-"
+    return f"{amount:,.2f}".rstrip("0").rstrip(".")
 
 
 def _load_completed_transactions() -> list[dict]:
@@ -49,12 +58,12 @@ def _load_completed_transactions() -> list[dict]:
             records.append(
                 {
                     "id": row.id,
-                    "처리일시": row.updated_at.strftime("%Y-%m-%d %H:%M") if row.updated_at else "-",
+                    "처리일시": format_kst(row.updated_at),
                     "고객명": (customer.name_ko or customer.name_eng or "-") if customer else "-",
                     "고객유형": label(CUSTOMER_TYPE_LABELS, customer.customer_type) if customer else "-",
                     "거주자구분": label(RESIDENCE_STATUS_LABELS, customer.residence_status) if customer else "-",
                     "통화": row.remittance_currency or "-",
-                    "금액": f"{row.remittance_amount:,.0f}" if row.remittance_amount is not None else "-",
+                    "금액": _format_amount(row.remittance_amount),
                     "수취인": row.recipient_name or "-",
                     "수취은행": row.beneficiary_bank_name or "-",
                     "SWIFT BIC": row.swift_bic or "-",
