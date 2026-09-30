@@ -101,14 +101,17 @@ def render() -> None:
         )
 
         sanction_flag = isinstance(swift_result, SwiftLookupResult) and swift_result.is_sanctioned
+        swift_not_queried = swift_result is None
         docs_incomplete = bool(required and required.items and not all(item.checked for item in required.items))
-        needs_ack = sanction_flag or docs_incomplete
+        needs_ack = sanction_flag or swift_not_queried or docs_incomplete
 
         ack = True
         if needs_ack:
             unresolved = []
             if sanction_flag:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
+            if swift_not_queried:
+                unresolved.append("**SWIFT 조회**를 하지 않았습니다.")
             if docs_incomplete:
                 unresolved.append("**필요서류 체크리스트**가 모두 확인되지 않았습니다.")
             st.warning("⚠️ 확인이 필요한 항목이 있습니다.\n\n" + "\n\n".join(f"- {w}" for w in unresolved))
