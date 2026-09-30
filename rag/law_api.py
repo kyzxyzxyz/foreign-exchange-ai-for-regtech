@@ -45,14 +45,21 @@ TARGET_REGULATIONS: tuple[tuple[str, str, str], ...] = (
 
 # 6: 별지 서식이 HWP(5.0 바이너리)로 내려와 서식 본문이 전부 비어 있던 snapshot을
 #    버리고 다시 동기화한다.
-_CACHE_VERSION = 6
+# 7: 짝이 안 맞는 개정 표시 때문에 조문이 잘리거나 사라지던 snapshot, 장 제목이
+#    조문으로 섞인 snapshot을 버린다.
+_CACHE_VERSION = 7
 _HWP_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _HWPTAG_PARA_TEXT = 67
 # HWP 문단 텍스트의 제어문자 중 8글자(16바이트)를 차지하는 인라인/확장 제어문자.
 # 나머지 제어문자(0, 10, 13, 24~31)는 1글자다.
 _HWP_WIDE_CONTROLS = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23})
 _HWP_PRIVATE_USE_RE = re.compile("[-\U000f0000-\U0010ffff]")
-_TAG_RE = re.compile(r"<[^>]+>")
+# HTML 태그(<p>, </td> 등)와 한 줄짜리 개정 표시(<개정 2020. 1. 1.>)만 지운다. 예전에는
+# "<[^>]+>"라서, 원문의 짝이 안 맞는 개정 표시("<… 개정〉") 뒤로 다음 ">"까지 최대
+# 수백 자를 지워 외국환거래규정 제7-29조·제9-43조가 통째로 사라졌다.
+_TAG_RE = re.compile(r"<(?:[/!?A-Za-z][^<>]*|[^<>\n]{1,120})>")
+# 여는 괄호는 "<", 닫는 괄호는 전각 "〉"인 개정 표시(원문 오기)를 짝이 맞게 고친다.
+_MISMATCHED_MARK_RE = re.compile(r"<([^<>〈〉\n]{1,120})〉")
 _DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*/?\s*>", re.IGNORECASE)
 _SCRIPT_STYLE_RE = re.compile(
     r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>", re.IGNORECASE | re.DOTALL
@@ -127,6 +134,7 @@ def _clean_text(value: Any) -> str:
     # 행정규칙 원문은 삭제된 항·호를 ``<삭제>`` 또는 ``<삭 제>``로 표시한다.
     # 이를 일반 HTML tag 제거보다 먼저 보존하지 않으면 번호만 남아 실제로 빈
     # 항목처럼 보이고, 뒤의 유효한 항·호가 앞 목록에 붙는 문제가 생긴다.
+    text = _MISMATCHED_MARK_RE.sub(r"<\1>", text)
     text = _DELETED_MARKER_RE.sub("삭제", text)
     text = _SCRIPT_STYLE_RE.sub("", text)
     text = _BR_RE.sub("\n", text)
@@ -476,6 +484,9 @@ def parse_law_articles(
             units.extend(value for value in _as_list(item["조문단위"]) if isinstance(value, dict))
     if not units:
         units = [item for item in _walk_dicts(payload) if "조문번호" in item]
+    # API는 "제1장 총칙" 같은 장·절 제목도 조문번호가 붙은 단위(조문여부="전문")로
+    # 준다. 조문으로 저장하면 같은 번호의 빈 조문이 하나 더 생긴다.
+    units = [unit for unit in units if _first_scalar(unit, "조문여부") != "전문"]
 
     rendered = [_render_law_article(unit) for unit in units]
     rendered = [value for value in rendered if value[2]]
