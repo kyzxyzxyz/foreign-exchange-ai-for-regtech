@@ -102,8 +102,16 @@ def render() -> None:
 
         sanction_flag = isinstance(swift_result, SwiftLookupResult) and swift_result.is_sanctioned
         swift_not_queried = swift_result is None
-        docs_incomplete = bool(required and required.items and not all(item.checked for item in required.items))
-        needs_ack = sanction_flag or swift_not_queried or docs_incomplete
+        # ④에서 무증빙을 골랐으면 필요서류는 참고용이고, '(요구 시)' 조건부 서류는
+        # 체크하지 않아도 된다 - ④의 다음 버튼 조건과 같게 판단한다.
+        docs_required = st.session_state.get("payment_is_documented", True)
+        docs_incomplete = bool(
+            docs_required
+            and required
+            and any(not item.checked and not item.is_conditional for item in required.items)
+        )
+        reason_missing = reason_code is None
+        needs_ack = sanction_flag or swift_not_queried or docs_incomplete or reason_missing
 
         ack = True
         if needs_ack:
@@ -112,6 +120,8 @@ def render() -> None:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
             if swift_not_queried:
                 unresolved.append("**SWIFT 조회**를 하지 않았습니다.")
+            if reason_missing:
+                unresolved.append("**사유코드**를 확인하지 않았습니다.")
             if docs_incomplete:
                 unresolved.append("**필요서류 체크리스트**가 모두 확인되지 않았습니다.")
             st.warning("⚠️ 확인이 필요한 항목이 있습니다.\n\n" + "\n\n".join(f"- {w}" for w in unresolved))
@@ -131,11 +141,11 @@ def render() -> None:
             complete_clicked = st.button(
                 "✅ 처리 완료",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 disabled=no_confirmed_transaction or (needs_ack and not ack),
             )
         with c_reset:
-            reset_clicked = st.button("🔄 새 거래 시작", use_container_width=True)
+            reset_clicked = st.button("🔄 새 거래 시작", width="stretch")
 
     if complete_clicked:
         saved = False

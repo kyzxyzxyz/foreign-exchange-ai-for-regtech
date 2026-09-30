@@ -151,6 +151,7 @@ def _init_state() -> None:
         "payment_procedure_citations_for_articles": None,
         "required_documents": None,
         "required_documents_for_code": None,
+        "payment_is_documented": True,
         "swift_result": None,
         "swift_queried_code": None,
         "db_customer_id": None,

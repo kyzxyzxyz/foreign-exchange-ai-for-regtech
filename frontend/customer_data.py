@@ -162,7 +162,7 @@ def render() -> None:
             )
         else:
             st.dataframe(
-                filtered, use_container_width=True, hide_index=True
+                filtered, width="stretch", hide_index=True
             )
 
         st.caption("※ 식별번호·계좌번호는 일부만 표시됩니다(마스킹).")

@@ -8,6 +8,7 @@ RAG 검색 결과는 은행원의 업무 참고 정보이며 법률적 최종 �
 from __future__ import annotations
 
 from decimal import Decimal
+import hashlib
 import re
 
 import streamlit as st
@@ -50,7 +51,7 @@ def _format_law_text_for_display(value: str) -> str:
 @st.cache_resource(show_spinner="법령 검색 엔진을 준비하는 중입니다...")
 def _get_rag_retriever() -> RagRetriever:
     """RagRetriever(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
-    한 번만 만들어 재사용한다 - ui/transaction_analysis.py의
+    한 번만 만들어 재사용한다 - frontend/transaction_analysis.py의
     _get_reason_code_mapper()와 동일한 이유."""
 
     return RagRetriever()
@@ -331,8 +332,15 @@ def render() -> None:
                 required = st.session_state.required_documents
                 st.caption(required.source_note or "")
 
+                # 체크박스 상태는 key로 세션에 남는다. 거래·사유코드·검색 조건이 바뀌면
+                # 이전 체크가 그대로 보이지 않도록 key에 그 조합을 넣는다.
+                doc_key_prefix = hashlib.sha1(
+                    f"{st.session_state.db_transaction_id}|{rag_cache_key}".encode("utf-8")
+                ).hexdigest()[:12]
                 for item in required.items:
-                    checked = st.checkbox(item.name, value=item.checked, key=f"doc_{item.name}")
+                    checked = st.checkbox(
+                        item.name, value=item.checked, key=f"doc_{doc_key_prefix}_{item.name}"
+                    )
                     updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
 
@@ -346,11 +354,13 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 관련 법령 검색 결과가 여기에 표시됩니다.")
             else:
-                if st.session_state.get("regulation_embedding_backend") == "hash":
+                if (
+                    get_settings().llm_mode == "live"
+                    and st.session_state.get("regulation_embedding_backend") == "hash"
+                ):
                     st.caption(
-                        "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
-                        "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
-                        "정확도는 낮을 수 있습니다."
+                        "⚠️ 임베딩 서버(Ollama·Cloudflare)에 연결하지 못해 경량 해시 임베딩으로 "
+                        "검색했습니다 - 이 검색 결과의 정확도는 낮을 수 있습니다."
                     )
                 # 상단 expander는 송금 처리 판정 조문을 별도로 보여준다. 이 영역에는
                 # 실제 필요서류 항목의 source_article로 채택된 조문만 표시해 두 근거가
@@ -406,6 +416,9 @@ def render() -> None:
             )
 
     if next_clicked:
+        # ⑥ 요약 화면이 무증빙 선택 여부를 알 수 있게 남긴다(라디오 위젯 값은
+        # 화면을 벗어나면 지워진다).
+        st.session_state.payment_is_documented = is_documented
         if required is not None:
             st.session_state.required_documents = required
             if st.session_state.db_transaction_id:

@@ -404,7 +404,7 @@ def render_sidebar(
                 else:
                     btn_label = f"{num}. {label}"
                 if st.button(
-                    btn_label, key=f"fx_navbtn_{num}", use_container_width=True, disabled=(num == current_step)
+                    btn_label, key=f"fx_navbtn_{num}", width="stretch", disabled=(num == current_step)
                 ):
                     st.session_state.step = num
                     st.rerun()
