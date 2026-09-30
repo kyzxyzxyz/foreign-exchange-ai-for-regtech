@@ -354,6 +354,7 @@ def render() -> None:
             st.session_state.swift_result = None
             st.session_state.swift_queried_code = None
             st.session_state.payment_reason_docs_required = True
+            st.session_state.payment_procedure_blocked_message = None
             st.session_state.pop("payment_procedure_forced_reason", None)
 
             st.session_state.step = 3

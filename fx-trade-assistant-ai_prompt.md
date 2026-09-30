@@ -595,10 +595,6 @@ BIC는 "등록되지 않은 SWIFT Code"로 조회됩니다.
 공개 SWIFT/BIC 데이터셋을 병합했던 적이 있지만, 제재 여부가 전부 `false`여서
 러시아 은행도 "정상"으로 조회되는 문제로 제거했습니다(41.9, 41.33).
 
-데이터 오류가 하나 있습니다. `BKTRUS33XXX`는 CHASE BANK로 적혀 있지만 실제로는
-Deutsche Bank Trust Company Americas입니다(`data/swift_sanction_master.csv`, Mock OCR
-시나리오).
-
 실제 운영에서는 은행 Core Banking과 최신 제재 마스터로 교체할 수 있도록 데이터
 접근 계층을 분리합니다. 이 조회만으로 실제 송금 가능 여부를 판단하지 않습니다.
 
@@ -908,8 +904,8 @@ SQLAlchemy로 구현하며, 로컬은 SQLite, 배포는 PostgreSQL을 씁니다.
 | `rag_documents`, `rag_chunks` | RAG 원문·청크 |
 | `purpose_code_master` | 배포판 관리자 화면용 지정목적코드 |
 
-`python -m database.seed`로 CSV 데이터를 적재합니다(이미 있으면 건너뜀,
-`--reset`이면 다시 적재).
+`python -m database.seed`로 CSV 데이터를 적재합니다. 사유코드·등록 고객은 이미 있으면
+건너뛰고, SWIFT 마스터는 CSV 기준으로 값을 맞춥니다. `--reset`이면 모두 지우고 다시 적재합니다.
 
 ---
 
@@ -955,7 +951,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | SWIFT | `test_swift.py` |
 | 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
 
-**현재 상태**: 138건 중 137건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
+**현재 상태**: 139건 중 138건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
 설치된 환경에서만 실행됩니다.
 
 - 해외부동산 필요서류 테스트(`test_end_to_end_real_estate_scenario`,
@@ -1038,7 +1034,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 |---|---|---|
 | 2026-08-25~26 | 41.1~41.41 | 초기 구현, OCR 엔진 선정(PaddleOCR → Vision), FIXAR 명명, 화면 흐름, 고객 마스터, 지급절차 판정 |
 | 2026-08-31~09-07 | 41.42~41.62 | 팀 작업 병합, Netlify+Render 배포, Qwen Cloud OCR, 임베딩 클라우드 폴백, 법령 API |
-| 2026-09-29~30 | 41.63~41.81 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 문서 정리 |
+| 2026-09-29~30 | 41.63~41.82 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 문서 정리 |
 
 ## 41.1 개발 환경과 Windows 원클릭 셋업
 
@@ -1536,3 +1532,14 @@ BIC로 조회해야 "다음"이 켜지게 하고(조회 뒤 입력값을 바꾸�
 '취소' 버튼을 두어 진행 중인 요청을 `AbortController`로 끊고 같은 단계에 남게 했고, 3분 넘게
 응답이 없으면 자동으로 끊습니다. 로딩 창 없이 서버를 기다리던 ③ '사유코드 확인'과 ④ '다음'도
 같은 로딩 창과 취소를 쓰게 했습니다(33절).
+
+## 41.82 재점검 정리
+
+건의 사항을 반영한 뒤 전체를 다시 점검해 고쳤습니다.
+
+- SWIFT 마스터의 `BKTRUS33XXX` 은행명을 실제 은행(Deutsche Bank Trust Company Americas)으로
+  고쳤습니다(Mock OCR 시나리오도 같이). 시딩이 데이터가 있으면 건너뛰어 배포 DB에는 반영되지
+  않으므로, SWIFT 마스터는 CSV 기준으로 값을 맞추도록 바꿨습니다.
+- Streamlit ⑥ 요약도 배포 화면처럼 "지급절차 판정 불가"를 확인 항목으로 잡습니다.
+- 증빙 강제 전환 뒤로 도달하지 않게 된 "취득경위 입증서류만 확인" 분기와 겹친 주석을 정리했습니다.
+

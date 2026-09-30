@@ -290,7 +290,8 @@ BOK_ECOS_API_KEY=발급받은_인증키
 
 로컬은 SQLite(`data/fx_remittance.db`), 배포판은 `DATABASE_URL`의 PostgreSQL을
 씁니다. 테이블은 앱 시작 시 자동으로 만들어지고, 마스터 데이터는 아래 명령으로
-적재합니다(이미 있으면 건너뜀).
+적재합니다. 사유코드·등록 고객은 이미 있으면 건너뛰고, SWIFT 마스터는 CSV 기준으로
+값을 맞춥니다(은행명·제재 여부를 고치면 배포 DB에도 다음 빌드 때 반영).
 
 ```bash
 python -m database.seed            # 최초 1회
@@ -351,12 +352,12 @@ pytest
 | `test_regulation_display.py` | 법령 원문 표시 형식 |
 | `test_payment_procedure.py` | 지급절차 판정(제4-2~4-4조, 제10-9·10-11조, 거주자 구분) |
 | `test_fx_rate.py` | 한국은행 ECOS 미화 환산 |
-| `test_swift.py` | 정상/제재 은행, 8·11자리 BIC |
+| `test_swift.py` | 정상/제재 은행, 8·11자리 BIC, SWIFT 마스터 CSV 동기화 |
 | `test_validation.py` | 금액 파싱, SWIFT BIC 검증 |
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 138건 중 137건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 139건 중 138건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -553,8 +554,7 @@ tests/                      # pytest
 - **OCR이 스키마 밖 값을 돌려주면** 그 필드만 비우고 경고를 남깁니다. 은행원이
   ②에서 직접 입력합니다.
 - **SWIFT 마스터는 31건뿐입니다.** 그 외 BIC는 "등록되지 않은 SWIFT Code"로
-  나옵니다. 제재 조회 흐름 시연용입니다. `BKTRUS33XXX`는 데이터에 CHASE BANK로
-  적혀 있지만 실제로는 Deutsche Bank Trust Company Americas입니다.
+  나옵니다. 제재 조회 흐름 시연용입니다.
 - **업무 API는 인증 없이 호출됩니다.** 8절 "프로토타입의 한계"를 참고하세요.
 - **임베딩 백엔드 확인 결과는 5분간 재사용합니다.** 배포 서버에서는 Ollama 연결
   시도(실패)와 Cloudflare 연결 확인을 5분에 한 번만 하고, 그 사이 실제 임베딩 호출이

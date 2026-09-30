@@ -113,23 +113,18 @@ $("#confirmReason").onclick=async()=>{const radio=$("input[name=reasonCandidate]
 
 async function loadRegulation(){if(!state.reason){$("#documentsList").innerHTML='<p class="empty">사유코드를 확인하면 필요서류가 표시됩니다.</p>';$("#regulationsList").innerHTML='<p class="empty">사유코드를 확인하면 필요서류 법적 근거가 표시됩니다.</p>';return}if(!state.regulations.length){try{const result=await task("필요서류 법적 근거를 검색하는 중입니다.",()=>api.regulation({reason_code:state.reason,analysis:state.analysis,transaction_request:state.transaction}));state.regulations=result.matches;state.documents=result.required_documents.items;renderRegulations();await evaluateProcedure()}catch{}}else renderRegulations()}
 function renderRegulations(){$("#lookupPanel").innerHTML=state.lookup?`<div class="metrics"><div class="metric"><small>등록 고객</small><strong>${state.lookup.is_registered_customer?"등록":"미등록/신규"}</strong></div><div class="metric"><small>연간 누계액(USD)</small><strong>${money(state.lookup.annual_accumulated_usd)}</strong></div><div class="metric"><small>거래외국환은행</small><strong>${LABELS[state.lookup.designated_bank_status]||"-"}</strong></div><div class="metric"><small>체납 여부</small><strong>${state.lookup.is_delinquent_borrower?"확인 필요":"없음"}</strong></div></div>`:"";$("#documentsList").innerHTML=state.documents.map((d,i)=>`<label class="doc-item${d.fromProcedure?" doc-required":""}"><input type="checkbox" data-doc="${i}" ${d.checked?"checked":""}><span class="doc-item-text">${esc(d.name)}</span></label>`).join("")||'<p class="empty">필요서류 정보가 없습니다.</p>';$("#regulationsList").innerHTML=state.regulations.map(m=>`<details class="law-item"><summary>${esc(m.law_name)} ${esc(m.article||"")} ${m.is_sample?'<span class="badge">샘플</span>':""}</summary><div class="law-body"><p>${esc(m.content)}</p><p class="law-source">출처: ${esc(m.file_name)}${m.page_number?`, p.${m.page_number}`:""} · 유사도 참고값 ${Math.round(m.score*100)}%</p></div></details>`).join("")||'<div class="warning">관련 법령을 찾지 못했습니다. 최신 원문을 직접 확인하세요.</div>';$$('[data-doc]').forEach(x=>x.onchange=()=>{state.documents[Number(x.dataset.doc)].checked=x.checked;updateDocsGate()});updateDocsGate()}
-// ④ 다음 버튼: 증빙이면 필요서류를 모두 체크해야 하고, 지급절차 판정이 '선택한 방식으로
+// ④ 다음 버튼: 체크해야 할 필요서류를 모두 체크해야 하고, 지급절차 판정이 '선택한 방식으로
 // 처리 불가'면 판정 결과 확인 체크를 해야 한다(자동으로 막지 않고 은행원이 명시적으로 확인).
-// 무증빙을 골랐고 판정도 '무증빙 처리 가능'(증빙서류 불필요)이면 필요서류 목록은 참고용이다.
-// 사유코드 기준 필요서류가 참고용인지는 지급절차 판정이 정한다(reason_documents_required).
-// 무증빙 처리 가능이거나, 비거주자·외국인거주자가 취득경위 입증서류만 내면 되는 경우다.
-// 판정이 붙인 서류(fromProcedure, 예: 취득경위 입증서류)는 참고용이 되지 않고 항상 체크해야 한다.
+// 사유코드 기준 필요서류가 참고용인지는 판정이 정한다(reason_documents_required, 무증빙 처리
+// 가능이면 참고용). 판정이 붙인 서류(fromProcedure, 예: 취득경위 입증서류)는 항상 체크해야 한다.
 function docsReferenceOnly(){return Boolean(state.procedure)&&!state.procedure.reason_documents_required}
 function mustCheckDocument(d){return d.fromProcedure||!docsReferenceOnly()}
 // '(요구 시)' 조건부 서류는 체크하지 않아도 진행을 막지 않는다(Streamlit과 같음).
 function requiredDocuments(){return state.documents.filter(d=>mustCheckDocument(d)&&!d.is_conditional)}
-const DOCS_MODE_NOTE_DEFAULT=$("#docsModeNote").textContent;
 function updateDocsGate(){
   const referenceOnly=docsReferenceOnly();
-  const procedureDocs=state.documents.some(d=>d.fromProcedure);
-  $("#docsModeNote").hidden=!referenceOnly||!state.documents.some(d=>!d.fromProcedure);
-  $("#docsModeNote").textContent=procedureDocs?"사유코드 기준 필요서류는 참고용입니다. 비거주자·외국인거주자는 아래 취득경위 입증서류만 받아 확인하고 체크하세요.":DOCS_MODE_NOTE_DEFAULT;
-  $("#docsCaption").textContent=referenceOnly?(procedureDocs?"(취득경위 입증서류만 확인)":"(무증빙 - 참고용)"):"(은행원 직접 확인)";
+  $("#docsModeNote").hidden=!referenceOnly||!state.documents.length;
+  $("#docsCaption").textContent=referenceOnly?"(무증빙 - 참고용)":"(은행원 직접 확인)";
   $("#documentsList").classList.toggle("docs-reference",referenceOnly);
   $$("[data-doc]").forEach(x=>x.disabled=!mustCheckDocument(state.documents[Number(x.dataset.doc)]));
   const docsPending=requiredDocuments().some(x=>!x.checked);

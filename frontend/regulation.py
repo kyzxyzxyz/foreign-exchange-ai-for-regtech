@@ -139,13 +139,14 @@ def render() -> None:
 
     # 아래 "필요서류 체크 = 다음 버튼 게이팅" 조건에 쓰인다. 지급 절차
     # 사유코드 기준 필요서류를 체크해야 하는지는 지급절차 판정이 정한다
-    # (reason_documents_required). 무증빙 처리 가능이거나, 비거주자·외국인거주자가
-    # 취득경위 입증서류만 내면 되는 경우에는 참고용이다. 판정 전(사유코드 없음 등)에는
-    # 체크를 요구한다.
+    # (reason_documents_required). 무증빙 처리 가능이면 참고용이다. 판정 전(사유코드 없음
+    # 등)에는 체크를 요구한다.
     reason_docs_required = True
     # 지급절차 판정이 사유코드 필요서류와 별도로 요구하는 서류(예: 비거주자·외국인거주자가
     # 증빙으로 보낼 때의 취득경위 입증서류). 아래 체크리스트 끝에 붙인다.
     procedure_documents: list[str] = []
+    # ⑥ 요약이 배포 화면처럼 "지급절차 판정 불가"를 확인 항목으로 잡도록 남기는 판정 문구.
+    procedure_blocked_message: str | None = None
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
@@ -272,6 +273,7 @@ def render() -> None:
                     st.warning(f"⚠️ {result.notice}")
                 procedure_documents = list(result.additional_documents)
                 reason_docs_required = result.reason_documents_required
+                procedure_blocked_message = None if result.can_proceed_as_selected else result.message
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -336,12 +338,7 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 이 사유코드에 필요한 서류 목록이 여기에 표시됩니다.")
             else:
-                if not reason_docs_required and procedure_documents:
-                    st.caption(
-                        "ℹ️ 사유코드 기준 필요서류는 참고용입니다. 비거주자·외국인거주자는 아래 "
-                        "취득경위 입증서류만 받아 확인하고 체크하세요."
-                    )
-                elif not reason_docs_required:
+                if not reason_docs_required:
                     st.caption(
                         "ℹ️ 위 지급 절차 판정에서 무증빙으로 처리 가능한 거래입니다(제4-3조, "
                         "비거주자·외국인거주자는 제4-4조). 아래 체크는 참고용이며 전부 체크하지 "
@@ -468,6 +465,7 @@ def render() -> None:
         # ⑥ 요약 화면이 ④와 같은 기준으로 판단하도록 사유코드 필요서류가 필수였는지
         # 남긴다(라디오 위젯 값은 화면을 벗어나면 지워진다).
         st.session_state.payment_reason_docs_required = reason_docs_required
+        st.session_state.payment_procedure_blocked_message = procedure_blocked_message
         if required is not None:
             st.session_state.required_documents = required
             if st.session_state.db_transaction_id:

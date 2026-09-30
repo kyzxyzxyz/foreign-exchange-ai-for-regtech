@@ -71,7 +71,11 @@ def seed_reason_codes(reset: bool = False) -> int:
 
 
 def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
-    """SWIFT 마스터 CSV(수기 큐레이션 29건)를 적재한다.
+    """SWIFT 마스터 CSV(수기 큐레이션 31건)를 적재한다.
+
+    이미 데이터가 있으면 건너뛰지 않고 CSV 기준으로 맞춘다 - 은행명·제재 여부 같은 값을
+    고쳤을 때 배포 DB(PostgreSQL, 빌드 때마다 이 함수가 실행됨)에도 반영되게 하기 위해서다.
+    CSV에 있는 코드는 값을 갱신하거나 새로 넣고, CSV에 없는 기존 행은 건드리지 않는다.
 
     한때는 공개 저장소(``swift-bic-codes-allinone``, 2019년 스냅샷 기준
     약 10만여 건)를 함께 적재했지만 제재 스크리닝이 안 된 데이터라 제거했다
@@ -90,27 +94,35 @@ def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
     with get_session() as session:
         if reset:
             session.execute(delete(SwiftSanctionMaster))
+            existing_rows: dict[str, SwiftSanctionMaster] = {}
         else:
-            existing = session.execute(select(SwiftSanctionMaster.id).limit(1)).first()
-            if existing:
-                logger.info("swift_sanction_master 테이블에 이미 데이터가 있어 건너뜁니다.")
-                return 0
+            existing_rows = {
+                row.swift_code: row
+                for row in session.execute(select(SwiftSanctionMaster)).scalars().all()
+            }
 
         count = 0
+        updated = 0
         buffer: list[dict] = []
         with csv_path.open(encoding="utf-8") as f:
             for row in csv.DictReader(f):
-                buffer.append(
-                    {
-                        "swift_code": row["swift_code"].strip(),
-                        "bank_name": row["bank_name"].strip(),
-                        "country_code": row["country_code"].strip(),
-                        "is_sanctioned": _to_bool(row["is_sanctioned"]),
-                        "sanction_reason": row["sanction_reason"].strip() or None,
-                        "estimated_days": row["estimated_days"].strip() or None,
-                        "handling_note": row["handling_note"].strip() or None,
-                    }
-                )
+                values = {
+                    "swift_code": row["swift_code"].strip(),
+                    "bank_name": row["bank_name"].strip(),
+                    "country_code": row["country_code"].strip(),
+                    "is_sanctioned": _to_bool(row["is_sanctioned"]),
+                    "sanction_reason": row["sanction_reason"].strip() or None,
+                    "estimated_days": row["estimated_days"].strip() or None,
+                    "handling_note": row["handling_note"].strip() or None,
+                }
+                current = existing_rows.get(values["swift_code"])
+                if current is not None:
+                    if any(getattr(current, key) != value for key, value in values.items()):
+                        for key, value in values.items():
+                            setattr(current, key, value)
+                        updated += 1
+                    continue
+                buffer.append(values)
                 if len(buffer) >= chunk_size:
                     session.execute(insert(SwiftSanctionMaster), buffer)
                     count += len(buffer)
@@ -119,7 +131,7 @@ def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
                 session.execute(insert(SwiftSanctionMaster), buffer)
                 count += len(buffer)
 
-        logger.info("SWIFT 마스터 %d건 적재 완료", count)
+        logger.info("SWIFT 마스터 %d건 새로 적재, %d건 CSV 기준으로 갱신", count, updated)
         return count
 
 
