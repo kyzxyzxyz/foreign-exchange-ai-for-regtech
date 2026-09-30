@@ -111,11 +111,15 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 세 가지 모드를 `.env`(배포판은 Render 환경변수)로 독립적으로 전환합니다. 섞어 쓸
 수 있습니다(예: OCR은 Mock, LLM은 실제 모델).
 
-| 변수 | 값 | 설명 |
-|---|---|---|
-| `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석, 사유코드·법령 검색에 실제 임베딩 사용 |
-| `OCR_MODE` | `mock` (기본) / `vision` / `claude` | 아래 "OCR 모드" 참고 |
-| `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문을 색인 |
+- **기본값**: 코드와 `.env.example`에 들어 있는 값입니다. 키 없이 바로 실행되도록 모두
+  `mock`입니다.
+- **배포판**: Render 배포 서버에 실제로 설정된 값(`render.yaml`)입니다.
+
+| 변수 | 선택지 | 기본값 | 배포판 | 설명 |
+|---|---|---|---|---|
+| `LLM_MODE` | `mock` / `live` | `mock` | `live` | `live`면 Ollama로 거래 문맥 분석, 사유코드·법령 검색에 실제 임베딩 사용 |
+| `OCR_MODE` | `mock` / `vision` / `claude` | `mock` | `claude` | 아래 "OCR 모드" 참고 |
+| `RAG_MODE` | `mock` / `pdf` / `api` | `mock` | `api` | `api`면 국가법령정보 API의 최신 원문을 색인 |
 
 `BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌
 송금액을 미화로 자동 환산하고, 비워두면 은행원이 USD 환산액을 직접 입력합니다.
@@ -126,11 +130,11 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 
 ### OCR 모드
 
-| 모드 | 방식 | 권장 환경 |
+| 모드 | 방식 | 쓰는 곳 |
 |---|---|---|
-| `mock` | 파일명 키워드로 고정 시나리오 반환 | 설치 없이 시연 |
+| `mock` | 파일명 키워드로 고정 시나리오 반환 | 기본값. 설치 없이 시연 |
 | `vision` | 로컬 Ollama Vision(`qwen2.5vl`) | 로컬 개발. 배포 서버에서는 로컬 Ollama를 띄울 수 없어 동작하지 않음 |
-| `claude` | Anthropic Claude Vision(`claude-opus-4-8`) | **현재 배포 기본값** |
+| `claude` | Anthropic Claude Vision(`claude-opus-4-8`) | **배포판** |
 
 - 모든 모드가 JPG·PNG·PDF를 받습니다. PDF는 첫 페이지만 인식합니다.
 - 프롬프트·JSON 파싱·스키마 정규화는 `services/ocr/_common.py`를 공유하므로
@@ -163,8 +167,8 @@ CLAUDE_OCR_BASE_URL=프록시_주소
 ### Ollama 설정 (LLM_MODE=live / OCR_MODE=vision)
 
 LLM·Vision·임베딩은 접속 정보(`OLLAMA_*` / `OLLAMA_VISION_*` / `OLLAMA_EMBED_*`)가
-서로 독립입니다. Ollama Cloud는 Vision·임베딩 모델을 제공하지 않아 기본값은 **LLM은
-Ollama Cloud, Vision·임베딩은 로컬 Ollama**입니다.
+서로 독립입니다. Ollama Cloud는 Vision·임베딩 모델을 제공하지 않아 접속 주소의 기본값은
+**LLM은 Ollama Cloud, Vision·임베딩은 로컬 Ollama**입니다.
 
 | 용도 | 기본 모델 | 기본 접속 | 비고 |
 |---|---|---|---|
@@ -182,8 +186,8 @@ Ollama Cloud, Vision·임베딩은 로컬 Ollama**입니다.
 `LLM_MODE=live`일 때 `services/embedding_client.py`가 연결에 성공한 첫 백엔드를
 씁니다.
 
-1. **로컬 Ollama** `bge-m3` - 로컬 개발 기본값
-2. **Cloudflare Workers AI** `@cf/baai/bge-m3` - 배포판 기본값. 로컬과 같은
+1. **로컬 Ollama** `bge-m3` - 로컬 개발에서 사용
+2. **Cloudflare Workers AI** `@cf/baai/bge-m3` - 배포판에서 사용. 로컬과 같은
    모델입니다. `CLOUDFLARE_EMBED_ACCOUNT_ID`와 Workers AI 권한이 있는
    `CLOUDFLARE_EMBED_API_TOKEN`을 넣습니다
    ([API Tokens](https://dash.cloudflare.com/profile/api-tokens)).

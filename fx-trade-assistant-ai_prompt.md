@@ -67,11 +67,13 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
 세 가지 모드를 `.env`(배포판은 Render 환경변수)로 독립적으로 전환합니다.
 모두 `mock`이면 API 키나 외부 서비스 없이 전체 흐름을 시연할 수 있습니다.
 
-| 변수 | 값 | 설명 |
-|---|---|---|
-| `LLM_MODE` | `mock` / `live` | `live`면 Ollama(로컬 또는 Cloud)로 거래 문맥 분석 |
-| `OCR_MODE` | `mock` / `vision` / `claude` | 8절 참고 |
-| `RAG_MODE` | `mock` / `pdf` / `api` | 15절 참고 |
+| 변수 | 선택지 | 기본값 | 배포판 | 설명 |
+|---|---|---|---|---|
+| `LLM_MODE` | `mock` / `live` | `mock` | `live` | `live`면 Ollama(로컬 또는 Cloud)로 거래 문맥 분석 |
+| `OCR_MODE` | `mock` / `vision` / `claude` | `mock` | `claude` | 8절 참고 |
+| `RAG_MODE` | `mock` / `pdf` / `api` | `mock` | `api` | 15절 참고 |
+
+기본값은 코드와 `.env.example`의 값이고, 배포판은 Render 서버에 설정된 값(`render.yaml`)입니다.
 
 `BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌 송금액을
 한국은행 ECOS 매매기준율로 미화 환산합니다(29절).
@@ -268,7 +270,7 @@ services/ocr/
 |---|---|---|
 | `mock` | 키 없이 시연 | 파일명 키워드별 시나리오(36절) |
 | `vision` | 로컬 개발 | 로컬 Ollama 필요. 배포 서버에서는 실행할 수 없음 |
-| `claude` | **현재 배포 기본값** | API 키 필요. 키와 접속 주소만 바꿔 프록시 키(SSAFY GMS)와 Anthropic 직접 키를 전환 |
+| `claude` | **배포판** | API 키 필요. 키와 접속 주소만 바꿔 프록시 키(SSAFY GMS)와 Anthropic 직접 키를 전환 |
 
 공통 동작:
 
@@ -434,7 +436,7 @@ LLM 거래 문맥 → 임베딩 → ChromaDB 벡터 검색 → Top-5 후보 → 
 |---|---|---|
 | `mock` | `rag/sample_regulations.py`의 샘플 규정 | 실제 법령이 아니며 화면에 "샘플"로 표시 |
 | `pdf` | `data/regulations/`의 국가법령정보센터 PDF | 외국환거래법, 외국환거래규정 |
-| `api` | 국가법령정보 공동활용 API (**권장, 배포 기본값**) | 외국환거래법·시행령·외국환거래규정과 참조 별지·별표 서식 |
+| `api` | 국가법령정보 공동활용 API (**권장, 배포판**) | 외국환거래법·시행령·외국환거래규정과 참조 별지·별표 서식 |
 
 `api` 모드 동작(`rag/law_api.py`):
 
