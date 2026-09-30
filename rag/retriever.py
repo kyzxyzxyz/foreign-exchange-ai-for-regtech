@@ -394,7 +394,8 @@ class RagRetriever:
     # 색인 내용(샘플 규정, 서식 추출 방식 등)이 바뀌면 이 값을 바꾼다. 저장된 인덱스의
     # 버전 표시와 다르면 다음 검색 때 한 번 다시 색인한다.
     # hwp_forms: 별지 서식 HWP 읽기(41.73)와 Mock 샘플 제9-39조 문장 교체.
-    INDEX_VERSION = "hierarchical_v7_regulation_scope_forms_hwp"
+    # clean_text: 개정 표시 괄호 오기로 잘리던 조문 복구, 장 제목 제외(41.74).
+    INDEX_VERSION = "hierarchical_v7_regulation_scope_forms_hwp_clean_text"
 
     def __init__(self) -> None:
         settings = get_settings()

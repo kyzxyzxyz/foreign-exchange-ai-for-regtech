@@ -201,3 +201,72 @@ def test_hwp_form_attachments_are_resolved_by_reference():
     [form] = resolver.resolve("별지 제9-12호 서식", law_name="외국환거래규정")
 
     assert list(form.attachment_documents) == _EXPECTED_ATTACHMENTS
+
+
+# ---- 원문 정리 회귀 (41.74) ----
+
+
+def test_mismatched_amendment_mark_does_not_swallow_next_article():
+    """원문의 "<… 개정〉" 오기 때문에 다음 조문까지 지워지던 문제(제7-29조 누락)."""
+
+    payload = {
+        "AdmRulService": {
+            "조문내용": (
+                "제7-28조(해외판매채권의 매매 등)① 예탁할 수 있다."
+                "<재정경제부고시 제2005-25호, 2006. 1. 1. 개정〉제3관 외국에서 원화증권의 발행절차"
+                "제7-29조(거주자의 원화증권 발행)① 거주자가 외국에서 원화증권을 발행하고자 하는 경우에는 "
+                "별지 제7-5호 서식의 증권발행신고서를 제출하여야 한다. "
+                "<재정경제부고시 제2005-25호, 2006. 1. 1. 개정>"
+                "제7-30조(비거주자의 원화증권 발행)① 비거주자가 원화증권을 발행한다."
+            )
+        }
+    }
+    articles = parse_admrul_articles(
+        payload,
+        law_name="외국환거래규정",
+        target="admrul",
+        source_role="regulation_article",
+        source_url="https://www.law.go.kr",
+        identifier="TEST",
+    )
+    by_article = {article.article.replace(" ", ""): article.text for article in articles}
+
+    assert list(by_article) == ["제7-28조", "제7-29조", "제7-30조"]
+    assert "증권발행신고서를 제출하여야 한다" in by_article["제7-29조"]
+    assert "개정" not in by_article["제7-29조"]
+
+
+def test_html_tags_are_still_removed():
+    from rag.law_api import _clean_text
+
+    assert _clean_text("<p>제1조</p><br/>내용 <span class=\"x\">본문</span>") == "제1조\n내용 본문"
+    assert _clean_text("① 신고한다. <개정 2020. 1. 1.>") == "① 신고한다."
+    # 짝이 없는 "<"는 뒤 내용을 지우지 않는다.
+    assert _clean_text("금액 < 1만불인 경우\n다음 줄 > 유지") == "금액 < 1만불인 경우\n다음 줄 > 유지"
+
+
+def test_law_chapter_heading_unit_is_not_an_article():
+    """API가 장 제목("제1장 총칙")을 조문여부=전문 단위로 주어도 조문으로 저장하지 않는다."""
+
+    payload = {
+        "법령": {
+            "조문": {
+                "조문단위": [
+                    {"조문번호": "1", "조문여부": "전문", "조문내용": "제1장 총칙"},
+                    {"조문번호": "1", "조문여부": "조문", "조문제목": "목적", "조문내용": "제1조(목적) 이 법은 목적을 정한다."},
+                    {"조문번호": "2", "조문여부": "조문", "조문제목": "정의", "조문내용": "제2조(정의) 용어의 뜻은 다음과 같다."},
+                ]
+            }
+        }
+    }
+    articles = parse_law_articles(
+        payload,
+        law_name="외국환거래법",
+        target="law",
+        source_role="higher_law",
+        source_url="https://www.law.go.kr",
+        identifier="TEST",
+    )
+
+    assert [article.article for article in articles] == ["제1조", "제2조"]
+    assert all("제1장" not in article.text for article in articles)
