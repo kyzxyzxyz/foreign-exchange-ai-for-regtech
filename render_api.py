@@ -52,6 +52,7 @@ from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service
 from services.ocr import get_ocr_service
 from services.ocr.base import OCRError, OCRExtractionResult
+from utils.kst import format_kst
 from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -433,7 +434,7 @@ def logs(q:str=""):
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections)}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections)}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 

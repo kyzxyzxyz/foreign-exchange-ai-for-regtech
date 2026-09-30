@@ -952,7 +952,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | 지급절차 판정 | `test_payment_procedure.py` |
 | 미화 환산 | `test_fx_rate.py` |
 | SWIFT | `test_swift.py` |
-| 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
+| 기타 | `test_validation.py`, `test_kst.py`, `test_database_url.py`, `test_integration_flow.py` |
 
 **현재 상태**: 139건 중 138건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
 설치된 환경에서만 실행됩니다.
@@ -1037,7 +1037,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 |---|---|---|
 | 2026-08-25~26 | 41.1~41.41 | 초기 구현, OCR 엔진 선정(PaddleOCR → Vision), FIXAR 명명, 화면 흐름, 고객 마스터, 지급절차 판정 |
 | 2026-08-31~09-07 | 41.42~41.62 | 팀 작업 병합, Netlify+Render 배포, Qwen Cloud OCR, 임베딩 클라우드 폴백, 법령 API |
-| 2026-09-29~30 | 41.63~41.82 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리 |
+| 2026-09-29~30 | 41.63~41.83 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리, 처리 로그 한국 시간 |
 
 ## 41.1 개발 환경과 Windows 원클릭 셋업
 
@@ -1548,3 +1548,12 @@ BIC로 조회해야 "다음"이 켜지게 하고(조회 뒤 입력값을 바꾸�
   못했습니다. `static/fonts/`의 원본으로 바꿨습니다.
 - 하나체는 저작권자 승인 없이 수정·변형할 수 없어 웹폰트 변환이나 글자 줄이기는 하지 않았습니다.
 - 폰트가 저장소에 없다고 적힌 옛 안내 파일과 `.streamlit/config.toml` 주석을 정리했습니다.
+
+## 41.83 처리 로그 시간대, 탭 아이콘
+
+- ⑦ 처리 로그의 처리일시가 UTC로 보였습니다. 배포 API는 서버 시간대(Render는 UTC)로 바꿨고,
+  Streamlit은 SQLite가 돌려주는 UTC 값을 그대로 찍었습니다. 둘 다 `utils/kst.py`의
+  `format_kst`로 한국 시간(Asia/Seoul)으로 표시합니다.
+- Streamlit 처리 로그의 금액이 정수로 반올림되던 것을 배포 화면처럼 소수점이 있으면 둘째
+  자리까지 보이게 했습니다(30,000.5).
+- 배포 화면에 브라우저 탭 아이콘(🏦, Streamlit과 같음)을 넣어 `favicon.ico` 404를 없앴습니다.

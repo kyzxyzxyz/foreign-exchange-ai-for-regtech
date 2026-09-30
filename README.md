@@ -356,10 +356,11 @@ pytest
 | `test_fx_rate.py` | 한국은행 ECOS 미화 환산 |
 | `test_swift.py` | 정상/제재 은행, 8·11자리 BIC, SWIFT 마스터 CSV 동기화 |
 | `test_validation.py` | 금액 파싱, SWIFT BIC 검증 |
+| `test_kst.py` | 처리 로그 한국 시간 표시, 금액 소수점 |
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 139건 중 138건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 143건 중 142건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
