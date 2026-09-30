@@ -133,7 +133,11 @@ function updateDocsGate(){
   $("#documentsNext").disabled=docsPending||(procedureBlocked&&!$("#procedureAck").checked);
 }
 $("#procedureAck").onchange=updateDocsGate;
-$$('input[name=documented]').forEach(x=>x.onchange=()=>{updateDocsGate();evaluateProcedure()});$("#procedureBtn").onclick=evaluateProcedure;$("#usdManual").onchange=evaluateProcedure;
+// 판정은 입력이 바뀔 때마다 자동으로 다시 받는다. USD 환산액은 입력을 잠깐 멈추거나 Enter·칸 이동 때 반영한다.
+let usdManualTimer;
+$$('input[name=documented]').forEach(x=>x.onchange=()=>{updateDocsGate();evaluateProcedure()});
+$("#usdManual").oninput=()=>{clearTimeout(usdManualTimer);usdManualTimer=setTimeout(evaluateProcedure,600)};
+$("#usdManual").onchange=()=>{clearTimeout(usdManualTimer);evaluateProcedure()};
 // 송금 통화가 USD가 아니면 서버가 한국은행 ECOS 매매기준율로 미화 환산한 뒤
 // 판정한다. 은행원이 USD 환산액을 직접 입력하면 그 값이 우선한다. 증빙 처리는
 // 금액 한도를 보지 않으므로 환산 정보를 숨긴다.
