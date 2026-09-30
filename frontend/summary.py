@@ -15,6 +15,7 @@ from schemas.customer import CustomerProfile
 from schemas.swift import SwiftLookupResult
 from schemas.transaction import TransactionRequest
 from frontend import theme
+from frontend.regulation import PROCEDURE_DOCUMENT_NAMES
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
 from utils.logging import get_logger
 
@@ -102,13 +103,17 @@ def render() -> None:
 
         sanction_flag = isinstance(swift_result, SwiftLookupResult) and swift_result.is_sanctioned
         swift_not_queried = swift_result is None
-        # ④에서 무증빙을 골랐으면 필요서류는 참고용이고, '(요구 시)' 조건부 서류는
-        # 체크하지 않아도 된다 - ④의 다음 버튼 조건과 같게 판단한다.
-        docs_required = st.session_state.get("payment_is_documented", True)
+        # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류와
+        # '(요구 시)' 조건부 서류는 빼고, 판정이 붙인 취득경위 입증서류는 항상 본다.
+        reason_docs_required = st.session_state.get("payment_reason_docs_required", True)
         docs_incomplete = bool(
-            docs_required
-            and required
-            and any(not item.checked and not item.is_conditional for item in required.items)
+            required
+            and any(
+                not item.checked
+                and not item.is_conditional
+                and (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
+                for item in required.items
+            )
         )
         reason_missing = reason_code is None
         needs_ack = sanction_flag or swift_not_queried or docs_incomplete or reason_missing

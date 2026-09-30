@@ -12,10 +12,13 @@
       금액이다(해외송금 통합관리시스템으로 합산 관리). 2026-01-01부터 거주자 무증빙
       송금의 지정거래은행 제도는 폐지되었다.
       ①2호 가목: 연간 누계금액을 초과하여 지급하려는 경우에도 건당 미화 5천불
-      이내면 증빙 없이 가능하다. 다만 반복 송금은 국세청·관세청 통보 대상이다.
+      이내면 증빙 없이 가능하다. 창구 기준으로 1~2회까지는 가능하지만 그 이상
+      반복하면 국세청·관세청 제재 대상이 될 수 있어 안내를 붙인다.
     - 제4-4조(비거주자 또는 외국인거주자의 지급등) ①: 자금의 취득경위를 입증하는
       서류를 제출해 확인받은 경우에 지급할 수 있다. ②: 그런 서류가 없으면 연간
-      미화 5만불 범위에서 지정거래외국환은행을 통해 지급할 수 있다.
+      미화 5만불 범위에서 지정거래외국환은행을 통해 지급할 수 있다. 그 밖에 건당
+      미화 5천불 이하 송금은 지정거래은행이 아니거나 5만불을 넘어도 1~2회까지
+      취득경위 입증서류 없이 처리하는 창구 기준을 따른다(반복 시 제재 안내).
     - 제10-9조(사후관리절차 등) ①: 거래외국환은행을 지정한 경우에는 그 지정된
       은행이 사후관리를 한다.
     - 제10-11조(거래외국환은행 지정 등) ①: 해외직접투자·해외부동산취득 등 열거된
@@ -49,10 +52,11 @@ NON_RESIDENT_ANNUAL_LIMIT_USD = Decimal("50000")
 통해 지급할 수 있는 연간 한도(미화 5만불)."""
 
 SPLIT_REMITTANCE_NOTICE = (
-    "건당 미화 5천불 이하로 나눠 보내는 송금이 2~3회 이상 반복되면 국세청·관세청 제재 "
-    "대상이 될 수 있습니다. 쪼개기 송금 여부를 확인하세요."
+    "한도를 넘은(또는 지정거래은행이 아닌) 건당 미화 5천불 이하 송금은 1~2회까지 가능하지만, "
+    "그 이상 반복하면 국세청·관세청 제재 대상이 될 수 있습니다. 같은 고객의 최근 송금 "
+    "횟수를 확인하세요."
 )
-"""건당 5천불 이하 무증빙 송금에 붙이는 안내(반복 송금은 국세청·관세청 통보 대상)."""
+"""한도 초과 후 건당 5천불 이하 예외로 처리할 때 붙이는 안내."""
 
 ACQUISITION_DOCUMENT = "자금 취득경위 입증서류(외국환거래규정 제4-4조제1항)"
 """비거주자·외국인거주자가 증빙으로 지급할 때 ④ 필요서류 체크리스트에 더하는 항목."""
@@ -90,11 +94,11 @@ class PaymentProcedureResult:
     """판정과 별도로 은행원에게 보여줄 주의 문구(예: 쪼개기 송금 제재 안내)."""
 
     additional_documents: tuple[str, ...] = ()
-    """사유코드 기준 필요서류와 별도로 ④ 체크리스트에 더해야 하는 서류."""
+    """사유코드 기준 필요서류와 별도로 ④ 체크리스트에 더해야 하는 서류(항상 체크 필요)."""
 
-
-def _small_amount_notice(amount_usd: Decimal) -> str | None:
-    return SPLIT_REMITTANCE_NOTICE if amount_usd <= PER_TRANSACTION_LIMIT_USD else None
+    reason_documents_required: bool = True
+    """사유코드 기준 필요서류를 체크해야 하는지. 거짓이면 그 목록은 참고용이다
+    (무증빙 처리 가능, 또는 비거주자가 취득경위 입증서류만 내면 되는 경우)."""
 
 
 def evaluate_payment_procedure(
@@ -206,7 +210,7 @@ def evaluate_payment_procedure(
             ),
             citation="외국환거래규정 제4-3조제1항제1호",
             citation_articles=("제4-3조",),
-            notice=_small_amount_notice(amount_usd),
+            reason_documents_required=False,
         )
 
     # 3-2. 누계를 넘어도 건당 5천불 이내면 무증빙 가능(제4-3조제1항제2호가목).
@@ -223,6 +227,7 @@ def evaluate_payment_procedure(
             citation="외국환거래규정 제4-3조제1항제2호가목",
             citation_articles=("제4-3조",),
             notice=SPLIT_REMITTANCE_NOTICE,
+            reason_documents_required=False,
         )
 
     return PaymentProcedureResult(
@@ -244,49 +249,62 @@ def evaluate_payment_procedure(
 def _evaluate_non_resident(
     designated_bank_status: str, bank_label: str, amount_usd: Decimal, projected: Decimal
 ) -> PaymentProcedureResult:
-    """비거주자·외국인거주자가 취득경위 입증서류 없이 지급하려는 경우(제4-4조제2항)."""
+    """비거주자·외국인거주자가 취득경위 입증서류 없이 지급하려는 경우."""
 
-    if designated_bank_status != "SELF":
-        return PaymentProcedureResult(
-            can_proceed_as_selected=False,
-            requires_documents=True,
-            counts_toward_cumulative=False,
-            projected_cumulative_usd=None,
-            message=(
-                "비거주자·외국인거주자에게는 거주자 무증빙 예외(제4-3조)가 적용되지 않습니다. "
-                "취득경위 입증서류 없이 보내려면 지정거래외국환은행을 통해야 하는데(연간 미화 "
-                f"{NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불 이내), 지정거래은행이 {bank_label}입니다. "
-                "취득경위 입증서류를 받거나, 당행을 지정거래외국환은행으로 지정해야 합니다."
-            ),
-            citation="외국환거래규정 제4-4조제1항·제2항, 제10-11조제1항제3호",
-            citation_articles=("제4-4조", "제10-11조"),
-        )
+    is_designated = designated_bank_status == "SELF"
 
-    if projected > NON_RESIDENT_ANNUAL_LIMIT_USD:
+    # 1. 당행이 지정거래외국환은행이고 연간 5만불 이내(제4-4조제2항).
+    if is_designated and projected <= NON_RESIDENT_ANNUAL_LIMIT_USD:
         return PaymentProcedureResult(
-            can_proceed_as_selected=False,
-            requires_documents=True,
-            counts_toward_cumulative=False,
+            can_proceed_as_selected=True,
+            requires_documents=False,
+            counts_toward_cumulative=True,
             projected_cumulative_usd=projected,
             message=(
-                f"이 송금을 반영하면 연간 누계액이 {projected:,.0f}달러로 비거주자·외국인거주자 "
-                f"한도(미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불)를 초과합니다. 취득경위 입증서류가 "
-                "필요합니다."
+                "당행이 지정거래외국환은행이라 취득경위 입증서류 없이 처리 가능합니다"
+                f"(반영 후 연간 누계액 {projected:,.0f}달러, 한도 미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불)."
             ),
-            citation="외국환거래규정 제4-4조제1항·제2항",
+            citation="외국환거래규정 제4-4조제2항",
             citation_articles=("제4-4조",),
+            reason_documents_required=False,
         )
 
+    reason = (
+        f"연간 누계액이 {projected:,.0f}달러로 미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불을 넘지만"
+        if is_designated
+        else f"지정거래외국환은행이 {bank_label}이지만"
+    )
+
+    # 2. 건당 5천불 이하는 1~2회까지 취득경위 입증서류 없이 처리(창구 기준, 반복 시 제재 안내).
+    if amount_usd <= PER_TRANSACTION_LIMIT_USD:
+        return PaymentProcedureResult(
+            can_proceed_as_selected=True,
+            requires_documents=False,
+            counts_toward_cumulative=True,
+            projected_cumulative_usd=projected,
+            message=(
+                f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이하라 취득경위 입증서류 없이 "
+                "처리 가능합니다."
+            ),
+            citation="외국환거래규정 제4-4조 (건당 5천불 이하 소액 송금은 창구 기준)",
+            citation_articles=("제4-4조",),
+            notice=SPLIT_REMITTANCE_NOTICE,
+            reason_documents_required=False,
+        )
+
+    # 3. 그 밖에는 취득경위 입증서류가 필요하다(제4-4조제1항).
     return PaymentProcedureResult(
-        can_proceed_as_selected=True,
-        requires_documents=False,
-        counts_toward_cumulative=True,
+        can_proceed_as_selected=False,
+        requires_documents=True,
+        counts_toward_cumulative=False,
         projected_cumulative_usd=projected,
         message=(
-            "당행이 지정거래외국환은행이라 취득경위 입증서류 없이 처리 가능합니다"
-            f"(반영 후 연간 누계액 {projected:,.0f}달러, 한도 미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불)."
+            f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불을 넘어 무증빙으로 처리할 수 없습니다. "
+            "비거주자·외국인거주자는 자금의 취득경위를 입증하는 서류가 필요합니다. 아래 필요서류에 "
+            "추가했습니다."
         ),
-        citation="외국환거래규정 제4-4조제2항",
+        citation="외국환거래규정 제4-4조제1항·제2항",
         citation_articles=("제4-4조",),
-        notice=_small_amount_notice(amount_usd),
+        additional_documents=(ACQUISITION_DOCUMENT,),
+        reason_documents_required=False,
     )

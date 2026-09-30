@@ -131,7 +131,7 @@ def test_resident_small_amount_over_cumulative_limit_ok_with_split_notice():
     assert result.projected_cumulative_usd == Decimal("103000")
     assert "2호가목" in result.citation
     assert result.notice == SPLIT_REMITTANCE_NOTICE
-    assert "2~3회" in result.notice and "국세청" in result.notice and "관세청" in result.notice
+    assert "1~2회" in result.notice and "국세청" in result.notice and "관세청" in result.notice
 
 
 def test_resident_over_cumulative_limit_and_over_5000_needs_documents():
@@ -146,7 +146,8 @@ def test_resident_over_cumulative_limit_and_over_5000_needs_documents():
     assert result.requires_documents is True
 
 
-def test_resident_small_amount_within_limit_shows_split_notice():
+def test_resident_small_amount_within_limit_has_no_notice():
+    """한도 안의 송금에는 반복 송금 제재 안내를 붙이지 않는다."""
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
         is_capital_transaction=False,
@@ -155,23 +156,41 @@ def test_resident_small_amount_within_limit_shows_split_notice():
         accumulated_usd=Decimal("0"),
     )
     assert result.can_proceed_as_selected is True
-    assert result.notice == SPLIT_REMITTANCE_NOTICE
+    assert result.notice is None
+    assert result.reason_documents_required is False
 
 
-def test_non_resident_undocumented_needs_self_designation():
-    """제4-4조제2항 - 취득경위 입증서류 없는 지급은 지정거래외국환은행을 통해서만."""
+def test_non_resident_small_amount_without_designation_ok_with_notice():
+    """비지정 은행이라도 건당 5천불 이하는 1~2회까지 가능(반복 시 제재 안내)."""
     for residence in ("NON_RESIDENT", "FOREIGN_RESIDENT"):
         result = evaluate_payment_procedure(
             designated_bank_status="NONE",
             is_capital_transaction=False,
             is_documented=False,
-            amount_usd=Decimal("1000"),
+            amount_usd=Decimal("5000"),
             accumulated_usd=Decimal("0"),
             residence_status=residence,
         )
-        assert result.can_proceed_as_selected is False
-        assert result.requires_documents is True
-        assert "제4-4조" in result.citation
+        assert result.can_proceed_as_selected is True
+        assert result.notice == SPLIT_REMITTANCE_NOTICE
+        assert "1~2회" in result.notice and "국세청" in result.notice
+
+
+def test_non_resident_without_designation_over_5000_needs_acquisition_documents_only():
+    """비지정 은행에서 5천불 초과 → 취득경위 입증서류만 필수, 사유코드 서류는 참고용."""
+    result = evaluate_payment_procedure(
+        designated_bank_status="OTHER",
+        is_capital_transaction=False,
+        is_documented=False,
+        amount_usd=Decimal("5001"),
+        accumulated_usd=Decimal("0"),
+        residence_status="NON_RESIDENT",
+    )
+    assert result.can_proceed_as_selected is False
+    assert result.requires_documents is True
+    assert result.additional_documents == (ACQUISITION_DOCUMENT,)
+    assert result.reason_documents_required is False
+    assert "제4-4조" in result.citation
 
 
 def test_non_resident_undocumented_within_50000_via_self_ok():
@@ -187,10 +206,11 @@ def test_non_resident_undocumented_within_50000_via_self_ok():
     assert result.counts_toward_cumulative is True
     assert result.projected_cumulative_usd == Decimal("50000")
     assert result.citation == "외국환거래규정 제4-4조제2항"
+    assert result.notice is None
 
 
-def test_non_resident_over_50000_needs_acquisition_documents():
-    """비거주자에게는 거주자 10만불·건당 5천불 예외가 적용되지 않는다."""
+def test_non_resident_over_50000_small_amount_ok_with_notice():
+    """지정은행에서 5만불을 넘어도 건당 5천불 이하는 1~2회까지 가능."""
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
         is_capital_transaction=False,
@@ -199,8 +219,35 @@ def test_non_resident_over_50000_needs_acquisition_documents():
         accumulated_usd=Decimal("49000"),
         residence_status="NON_RESIDENT",
     )
+    assert result.can_proceed_as_selected is True
+    assert result.notice == SPLIT_REMITTANCE_NOTICE
+
+
+def test_non_resident_over_50000_and_over_5000_needs_acquisition_documents():
+    result = evaluate_payment_procedure(
+        designated_bank_status="SELF",
+        is_capital_transaction=False,
+        is_documented=False,
+        amount_usd=Decimal("20000"),
+        accumulated_usd=Decimal("40000"),
+        residence_status="NON_RESIDENT",
+    )
     assert result.can_proceed_as_selected is False
-    assert result.requires_documents is True
+    assert result.additional_documents == (ACQUISITION_DOCUMENT,)
+    assert result.reason_documents_required is False
+
+
+def test_resident_blocked_keeps_reason_documents_required():
+    result = evaluate_payment_procedure(
+        designated_bank_status="SELF",
+        is_capital_transaction=False,
+        is_documented=False,
+        amount_usd=Decimal("20000"),
+        accumulated_usd=Decimal("90000"),
+    )
+    assert result.can_proceed_as_selected is False
+    assert result.reason_documents_required is True
+    assert result.additional_documents == ()
 
 
 def test_non_resident_documented_cites_acquisition_documents():

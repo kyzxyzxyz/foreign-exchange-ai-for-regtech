@@ -137,12 +137,11 @@ def render() -> None:
                 st.session_state.required_documents = None
 
     # 아래 "필요서류 체크 = 다음 버튼 게이팅" 조건에 쓰인다. 지급 절차
-    # 판정에서 은행원이 "무증빙"을 선택하면(제4-3조 예외 적용) 애초에
-    # 증빙서류 자체가 필요 없는 거래이므로, 사유코드의 필요서류 체크를
-    # 강제하지 않는다 - True(증빙)를 기본값으로 둬 사유코드가 없거나
-    # 지급 절차 판정 섹션이 아직 렌더링되지 않은 경우에는 기존과 동일하게
+    # 사유코드 기준 필요서류를 체크해야 하는지는 지급절차 판정이 정한다
+    # (reason_documents_required). 무증빙 처리 가능이거나, 비거주자·외국인거주자가
+    # 취득경위 입증서류만 내면 되는 경우에는 참고용이다. 판정 전(사유코드 없음 등)에는
     # 체크를 요구한다.
-    is_documented = True
+    reason_docs_required = True
     # 지급절차 판정이 사유코드 필요서류와 별도로 요구하는 서류(예: 비거주자·외국인거주자가
     # 증빙으로 보낼 때의 취득경위 입증서류). 아래 체크리스트 끝에 붙인다.
     procedure_documents: list[str] = []
@@ -260,6 +259,7 @@ def render() -> None:
                 if result.notice:
                     st.warning(f"⚠️ {result.notice}")
                 procedure_documents = list(result.additional_documents)
+                reason_docs_required = result.reason_documents_required
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -324,11 +324,16 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 이 사유코드에 필요한 서류 목록이 여기에 표시됩니다.")
             else:
-                if not is_documented:
+                if not reason_docs_required and procedure_documents:
                     st.caption(
-                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조(비거주자·외국인거주자는 제4-4조제2항) 예외에 "
-                        "해당하는 거래는 증빙서류 없이 처리할 수 있으므로, 아래 체크는 "
-                        "참고용이며 전부 체크하지 않아도 다음 단계로 진행할 수 있습니다."
+                        "ℹ️ 사유코드 기준 필요서류는 참고용입니다. 비거주자·외국인거주자는 아래 "
+                        "취득경위 입증서류만 받아 확인하고 체크하세요."
+                    )
+                elif not reason_docs_required:
+                    st.caption(
+                        "ℹ️ 위 지급 절차 판정에서 무증빙으로 처리 가능한 거래입니다(제4-3조, "
+                        "비거주자·외국인거주자는 제4-4조). 아래 체크는 참고용이며 전부 체크하지 "
+                        "않아도 다음 단계로 진행할 수 있습니다."
                     )
 
                 if st.session_state.required_documents is None:
@@ -365,9 +370,15 @@ def render() -> None:
                     updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
 
-                # '(요구 시)' 조건부 서류는 체크하지 않아도 다음 단계 진행을 막지 않는다.
-                all_checked = all(item.checked or item.is_conditional for item in updated_items)
-                if updated_items and not all_checked and is_documented:
+                # '(요구 시)' 조건부 서류와 참고용 서류는 체크하지 않아도 다음 단계 진행을
+                # 막지 않는다. 판정이 붙인 서류(취득경위 입증서류)는 항상 체크해야 한다.
+                all_checked = all(
+                    item.checked
+                    or item.is_conditional
+                    or not (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
+                    for item in updated_items
+                )
+                if updated_items and not all_checked:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
 
         with col_law:
@@ -417,9 +428,8 @@ def render() -> None:
                             "실제 업무에는 최신 법령 원문을 확인하세요."
                         )
 
-        # 무증빙(제4-3조 예외)을 선택했으면 애초에 증빙서류가 필요 없는
-        # 거래이므로, 사유코드의 필요서류 체크는 게이팅 조건에서 뺀다.
-        require_doc_check = reason_code is not None and is_documented
+        # 체크해야 할 서류가 무엇인지는 위 all_checked가 판정 결과 기준으로 계산한다.
+        require_doc_check = reason_code is not None
 
         st.divider()
         if require_doc_check and not all_checked:
@@ -437,9 +447,9 @@ def render() -> None:
             )
 
     if next_clicked:
-        # ⑥ 요약 화면이 무증빙 선택 여부를 알 수 있게 남긴다(라디오 위젯 값은
-        # 화면을 벗어나면 지워진다).
-        st.session_state.payment_is_documented = is_documented
+        # ⑥ 요약 화면이 ④와 같은 기준으로 판단하도록 사유코드 필요서류가 필수였는지
+        # 남긴다(라디오 위젯 값은 화면을 벗어나면 지워진다).
+        st.session_state.payment_reason_docs_required = reason_docs_required
         if required is not None:
             st.session_state.required_documents = required
             if st.session_state.db_transaction_id:
