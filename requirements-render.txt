@@ -8,6 +8,7 @@ anthropic>=1.0,<2
 ollama>=0.3,<1
 chromadb>=0.5,<2
 pypdf>=4.3,<7
+olefile>=0.46,<1
 pypdfium2>=4.30,<6
 pillow>=10.4,<13
 fastapi>=0.115,<1
