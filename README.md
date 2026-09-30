@@ -583,7 +583,7 @@ tests/                      # pytest
 
 | 구성 | 주소 | 배포 |
 |---|---|---|
-| 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | master 머지 시 `netlify/` 폴더를 자동 배포 |
+| 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | 크레딧을 아끼려고 자동 빌드를 멈춰 두었습니다. 수정이 모이면 Netlify 대시보드에서 수동 배포합니다 |
 | API (Render `fixar-api`) | https://fixar-api-pg9a.onrender.com | master 머지 시 자동 빌드·배포 (`render.yaml`) |
 | DB (Render `fixar-db`) | Render 내부 | PostgreSQL 무료 플랜 |
 
@@ -628,14 +628,31 @@ tests/                      # pytest
 |---|---|---|
 | Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘어도 과금 없이 그날 호출만 거절되고 해시 임베딩으로 폴백(검색 정확도 저하) |
 | Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용 |
-| Render 웹 서비스 | Render 대시보드 | 무료 플랜은 한동안 요청이 없으면 잠들고, 첫 요청 때 깨어나느라 1분 안팎 걸림 |
-| Render PostgreSQL | Render 대시보드 > fixar-db | 무료 DB는 만료일이 있음. 발표·심사 기간이 만료일 안에 드는지 확인 |
+| Netlify | app.netlify.com > 팀 > Usage | 무료 플랜은 월 300크레딧. 운영 배포 1회에 15크레딧, 전송량 1GB에 20크레딧(하나체 폰트 때문에 첫 방문 1명당 약 40MB) |
+| Render 웹 서비스 | Render 대시보드 | 무료 플랜은 15분 동안 요청이 없으면 잠들고, 첫 요청 때 깨어나느라 1분 안팎 걸림. 배포는 크레딧이 아니라 월 빌드 500분에서 차감(Workspace Settings > Billing) |
+| Render PostgreSQL | Render 대시보드 > fixar-db | 무료 DB는 만든 날부터 30일 뒤 만료되고, 14일 안에 유료로 올리지 않으면 데이터와 함께 삭제됨. 발표·심사 기간이 만료일 안에 드는지 확인 |
 | 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2.4절). 등록 IP가 어긋나면 법령 검색 실패 |
 
 - Cloudflare 사용량은 대부분 서버가 깨어난 뒤 법령 원문을 다시 색인할 때 나옵니다.
   무료 서버는 디스크가 유지되지 않아 재시작마다 `data/law_api_cache/`,
   `data/chroma/`를 새로 만듭니다.
 - 발표 전에는 사이트를 한 번 열어 서버를 미리 깨워 두세요.
+
+### DB 새로 만들기 (만료 대비, 제출 전 초기화)
+
+무료 DB가 만료되기 전이나, 테스트 중에 쌓인 거래 기록을 비우고 싶을 때 DB를 새로 만듭니다.
+사유코드·고객·SWIFT 마스터는 배포할 때 `python -m database.seed`가 CSV에서 다시 채우고,
+지정목적코드는 서버가 켜질 때 채웁니다. ⑦ 처리 로그의 거래 기록과 관리자 화면에서 고친
+마스터 데이터는 사라집니다.
+
+1. Render 대시보드에서 기존 PostgreSQL `fixar-db`를 삭제합니다(Settings > Delete).
+2. Blueprints > 이 저장소의 Blueprint > Manual Sync를 누릅니다. `render.yaml`의 `fixar-db`가
+   새로 만들어지고 `fixar-api`의 `DATABASE_URL`에 연결됩니다.
+3. `fixar-api`를 다시 배포합니다(Manual Deploy).
+4. 배포 사이트의 ⑧ 고객 데이터·⑨ 사유코드에 100건씩 보이고 ⑦ 처리 로그가 비어 있는지 확인합니다.
+
+2에서 DB가 생기지 않으면 PostgreSQL을 직접 만들고(웹 서비스와 같은 리전), `fixar-api` >
+Environment의 `DATABASE_URL`을 새 DB의 Internal Database URL로 바꾼 뒤 다시 배포합니다.
 
 ### 배포 후 확인
 
