@@ -22,6 +22,17 @@ def _seeded_database():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _fresh_embedding_probe():
+    """테스트마다 설정을 바꿔 끼우므로 기억해 둔 임베딩 연결 확인 결과를 비운다."""
+
+    from services.embedding_client import reset_backend_cache
+
+    reset_backend_cache()
+    yield
+    reset_backend_cache()
+
+
 def make_isolated_get_session(tmp_path):
     """테스트 전용 격리 SQLite DB에 바인딩된 ``get_session`` 대체 함수를 만든다.
 

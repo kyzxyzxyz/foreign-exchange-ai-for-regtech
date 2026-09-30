@@ -67,4 +67,4 @@ def render() -> None:
         if query and filtered.empty:
             st.info(f"\"{query}\"와(과) 일치하는 지정목적코드가 없습니다.")
         else:
-            st.dataframe(filtered, use_container_width=True, hide_index=True)
+            st.dataframe(filtered, width="stretch", hide_index=True)

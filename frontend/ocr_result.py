@@ -65,7 +65,7 @@ def _render_pdf_preview(path: Path) -> None:
         st.info(f"📄 {path.name} (PDF 미리보기 생성 실패: {exc})")
         return
 
-    st.image(image, use_container_width=True)
+    st.image(image, width="stretch")
     if page_count > 1:
         st.caption(
             f"⚠️ 총 {page_count}페이지 중 1페이지만 미리보기로 표시합니다 "
@@ -80,7 +80,7 @@ def _render_original_preview(file_path: str | None) -> None:
         return
     path = Path(file_path)
     if path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
-        st.image(str(path), use_container_width=True)
+        st.image(str(path), width="stretch")
     elif path.suffix.lower() == ".pdf":
         _render_pdf_preview(path)
     else:
@@ -353,6 +353,7 @@ def render() -> None:
             st.session_state.required_documents = None
             st.session_state.swift_result = None
             st.session_state.swift_queried_code = None
+            st.session_state.payment_is_documented = True
 
             st.session_state.step = 3
             # 위에서 이후 단계 결과를 초기화했으므로, "완료" 표시도 함께

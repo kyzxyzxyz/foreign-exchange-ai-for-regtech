@@ -92,7 +92,7 @@ ECOS_NAME_KEYWORDS: dict[str, tuple[str, ...]] = {
     "VND": ("베트남동",),
     "TWD": ("대만달러",),
     "AED": ("디르함",),
-    "SAR": ("리얄",),
+    "SAR": ("사우디리얄", "리얄"),
 }
 
 
