@@ -87,6 +87,11 @@ def _ensure_new_columns() -> None:
         if "ocr_corrections" not in existing_columns:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE transaction_request ADD COLUMN ocr_corrections JSON"))
+        # 처리 완료한 무증빙 송금을 다음 조회의 연간 누계에 더하려고 추가한 컬럼.
+        for column, sql_type in (("cumulative_usd", "NUMERIC(18, 2)"), ("small_amount_exception", "BOOLEAN")):
+            if column not in existing_columns:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE transaction_request ADD COLUMN {column} {sql_type}"))
 
     # designated_bank_status("SELF"=당행 지정/"OTHER"=타행 지정/"NONE"=미지정) -
     # 기존 불리언 is_bank_designated를 대체하는 3단계 컬럼. 기존 행은 당행/타행을

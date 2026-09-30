@@ -50,6 +50,7 @@ from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service
+from services.system_lookup.processed import ProcessedRemittances, processed_by_identification
 from services.ocr import get_ocr_service
 from services.ocr.base import OCRError, OCRExtractionResult
 from utils.kst import format_kst
@@ -160,6 +161,13 @@ class ProcedurePayload(BaseModel):
     amount: Decimal | None = None
     # 비거주자·외국인거주자는 거주자 무증빙 예외(제4-3조) 대신 제4-4조를 적용한다.
     residence_status: str | None = Field(default=None, pattern=r"^(RESIDENT|NON_RESIDENT|FOREIGN_RESIDENT)$")
+    # 같은 고객이 올해 이미 건당 5천불 이하 예외로 처리한 횟수(② 조회 결과). 안내 문구에 쓴다.
+    prior_small_exception_count: int = Field(default=0, ge=0, le=1000)
+
+class CompletePayload(BaseModel):
+    # ④ 지급절차 판정 결과. 무증빙으로 처리하면 이번 송금액을 연간 누계에 더한다.
+    cumulative_added_usd: Decimal | None = Field(default=None, ge=0)
+    small_amount_exception: bool = False
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -311,7 +319,7 @@ def confirm(payload: ConfirmPayload):
         tr=TransactionORM(customer_id=cr.id,raw_transaction_purpose=t.raw_transaction_purpose,remittance_currency=(t.remittance_currency or "").upper() or None,remittance_amount=t.remittance_amount,recipient_type=t.recipient_info.recipient_type,recipient_name=t.recipient_info.recipient_name,recipient_country=(t.recipient_info.recipient_country or "").upper() or None,beneficiary_bank_name=t.recipient_info.beneficiary_bank_name,swift_bic=normalize_swift_bic(t.recipient_info.swift_bic),status=TransactionStatus.CONFIRMED,ocr_corrections=_corrections(payload.ocr_original,c,t));session.add(tr);session.flush()
         if lookup:
             session.add(SystemLookupORM(customer_id=cr.id,annual_accumulated_usd=lookup.annual_accumulated_usd,designated_bank_status=lookup.designated_bank_status,is_bank_designated=lookup.designated_bank_status!="NONE",designated_purpose=lookup.designated_purpose,is_delinquent_borrower=lookup.is_delinquent_borrower))
-        return {"customer_id":cr.id,"transaction_id":tr.id,"system_lookup":jsonable_encoder(lookup) if lookup else {"annual_accumulated_usd":"0","designated_bank_status":"NONE","designated_purpose":None,"is_delinquent_borrower":False,"is_registered_customer":False,"credit_rating":None,"annual_remittance_limit_usd":None}}
+        return {"customer_id":cr.id,"transaction_id":tr.id,"system_lookup":jsonable_encoder(lookup) if lookup else {"annual_accumulated_usd":"0","designated_bank_status":"NONE","designated_purpose":None,"is_delinquent_borrower":False,"is_registered_customer":False,"credit_rating":None,"annual_remittance_limit_usd":None,"processed_cumulative_usd":"0","small_amount_exception_count":0}}
 
 @app.post("/api/analysis")
 def analyze(payload: AnalysisPayload):
@@ -383,7 +391,7 @@ def procedure(payload:ProcedurePayload):
             conversion={"source":None,"error":error}
     result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,is_capital_transaction=payload.is_capital_transaction,
                                       is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd,
-                                      residence_status=payload.residence_status)
+                                      residence_status=payload.residence_status,prior_small_exception_count=payload.prior_small_exception_count)
     return {**jsonable_encoder(result),"usd_conversion":conversion}
 
 @app.put("/api/transactions/{transaction_id}/documents")
@@ -403,11 +411,14 @@ def swift(code:str):
     return body
 
 @app.post("/api/transactions/{transaction_id}/complete")
-def complete(transaction_id:int):
+def complete(transaction_id:int,payload:CompletePayload|None=None):
+    payload=payload or CompletePayload()
+    if payload.cumulative_added_usd is not None and not payload.cumulative_added_usd.is_finite(): raise HTTPException(422,"누계 반영액이 올바르지 않습니다.")
     with get_session() as session:
         tx=session.get(TransactionORM,transaction_id)
         if not tx: raise HTTPException(404,"거래를 찾지 못했습니다.")
-        tx.status=TransactionStatus.COMPLETED
+        # 무증빙으로 처리한 송금액은 같은 고객의 다음 조회에서 연간 누계에 더해진다(services/system_lookup/processed.py).
+        tx.status=TransactionStatus.COMPLETED;tx.cumulative_usd=payload.cumulative_added_usd;tx.small_amount_exception=payload.small_amount_exception
     return {"ok":True}
 
 def _mask(value:str|None,keep:int=4):
@@ -434,7 +445,7 @@ def logs(q:str=""):
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections)}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections),"cumulative_usd":str(t.cumulative_usd) if t.cumulative_usd is not None else None}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 
@@ -444,7 +455,10 @@ def customers(q:str="",customer_type:str=""):
         stmt=select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)
         if customer_type:stmt=stmt.where(RegisteredCustomerMaster.customer_type==customer_type)
         if q.strip():stmt=stmt.where(or_(RegisteredCustomerMaster.name_ko.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.name_eng.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.identification_no.ilike(f"%{q.strip()}%")))
-        rows=session.execute(stmt).scalars().all();return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":_mask(r.account_number,keep=4),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
+        rows=session.execute(stmt).scalars().all()
+        # 누계는 고객 마스터 값에 당행에서 올해 처리 완료한 무증빙 송금을 더해 보여준다(② 조회와 같은 기준).
+        processed=processed_by_identification();zero=ProcessedRemittances()
+        return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":_mask(r.account_number,keep=4),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd+processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"processed_cumulative_usd":str(processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
 
 @app.get("/api/reason-codes")
 def reason_codes(q:str=""):

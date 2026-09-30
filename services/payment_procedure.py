@@ -110,23 +110,48 @@ class PaymentProcedureResult:
     증빙 처리로 바꿨을 때 그 이유. 값이 있으면 이 결과는 증빙 기준 판정이고, 화면은
     증빙/무증빙 선택을 증빙으로 바꾼다."""
 
+    small_amount_exception: bool = False
+    """한도를 넘었거나 지정거래은행이 아니어서 건당 5천불 이하 예외로 처리하는지."""
 
-def evaluate_payment_procedure(**kwargs) -> PaymentProcedureResult:
+    cumulative_added_usd: Decimal | None = None
+    """이 판정대로 처리를 완료하면 연간 누계액에 더할 금액(무증빙으로 처리 가능한 경우의
+    이번 송금액). 증빙이거나 처리할 수 없으면 None."""
+
+
+def evaluate_payment_procedure(*, prior_small_exception_count: int = 0, **kwargs) -> PaymentProcedureResult:
     """지급 절차를 판정한다(인자는 ``_evaluate`` 참고).
 
     무증빙을 골랐는데 한도를 넘고 건당 5천불도 넘으면 무증빙으로 처리할 수 없으므로,
     불가 판정 대신 증빙 기준으로 다시 판정해 돌려준다(``forced_documented_reason``).
+
+    ``prior_small_exception_count``는 같은 고객이 올해 이미 건당 5천불 이하 예외로
+    처리한 횟수다. 예외로 처리하는 판정이면 안내에 그 횟수를 덧붙인다.
     """
 
     result = _evaluate(**kwargs)
-    if result.forced_documented_reason is None or kwargs.get("is_documented"):
-        return result
-    documented = _evaluate(**{**kwargs, "is_documented": True})
-    return replace(
-        documented,
-        forced_documented_reason=result.forced_documented_reason,
-        citation=f"{result.citation}, {documented.citation.removeprefix('외국환거래규정 ')}",
-        citation_articles=tuple(dict.fromkeys(result.citation_articles + documented.citation_articles)),
+    if result.forced_documented_reason is not None and not kwargs.get("is_documented"):
+        documented = _evaluate(**{**kwargs, "is_documented": True})
+        result = replace(
+            documented,
+            forced_documented_reason=result.forced_documented_reason,
+            citation=f"{result.citation}, {documented.citation.removeprefix('외국환거래규정 ')}",
+            citation_articles=tuple(dict.fromkeys(result.citation_articles + documented.citation_articles)),
+        )
+    if result.counts_toward_cumulative and result.can_proceed_as_selected:
+        result = replace(result, cumulative_added_usd=kwargs.get("amount_usd"))
+    if result.small_amount_exception and prior_small_exception_count > 0:
+        result = replace(result, notice=f"{result.notice} {_prior_exception_notice(prior_small_exception_count)}")
+    return result
+
+
+def _prior_exception_notice(count: int) -> str:
+    """같은 고객의 올해 건당 5천불 이하 예외 처리 횟수 안내."""
+
+    if count == 1:
+        return "이 고객은 올해 이 예외로 이미 1회 처리했습니다."
+    return (
+        f"이 고객은 올해 이 예외로 이미 {count}회 처리해, 이번 송금은 제재 대상이 될 수 "
+        "있습니다. 증빙 처리를 검토하세요."
     )
 
 
@@ -257,6 +282,7 @@ def _evaluate(
             citation_articles=("제4-3조",),
             notice=SPLIT_REMITTANCE_NOTICE,
             reason_documents_required=False,
+            small_amount_exception=True,
         )
 
     return PaymentProcedureResult(
@@ -328,6 +354,7 @@ def _evaluate_non_resident(
             citation_articles=("제4-4조",),
             notice=SPLIT_REMITTANCE_NOTICE,
             reason_documents_required=False,
+            small_amount_exception=True,
         )
 
     # 3. 그 밖에는 무증빙 불가 - evaluate_payment_procedure가 증빙 기준으로 다시 판정한다.
