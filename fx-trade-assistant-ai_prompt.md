@@ -831,15 +831,12 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | SWIFT | `test_swift.py` |
 | 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
 
-**현재 상태**: 133건 중 131건 통과, Mock 모드에서 2건 실패합니다.
+**현재 상태**: 133건 모두 통과합니다.
 
-- `test_integration_flow.py::test_end_to_end_real_estate_scenario`
-- `test_reason_code.py::test_required_documents_result_from_reason_code`
-
-두 건 모두 Mock 샘플 규정 때문입니다. 샘플 규정은 "부동산 매매계약서, … 서류 등을
-제출"처럼 쉼표로 나열하는 문장인데, 현재 추출 규칙(신고서·신청서명, "다음 각 호의
-서류" 목록, "~을 입증하는 서류")이 이 문장 형태를 읽지 못해 빈 목록이 나옵니다. API
-모드에서는 실제 조문(제9-39조)의 서식명으로 필요서류가 추출됩니다.
+해외부동산 필요서류 테스트 2건(`test_end_to_end_real_estate_scenario`,
+`test_required_documents_result_from_reason_code`)은 Mock 샘플 규정으로 돌아갑니다. 샘플
+제9-39조를 실제 조문처럼 "별지 제9-12호 서식의 부동산취득신고(수리)서를 작성하여…"로 두어
+서식명이 추출됩니다(41.73).
 
 서식 첨부서류 테스트(`test_parenthesized_real_estate_form_name_is_extracted`)는 법령 API가
 내려주는 실제 별지 제9-12호 HWP 파일(`tests/fixtures/law_forms/`)로 서식 저장소를 만들어
@@ -1357,3 +1354,12 @@ README에 개발 과정의 비교표와 경위 설명(PaddleOCR 제거, 모델�
 - 테스트: 실제 별지 제9-12호 HWP 파일을 `tests/fixtures/law_forms/`에 두고 추출·다운로드·
   참조 해석 테스트를 추가했습니다. `test_parenthesized_real_estate_form_name_is_extracted`는
   이 파일로 서식 저장소를 주입해 환경과 관계없이 통과합니다.
+- Mock 샘플 규정 제9-39조가 "부동산 매매계약서, … 등을 제출"처럼 쉼표로 나열한 문장이라
+  추출 규칙이 읽지 못해, Mock 모드에서 해외부동산 필요서류가 비고 테스트 2건이 실패했습니다.
+  추출 규칙을 느슨하게 넓히지 않고, 샘플 문장을 실제 제9-39조처럼 서식명을 적는 문장으로
+  바꿨습니다.
+- RAG 인덱스는 비어 있을 때만 만들어져서, 샘플 규정이나 서식 추출이 바뀌어도 기존
+  인덱스를 계속 썼습니다. `RagRetriever.INDEX_VERSION`을 인덱스 폴더에 기록해 두고, 값이
+  다르면 다음 검색 때 한 번 다시 색인하게 했습니다. 이번 변경으로 버전을 올렸으므로 로컬
+  PC의 기존 인덱스도 자동으로 새로 만들어집니다.
+- 결과: 테스트 133건이 모두 통과합니다.
