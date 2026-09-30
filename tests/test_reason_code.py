@@ -80,6 +80,44 @@ def test_no_match_when_reason_code_table_is_empty(monkeypatch, tmp_path):
     assert mapper.search("아무 의미 없는 질의") == []
 
 
+def test_index_follows_reason_code_master_changes(monkeypatch, tmp_path):
+    """관리자 화면처럼 DB의 사유코드를 추가·비활성화하면 다음 검색부터 반영된다."""
+
+    import config.settings as config_settings
+    from database.models import ReasonCode as ReasonCodeORM
+    from tests.conftest import make_isolated_get_session
+
+    fake_settings = config_settings.Settings(
+        llm_mode="mock", chroma_persist_dir=str(tmp_path / "chroma_refresh_test")
+    )
+    get_session = make_isolated_get_session(tmp_path)
+    monkeypatch.setattr(mapper_module, "get_session", get_session)
+    monkeypatch.setattr(mapper_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(embedding_client_module, "get_settings", lambda: fake_settings)
+
+    def _add(code: str, name: str, keyword: str) -> None:
+        with get_session() as session:
+            session.add(
+                ReasonCodeORM(
+                    code=code, name=name, category="경상거래", description=f"{name} 송금",
+                    keywords=[keyword], required_documents=[], regulation_tags=[],
+                )
+            )
+
+    _add("FX-9001", "해외유학 학비", "유학")
+    mapper = ReasonCodeMapper()
+    assert [c.reason_code.code for c in mapper.search("해외유학 학비 송금")] == ["FX-9001"]
+
+    _add("FX-9002", "가상자산 매입", "가상자산")
+    codes = [c.reason_code.code for c in ReasonCodeMapper().search("가상자산 매입 송금")]
+    assert codes[0] == "FX-9002"
+
+    with get_session() as session:
+        session.query(ReasonCodeORM).filter_by(code="FX-9002").update({"is_active": False})
+    codes = [c.reason_code.code for c in ReasonCodeMapper().search("가상자산 매입 송금")]
+    assert codes == ["FX-9001"]
+
+
 def test_required_documents_result_from_reason_code():
     """build_required_documents_result는 RAG 조문 매치가 있어야 서류를 추출한다.
 

@@ -1,28 +1,28 @@
 """FIXAR Vanilla Web UI용 FastAPI 연결 계층.
 
-이 파일과 web/ 폴더를 기존 프로젝트 루트에 복사한 뒤 uvicorn으로 실행한다.
-기존 services/, schemas/, database/, rag/ 코드는 수정하지 않고 재사용한다.
+Render에서 ``uvicorn render_api:app``으로 실행하고, netlify/ 정적 화면이 이 API를
+호출한다. 업무 로직은 Streamlit 화면과 같은 services/, schemas/, database/, rag/
+코드를 그대로 재사용한다.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
-import json
 import re
 import os
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, String, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -56,6 +56,9 @@ from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 ALLOWED = {".pdf": {"application/pdf"}, ".jpg": {"image/jpeg"}, ".jpeg": {"image/jpeg"}, ".png": {"image/png"}}
+# 브라우저·OS에 따라 파일 종류를 모르면 이 값으로 보낸다. 실제 형식은 아래
+# _magic_ok()가 파일 앞부분으로 확인하므로 이 값도 받는다.
+GENERIC_CONTENT_TYPES = {"application/octet-stream"}
 COUNTRIES = {
     "US":"미국","GB":"영국","JP":"일본","CN":"중국","KR":"대한민국","DE":"독일","FR":"프랑스","CA":"캐나다","AU":"호주","SG":"싱가포르",
     "HK":"홍콩","IN":"인도","ID":"인도네시아","VN":"베트남","TH":"태국","MY":"말레이시아","PH":"필리핀","TW":"대만","NZ":"뉴질랜드","CH":"스위스",
@@ -154,6 +157,8 @@ class ProcedurePayload(BaseModel):
     # 신청서의 송금 통화·금액 원문. USD가 아니면 한국은행 ECOS 환율로 환산한다.
     currency: str | None = Field(default=None, max_length=20)
     amount: Decimal | None = None
+    # 비거주자·외국인거주자는 거주자 무증빙 예외(제4-3조) 대신 제4-4조를 적용한다.
+    residence_status: str | None = Field(default=None, pattern=r"^(RESIDENT|NON_RESIDENT|FOREIGN_RESIDENT)$")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -164,7 +169,12 @@ async def lifespan(_: FastAPI):
                 session.add(PurposeCodeMaster(code=entry.code,major_name=entry.major_name,middle_name=entry.middle_name,minor_seq=entry.minor_seq,is_active=True))
     yield
 
-app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan)
+# 자동 API 문서(/docs, /redoc, /openapi.json)는 관리자 API까지 전체 목록을 공개하므로
+# 기본으로 끈다. 로컬에서 확인할 때만 ENABLE_API_DOCS=true로 켠다.
+_docs_enabled=os.getenv("ENABLE_API_DOCS","").strip().lower() in {"1","true","yes"}
+app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan,
+              docs_url="/docs" if _docs_enabled else None, redoc_url="/redoc" if _docs_enabled else None,
+              openapi_url="/openapi.json" if _docs_enabled else None)
 origins=[x.strip().rstrip("/") for x in os.getenv("FRONTEND_ORIGINS","http://localhost:5500,http://127.0.0.1:5500").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 
@@ -200,7 +210,8 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 def admin_login(payload:AdminLoginPayload):
     configured=os.getenv("ADMIN_PASSWORD","")
     if not configured: raise HTTPException(503,"서버에 ADMIN_PASSWORD가 설정되지 않았습니다.")
-    if not hmac.compare_digest(payload.password,configured): raise HTTPException(401,"최고 관리자 암호가 올바르지 않습니다.")
+    # compare_digest는 str이면 ASCII만 받으므로(한글 암호 입력 시 500) 바이트로 비교한다.
+    if not hmac.compare_digest(payload.password.encode("utf-8"),configured.encode("utf-8")): raise HTTPException(401,"최고 관리자 암호가 올바르지 않습니다.")
     return {"token":_issue_admin_token(),"expires_in":3600}
 
 @app.get("/")
@@ -245,7 +256,7 @@ def _magic_ok(path: Path, suffix: str) -> bool:
 @app.post("/api/ocr")
 def ocr(file: UploadFile = File(...)):
     suffix=Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED or (file.content_type and file.content_type not in ALLOWED[suffix]):
+    if suffix not in ALLOWED or (file.content_type and file.content_type not in ALLOWED[suffix]|GENERIC_CONTENT_TYPES):
         raise HTTPException(415,"PDF, JPG, PNG 신청서만 업로드할 수 있습니다.")
     upload_dir=Path(get_settings().data_dir)/"uploads";upload_dir.mkdir(parents=True,exist_ok=True)
     # Mock OCR의 파일명 키워드 시나리오는 보존하되 경로문자와 특수문자는 제거한다.
@@ -264,7 +275,8 @@ def ocr(file: UploadFile = File(...)):
         return result
     except OCRError as exc: raise HTTPException(422,str(exc)) from exc
     finally:
-        if path.exists() and size>MAX_UPLOAD_BYTES: path.unlink(missing_ok=True)
+        # 신청서에는 개인정보가 있어 OCR이 끝나면(성공·실패 모두) 서버에 남기지 않는다.
+        path.unlink(missing_ok=True)
 
 def _display(value: Any)->str:
     if value is None:return ""
@@ -369,7 +381,8 @@ def procedure(payload:ProcedurePayload):
         else:
             conversion={"source":None,"error":error}
     result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,is_capital_transaction=payload.is_capital_transaction,
-                                      is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd)
+                                      is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd,
+                                      residence_status=payload.residence_status)
     return {**jsonable_encoder(result),"usd_conversion":conversion}
 
 @app.put("/api/transactions/{transaction_id}/documents")
@@ -400,13 +413,27 @@ def _mask(value:str|None,keep:int=4):
     if not value:return "-"
     return value[:keep]+"*"*max(0,len(value)-keep)
 
+# 인증 없이 열리는 처리 로그에서는 고객 데이터 화면(/api/customers)과 같이
+# 식별번호·계좌번호를 가린다. 원문은 관리자 API(/api/admin/logs)에서만 보인다.
+_MASKED_CORRECTION_FIELDS={"식별번호","출금 계좌번호"}
+
+def _masked_correction(value:dict)->dict:
+    ocr,confirmed=_mask(value.get("ocr")),_mask(value.get("confirmed"))
+    # 가린 부분만 달라 두 값이 같아 보이면 수정 내역이 사라져 보이지 않게 표시한다.
+    if ocr==confirmed:confirmed+=" (가려진 자리 수정)"
+    return {"ocr":ocr,"confirmed":confirmed}
+
+def _public_corrections(corrections:dict|None):
+    if not corrections:return corrections
+    return {k:(_masked_correction(v) if k in _MASKED_CORRECTION_FIELDS and isinstance(v,dict) else v) for k,v in corrections.items()}
+
 @app.get("/api/logs")
 def logs(q:str=""):
     term=q.strip().lower()
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":t.ocr_corrections}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":t.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections)}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 

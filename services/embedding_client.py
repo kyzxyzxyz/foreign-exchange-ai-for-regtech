@@ -15,6 +15,11 @@
 주의: 세 백엔드는 벡터 차원/의미 체계가 다르므로, 같은 이름의 Vector DB
 컬렉션을 공유하지 않도록 백엔드별로 컬렉션 이름을 구분한다
 (``backend_name`` 참고).
+
+배포 API는 요청마다 ``EmbeddingClient``를 새로 만든다. 그때마다 연결 확인
+호출을 보내면 응답이 느려지고 Cloudflare 무료 한도도 쓰므로, 어느 백엔드에
+연결됐는지는 ``_PROBE_TTL_SECONDS`` 동안 기억해 둔다. 실제 임베딩 호출이
+실패하면 기억한 값을 지워 다음 생성 때 다시 확인한다.
 """
 
 from __future__ import annotations
@@ -22,6 +27,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import threading
+import time
 from typing import Sequence
 
 from config.settings import get_settings
@@ -35,6 +42,28 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 _HASH_DIM = 256
+_PROBE_TTL_SECONDS = 300
+
+# (설정 조합) -> (연결에 성공한 backend_name, 확인한 시각)
+_probe_cache: dict[tuple, tuple[str, float]] = {}
+_probe_lock = threading.Lock()
+
+
+def reset_backend_cache() -> None:
+    """기억해 둔 연결 확인 결과를 지운다(설정을 바꾼 뒤나 테스트에서 사용)."""
+
+    with _probe_lock:
+        _probe_cache.clear()
+
+
+def _probe_key(settings) -> tuple:
+    return (
+        settings.llm_mode,
+        settings.ollama_embed_base_url or settings.ollama_base_url,
+        settings.ollama_embed_model,
+        settings.cloudflare_embed_account_id,
+        settings.cloudflare_embed_model,
+    )
 _TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣]+")
 
 
@@ -75,13 +104,35 @@ class EmbeddingClient:
             host=settings.ollama_embed_base_url,
             api_key=settings.ollama_embed_api_key,
         )
+        self._probe_key = _probe_key(settings)
+        with _probe_lock:
+            cached = _probe_cache.get(self._probe_key)
+        if cached is not None and time.monotonic() - cached[1] < _PROBE_TTL_SECONDS:
+            self.backend_name = cached[0]
+            if self.backend_name == "ollama":
+                self._client = client
+            return
+
+        self.backend_name = self._probe(client)
+        with _probe_lock:
+            _probe_cache[self._probe_key] = (self.backend_name, time.monotonic())
+
+    def _forget_probe(self) -> None:
+        key = getattr(self, "_probe_key", None)
+        if key is not None:
+            with _probe_lock:
+                _probe_cache.pop(key, None)
+
+    def _probe(self, client) -> str:
+        """Ollama -> Cloudflare 순서로 연결을 확인하고 성공한 backend_name을 반환한다."""
+
+        settings = self._settings
         try:
             # 초기화 시점에 한 번 연결을 확인하여, 컬렉션 이름(backend_name)이
             # 인덱싱 도중 바뀌어 벡터 차원이 섞이는 상황을 방지한다.
             client.embeddings(model=settings.ollama_embed_model, prompt="ping")
             self._client = client
-            self.backend_name = "ollama"
-            return
+            return "ollama"
         except Exception:
             logger.warning(
                 "Ollama 임베딩 연결 확인에 실패하여 Cloudflare Workers AI 임베딩을 시도합니다.",
@@ -98,8 +149,7 @@ class EmbeddingClient:
                     base_url=settings.cloudflare_embed_base_url,
                     timeout=settings.cloudflare_embed_timeout,
                 )
-                self.backend_name = "cloudflare"
-                return
+                return "cloudflare"
             except CloudflareEmbedError:
                 logger.warning(
                     "Cloudflare Workers AI 임베딩 연결 확인에 실패하여 경량 해시 임베딩으로 대체합니다.",
@@ -109,6 +159,7 @@ class EmbeddingClient:
             logger.warning(
                 "Cloudflare Workers AI 자격증명이 없어 경량 해시 임베딩으로 대체합니다."
             )
+        return "hash"
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         if self.backend_name == "ollama" and self._client is not None:
@@ -126,6 +177,7 @@ class EmbeddingClient:
                 )
                 self._client = None
                 self.backend_name = "hash"
+                self._forget_probe()
 
         if self.backend_name == "cloudflare":
             try:
@@ -143,5 +195,6 @@ class EmbeddingClient:
                     exc_info=True,
                 )
                 self.backend_name = "hash"
+                self._forget_probe()
 
         return [_hash_embed(t) for t in texts]

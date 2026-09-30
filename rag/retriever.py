@@ -16,7 +16,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import chromadb
-from sqlalchemy import select
 
 from config.settings import get_settings
 from database.connection import get_session
