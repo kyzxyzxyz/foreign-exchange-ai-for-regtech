@@ -39,7 +39,7 @@ def _scenario_real_estate() -> OCRExtractionResult:
                 recipient_type="INDIVIDUAL",
                 recipient_name="JOHN MICHAEL SMITH",
                 recipient_country="US",
-                beneficiary_bank_name="CHASE BANK N.A.",
+                beneficiary_bank_name="DEUTSCHE BANK TRUST COMPANY AMERICAS",
                 swift_bic="BKTRUS33XXX",
             ),
         ),

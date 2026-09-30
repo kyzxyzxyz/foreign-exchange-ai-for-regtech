@@ -1,5 +1,5 @@
 swift_code,bank_name,country_code,is_sanctioned,sanction_reason,estimated_days,handling_note
-BKTRUS33XXX,CHASE BANK N.A.,US,false,,T+1,현지 시차로 인해 당일 입금이 어려울 수 있음
+BKTRUS33XXX,DEUTSCHE BANK TRUST COMPANY AMERICAS,US,false,,T+1,현지 시차로 인해 당일 입금이 어려울 수 있음
 CITIUS33XXX,CITIBANK N.A.,US,false,,T+1,대형 은행으로 처리 지연 사례 적음
 BOFAUS3NXXX,BANK OF AMERICA N.A.,US,false,,T+1,수취계좌번호 자릿수 확인 필요
 WFBIUS6SXXX,WELLS FARGO BANK N.A.,US,false,,T+1,중계은행 경유 시 소요시간 증가 가능
