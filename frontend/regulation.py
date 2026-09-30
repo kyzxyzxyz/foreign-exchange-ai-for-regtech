@@ -147,6 +147,9 @@ def render() -> None:
     procedure_documents: list[str] = []
     # ⑥ 요약이 배포 화면처럼 "지급절차 판정 불가"를 확인 항목으로 잡도록 남기는 판정 문구.
     procedure_blocked_message: str | None = None
+    # 처리 완료 때 거래에 남겨, 무증빙이면 같은 고객의 다음 조회부터 연간 누계에 더한다.
+    cumulative_added_usd: Decimal | None = None
+    small_amount_exception = False
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
@@ -179,10 +182,17 @@ def render() -> None:
 
                 r1, r2, r3 = st.columns(3)
                 r1.metric("연간한도(USD)", f"{limit:,.0f}" if limit else "-")
-                r2.metric("연간누계액(USD)", f"{accumulated:,.0f}")
+                processed_usd = getattr(system_lookup, "processed_cumulative_usd", Decimal("0"))
+                r2.metric(
+                    "연간누계액(USD)",
+                    f"{accumulated:,.0f}",
+                    help=f"당행에서 올해 무증빙으로 처리 완료한 {processed_usd:,.0f}달러 포함" if processed_usd else None,
+                )
                 r3.metric("잔여한도액(USD)", f"{remaining:,.0f}" if remaining is not None else "-")
                 if remaining is not None and remaining < 0:
                     st.warning("Mock 데이터 기준 연간 송금 한도를 초과했습니다.")
+                if processed_usd:
+                    st.caption(f"연간누계액에는 당행에서 올해 무증빙으로 처리 완료한 {processed_usd:,.0f}달러가 포함되어 있습니다.")
 
                 bank_status = getattr(system_lookup, "designated_bank_status", "NONE")
 
@@ -256,6 +266,7 @@ def render() -> None:
                     amount_usd=amount_usd,
                     accumulated_usd=accumulated_usd,
                     residence_status=getattr(residence, "value", residence),
+                    prior_small_exception_count=getattr(system_lookup, "small_amount_exception_count", 0) if system_lookup else 0,
                 )
 
                 if result.forced_documented_reason and not is_documented:
@@ -274,6 +285,10 @@ def render() -> None:
                 procedure_documents = list(result.additional_documents)
                 reason_docs_required = result.reason_documents_required
                 procedure_blocked_message = None if result.can_proceed_as_selected else result.message
+                cumulative_added_usd = result.cumulative_added_usd
+                small_amount_exception = result.small_amount_exception
+                if cumulative_added_usd is not None:
+                    st.caption(f"처리를 완료하면 이 송금액(USD {cumulative_added_usd:,.2f})이 연간 누계액에 더해집니다.")
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -466,6 +481,8 @@ def render() -> None:
         # 남긴다(라디오 위젯 값은 화면을 벗어나면 지워진다).
         st.session_state.payment_reason_docs_required = reason_docs_required
         st.session_state.payment_procedure_blocked_message = procedure_blocked_message
+        st.session_state.payment_cumulative_added_usd = cumulative_added_usd
+        st.session_state.payment_small_amount_exception = small_amount_exception
         if required is not None:
             st.session_state.required_documents = required
             if st.session_state.db_transaction_id:

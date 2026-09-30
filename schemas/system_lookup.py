@@ -43,3 +43,14 @@ class SystemLookupData(BaseModel):
     annual_remittance_limit_usd: Decimal | None = Field(
         default=None, description="연간 송금 한도(USD) - 등록 고객만 존재"
     )
+
+    # 당행에서 올해 처리를 완료한 같은 고객의 송금(services/system_lookup/processed.py).
+    # annual_accumulated_usd에는 이미 processed_cumulative_usd가 더해져 있다.
+    processed_cumulative_usd: Decimal = Field(
+        default=Decimal("0"),
+        description="당행에서 올해 무증빙으로 처리 완료해 연간 누계에 더한 금액(USD)",
+    )
+    small_amount_exception_count: int = Field(
+        default=0,
+        description="당행에서 올해 건당 미화 5천불 이하 예외로 처리 완료한 횟수",
+    )

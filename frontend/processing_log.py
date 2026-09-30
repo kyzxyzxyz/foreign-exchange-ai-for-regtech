@@ -20,7 +20,7 @@ from utils.kst import format_kst
 
 _COLUMNS = [
     "처리일시", "고객명", "고객유형", "거주자구분", "통화", "금액",
-    "수취인", "수취은행", "SWIFT BIC", "사유코드", "OCR 수정",
+    "수취인", "수취은행", "SWIFT BIC", "사유코드", "누계 반영(USD)", "OCR 수정",
 ]
 
 # 검색창 하나로 표에 보이는 모든 컬럼을 훑는다 - 처리일시(예: "2026-08-26"
@@ -68,6 +68,8 @@ def _load_completed_transactions() -> list[dict]:
                     "수취은행": row.beneficiary_bank_name or "-",
                     "SWIFT BIC": row.swift_bic or "-",
                     "사유코드": row.confirmed_reason_code or "-",
+                    # 무증빙으로 처리해 같은 고객의 연간 누계에 더한 금액(증빙이면 "-").
+                    "누계 반영(USD)": _format_amount(row.cumulative_usd),
                     "OCR 수정": f"{len(corrections)}개" if corrections else "-",
                     "_corrections": corrections,
                 }
