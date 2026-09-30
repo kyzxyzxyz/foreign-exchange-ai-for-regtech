@@ -141,7 +141,9 @@ async function evaluateProcedure(){if(!state.reason)return;const seq=++procedure
   syncProcedureDocuments(result.additional_documents||[]);renderFx(state.procedure.usd_conversion,documented);$("#procedureResult").innerHTML=`${state.procedure.forced_documented_reason?`<div class="warning">${esc(state.procedure.forced_documented_reason)}</div>`:""}<div class="${state.procedure.can_proceed_as_selected?"success":"warning"}"><strong>${esc(state.procedure.message)}</strong><br><small>${esc(state.procedure.citation)}</small></div>${state.procedure.notice?`<div class="warning">${esc(state.procedure.notice)}</div>`:""}`;$("#procedureAck").checked=false;updateDocsGate()}
 // 판정이 요구하는 서류(예: 비거주자·외국인거주자가 증빙으로 보낼 때의 취득경위 입증서류)를
 // 사유코드 기준 필요서류 뒤에 붙인다. 판정이 바뀌면 이전에 붙인 항목은 빼고 다시 붙인다.
-function syncProcedureDocuments(names){const prev=new Map(state.documents.filter(d=>d.fromProcedure).map(d=>[d.name,d.checked]));state.documents=[...state.documents.filter(d=>!d.fromProcedure),...names.map(name=>({name,checked:prev.get(name)||false,fromProcedure:true}))];renderRegulations()}
+function syncProcedureDocuments(names){const prev=new Map(state.documents.filter(d=>d.fromProcedure).map(d=>[d.name,d.checked]));const base=state.documents.filter(d=>!d.fromProcedure),extra=names.map(name=>({name,checked:prev.get(name)||false,fromProcedure:true}));
+  // '(요구 시)' 조건부 서류는 선택 사항이라 판정이 붙인 필수 서류보다도 뒤, 맨 끝에 둔다.
+  state.documents=[...base.filter(d=>!d.is_conditional),...extra,...base.filter(d=>d.is_conditional)];renderRegulations()}
 $("#documentsNext").onclick=async()=>{const checked=Object.fromEntries(state.documents.map(x=>[x.name,x.checked]));if(state.transactionId)await api.documents(state.transactionId,checked);$("#swiftInput").value=state.transaction?.recipient_info?.swift_bic||"";$("#swiftStale").hidden=!(state.swift&&$("#swiftInput").value.trim().toUpperCase()!==state.swiftQueried);updateSwiftGate();advance(5)};
 
 $("#swiftInput").oninput=e=>{$("#swiftStale").hidden=!(state.swift&&e.target.value.trim().toUpperCase()!==state.swiftQueried);updateSwiftGate()};

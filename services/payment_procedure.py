@@ -246,7 +246,7 @@ def _evaluate(
             projected_cumulative_usd=projected,
             message=(
                 f"반영 후 연간 누계액이 {projected:,.0f}달러로 미화 {ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 "
-                f"넘지만, 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이내라 무증빙으로 처리 가능합니다."
+                f"넘지만 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이내라 무증빙으로 처리 가능합니다."
             ),
             citation="외국환거래규정 제4-3조제1항제2호가목",
             citation_articles=("제4-3조",),
@@ -293,11 +293,20 @@ def _evaluate_non_resident(
             reason_documents_required=False,
         )
 
-    reason = (
-        f"연간 누계액이 {projected:,.0f}달러로 미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불을 넘지만"
-        if is_designated
-        else f"지정거래외국환은행이 {bank_label}이지만"
-    )
+    # 문장 앞부분: 허용(…넘지만 건당 5천불 이하라 가능)과 증빙 전환(…넘고 건당 5천불도 넘어 불가)의
+    # 연결어가 달라 따로 만든다.
+    if is_designated:
+        over_limit = (
+            f"반영 후 연간 누계액이 {projected:,.0f}달러로 미화 "
+            f"{NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불을 넘"
+        )
+        reason_allowed = f"{over_limit}지만"
+        reason_forced = f"{over_limit}고 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불도 넘어"
+    else:
+        # "미지정이고"는 어색해 지정은행이 없으면 "없고/없지만"으로 쓴다.
+        bank_stem = "지정거래외국환은행이 없" if designated_bank_status == "NONE" else f"지정거래외국환은행이 {bank_label}이"
+        reason_allowed = f"{bank_stem}지만"
+        reason_forced = f"{bank_stem}고 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불을 넘어"
 
     # 2. 건당 5천불 이하는 1~2회까지 취득경위 입증서류 없이 처리(창구 기준, 반복 시 제재 안내).
     if amount_usd <= PER_TRANSACTION_LIMIT_USD:
@@ -307,7 +316,7 @@ def _evaluate_non_resident(
             counts_toward_cumulative=True,
             projected_cumulative_usd=projected,
             message=(
-                f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이하라 취득경위 입증서류 없이 "
+                f"{reason_allowed} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이하라 취득경위 입증서류 없이 "
                 "처리 가능합니다."
             ),
             citation="외국환거래규정 제4-4조 (건당 5천불 이하 소액 송금은 창구 기준)",
@@ -326,7 +335,7 @@ def _evaluate_non_resident(
         citation="외국환거래규정 제4-4조제2항",
         citation_articles=("제4-4조",),
         forced_documented_reason=(
-            f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불을 넘어 무증빙으로 처리할 수 없습니다. "
+            f"{reason_forced} 무증빙으로 처리할 수 없습니다. "
             "증빙(취득경위 입증서류)으로 처리합니다."
         ),
     )

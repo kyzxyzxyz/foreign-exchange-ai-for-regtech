@@ -367,14 +367,20 @@ def render() -> None:
                 ).hexdigest()[:12]
                 # 판정이 요구하는 서류는 판정에 따라 달라지므로, 저장된 목록에서 빼고 지금
                 # 판정 기준으로 다시 붙인다.
-                display_items = [
+                # '(요구 시)' 조건부 서류는 선택 사항이라 판정이 붙인 필수 서류보다도 뒤, 맨 끝에 둔다.
+                base_items = [
                     item for item in required.items if item.name not in PROCEDURE_DOCUMENT_NAMES
-                ] + [
-                    RequiredDocumentItem(
-                        name=name, source_article="제4-4조", source_law_name="외국환거래규정"
-                    )
-                    for name in procedure_documents
                 ]
+                display_items = (
+                    [item for item in base_items if not item.is_conditional]
+                    + [
+                        RequiredDocumentItem(
+                            name=name, source_article="제4-4조", source_law_name="외국환거래규정"
+                        )
+                        for name in procedure_documents
+                    ]
+                    + [item for item in base_items if item.is_conditional]
+                )
                 for item in display_items:
                     checked = st.checkbox(
                         item.name, value=item.checked, key=f"doc_{doc_key_prefix}_{item.name}"
