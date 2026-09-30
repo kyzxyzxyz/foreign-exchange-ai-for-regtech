@@ -1,7 +1,7 @@
 """OCR Service 팩토리.
 
-``config.settings.Settings.ocr_mode`` 값에 따라 Mock/Vision/Qwen Cloud/
-Claude 구현을 선택한다. UI/다른 서비스는 이 팩토리를 통해서만 OCRService를 얻는다.
+``config.settings.Settings.ocr_mode`` 값에 따라 Mock/Vision/Claude 구현을
+선택한다. UI/다른 서비스는 이 팩토리를 통해서만 OCRService를 얻는다.
 
 .. note::
     이전에는 PaddleOCR(``OCR_MODE=paddle``) 모드도 있었으나, 실제 서식으로
@@ -23,11 +23,6 @@ def get_ocr_service() -> OCRService:
         from services.ocr.claude_ocr import ClaudeOCRService
 
         return ClaudeOCRService()
-
-    if settings.ocr_mode == "qwen_cloud":
-        from services.ocr.qwen_ocr import QwenCloudOCRService
-
-        return QwenCloudOCRService()
 
     if settings.ocr_mode == "vision":
         from services.ocr.vision_ocr import VisionOCRService

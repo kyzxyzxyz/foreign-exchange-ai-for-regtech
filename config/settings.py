@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     # ---- 실행 모드 ----
     llm_mode: Literal["mock", "live"] = "mock"
-    ocr_mode: Literal["mock", "vision", "qwen_cloud", "claude"] = "mock"
+    ocr_mode: Literal["mock", "vision", "claude"] = "mock"
     rag_mode: Literal["mock", "pdf", "api"] = "mock"
 
     # ---- Ollama (LLM 분석 전용) ----
@@ -68,27 +68,6 @@ class Settings(BaseSettings):
     # 난다(신청서 이미지 + 프롬프트 기준 약 4400 토큰 필요). 여유를 두고
     # 8192로 키운다. 필요하면 .env에서 조정한다.
     ollama_vision_num_ctx: int = 8192
-
-    # ---- Qwen Cloud Vision (OCR_MODE=qwen_cloud 전용) ----
-    # 로컬 Ollama 프로세스 없이 REST API만으로 동작하는 클라우드 Vision-Language
-    # 모델. Ollama Cloud가 Vision 모델을 제공하지 않아 Vision OCR이 로컬
-    # 실행을 강제했던 문제(배포 환경에서 OCR만 동작하지 않음)를 해결하기
-    # 위해 도입했다. https://www.qwencloud.com 에서 발급받은 API Key를
-    # 넣으면 된다 - Alibaba Cloud Model Studio(DashScope)의 OpenAI 호환
-    # (compatible-mode) 엔드포인트를 그대로 쓴다.
-    qwen_ocr_api_key: str | None = None
-    qwen_ocr_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    # 실제 손글씨 신청서 샘플 3장으로 비교 검증한 결과(프롬프트 md 8절·41.57 참고),
-    # qwen2.5-omni-7b(실시간 멀티모달 대화/음성용으로 튜닝된 모델)는 인쇄된
-    # 영문(은행명/SWIFT)은 잘 읽지만 손글씨 필드(이름/주민번호/계좌번호/통화)에서
-    # customer_type을 매번 CORPORATE로 잘못 찍거나, 빈 칸이면 옆 라벨 문구를
-    # 그대로 베끼는 등 심각한 오류를 보였다. 문서 인식에 특화된 qwen-vl-max로
-    # 바꾸자 같은 필드들이 대부분 정확히 인식됐다(숫자 1~2자리 오인식 정도만
-    # 남음). qwen-vl-ocr도 시도했으나 프롬프트의 필드 설명 문구를 값으로 그대로
-    # 베끼는 문제가 있어(예전 llava와 동일한 패턴) 제외했다.
-    qwen_ocr_model: str = "qwen-vl-max"
-    # Vision OCR과 동일하게 콜드 스타트/큰 이미지 처리 시간을 감안해 여유를 둔다.
-    qwen_ocr_timeout: int = 120
 
     # ---- Claude Vision (OCR_MODE=claude 전용) ----
     # Anthropic Messages API로 이미지를 보내 구조화된 JSON을 추출한다. 키와
@@ -131,8 +110,7 @@ class Settings(BaseSettings):
     # 배포 환경에서 "진짜 bge-m3"를 쓰기 위한 폴백) ----
     # 로컬 Ollama(위 OLLAMA_EMBED_*)에 연결하지 못하면(배포 환경 등) 이 클라우드
     # 임베딩을 시도한다. Cloudflare Workers AI가 로컬과 완전히 동일한 모델
-    # (``@cf/baai/bge-m3``)을 그대로 호스팅하므로(아래 Qwen Cloud 임베딩과
-    # 달리 근사 대체 모델이 아니다), 배포 환경에서도 로컬과 동일한 벡터
+    # (``@cf/baai/bge-m3``)을 그대로 호스팅하므로, 배포 환경에서도 로컬과 동일한 벡터
     # 공간을 쓸 수 있다. 하루 10,000 뉴런까지 무료(가입에 신용카드 불필요) -
     # https://dash.cloudflare.com/profile/api-tokens 에서 "Workers AI" 권한이
     # 있는 API Token을, 대시보드 우측 사이드바에서 Account ID를 확인한다.
@@ -141,17 +119,6 @@ class Settings(BaseSettings):
     cloudflare_embed_model: str = "@cf/baai/bge-m3"
     cloudflare_embed_base_url: str = "https://api.cloudflare.com/client/v4"
     cloudflare_embed_timeout: int = 30
-
-    # ---- Qwen Cloud Embedding (위 Cloudflare마저 없거나 실패했을 때의 2차 폴백) ----
-    # Ollama Cloud는 임베딩 모델을 제공하지 않지만, 이미 OCR에 쓰고 있는 Qwen
-    # Cloud(DashScope) 계정은 별도 텍스트 임베딩 모델(text-embedding-v3, bge-m3와는
-    # 다른 모델 - 근사 대체용)도 제공하므로 로컬 설치 없이 배포 환경에서도 최소한
-    # 의미 기반 임베딩은 쓸 수 있다. 비워두면 QWEN_OCR_API_KEY를 그대로
-    # 재사용한다(같은 DashScope 계정이면 키를 따로 안 받아도 됨).
-    qwen_embed_api_key: str | None = None
-    qwen_embed_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    qwen_embed_model: str = "text-embedding-v3"
-    qwen_embed_timeout: int = 30
 
     # ---- Database ----
     database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'fx_remittance.db').as_posix()}"

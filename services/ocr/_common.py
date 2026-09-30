@@ -1,7 +1,7 @@
 """Vision 기반 OCR 구현체가 공유하는 프롬프트/파싱/정규화 로직.
 
-``vision_ocr.py``(로컬 Ollama Vision)와 ``qwen_ocr.py``(Qwen Cloud, REST)는
-호출 방식(SDK vs REST API)만 다를 뿐 "이미지를 프롬프트와 함께 Vision-Language
+``vision_ocr.py``(로컬 Ollama Vision)와 ``claude_ocr.py``(Anthropic API)는
+모델 호출 방식만 다를 뿐 "이미지를 프롬프트와 함께 Vision-Language
 모델에 보내고, 돌아온 JSON을 CustomerProfile/TransactionRequest로 변환한다"는
 로직은 완전히 동일하다. 이 모듈에 그 공통 로직을 모아 중복 구현을 피한다.
 """
