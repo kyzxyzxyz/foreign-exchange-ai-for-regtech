@@ -333,7 +333,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 133건이 모두 통과합니다.
+현재 136건이 모두 통과합니다.
 
 ---
 
