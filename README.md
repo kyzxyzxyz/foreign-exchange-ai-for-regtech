@@ -106,35 +106,59 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 
 ---
 
-## 2. 실행 모드 (.env)
+## 2. 실행 모드와 외부 API (.env)
 
-세 가지 모드를 `.env`(배포판은 Render 환경변수)로 독립적으로 전환합니다. 섞어 쓸
-수 있습니다(예: OCR은 Mock, LLM은 실제 모델).
+모든 설정은 `.env`(배포판은 Render 환경변수)로 바꾸며, 서로 독립적이라 섞어 쓸 수
+있습니다(예: OCR은 Mock, LLM은 실제 모델). 이 절의 표는 두 가지 값을 구분합니다.
 
-- **기본값**: 코드와 `.env.example`에 들어 있는 값입니다. 키 없이 바로 실행되도록 모두
-  `mock`입니다.
+- **기본값**: 코드와 `.env.example`에 들어 있는 값입니다. API 키 없이 바로 실행되도록
+  외부 API를 쓰지 않습니다.
 - **배포판**: Render 배포 서버에 실제로 설정된 값(`render.yaml`)입니다.
 
-| 변수 | 선택지 | 기본값 | 배포판 | 설명 |
+| 기능 | 설정 | 기본값 | 배포판 | 자세히 |
 |---|---|---|---|---|
-| `LLM_MODE` | `mock` / `live` | `mock` | `live` | `live`면 Ollama로 거래 문맥 분석, 사유코드·법령 검색에 실제 임베딩 사용 |
-| `OCR_MODE` | `mock` / `vision` / `claude` | `mock` | `claude` | 아래 "OCR 모드" 참고 |
-| `RAG_MODE` | `mock` / `pdf` / `api` | `mock` | `api` | `api`면 국가법령정보 API의 최신 원문을 색인 |
-
-`BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌
-송금액을 미화로 자동 환산하고, 비워두면 은행원이 USD 환산액을 직접 입력합니다.
+| LLM 거래 문맥 분석 | `LLM_MODE` | `mock` (규칙 기반) | `live` (Ollama Cloud `gpt-oss:120b-cloud`) | 2.1 |
+| 신청서 OCR | `OCR_MODE` | `mock` (파일명 시나리오) | `claude` (Claude Vision `claude-opus-4-8`) | 2.2 |
+| 사유코드·법령 임베딩 | `LLM_MODE`와 Cloudflare 키로 결정 | 해시 임베딩 | Cloudflare Workers AI `@cf/baai/bge-m3` | 2.3 |
+| 법령 원문 | `RAG_MODE` | `mock` (샘플 규정) | `api` (국가법령정보 공동활용 API) | 2.4 |
+| 미화 환산 | `BOK_ECOS_API_KEY` | 비움 (은행원이 USD 환산액 입력) | 설정 (한국은행 ECOS 자동 환산) | 2.5 |
 
 > **주의**: `.env`에 `KEY=값  # 설명`처럼 값과 같은 줄에 주석을 달지 마세요.
 > `python-dotenv`가 주석까지 값으로 읽어서, 그 값이 HTTP 헤더에 들어가면
 > `UnicodeEncodeError`가 납니다. 설명은 값 윗줄에 따로 적으세요.
 
-### OCR 모드
+### 2.1 LLM 거래 문맥 분석 (LLM_MODE)
 
-| 모드 | 방식 | 쓰는 곳 |
+| 설정 | 방식 | 쓰는 곳 |
 |---|---|---|
-| `mock` | 파일명 키워드로 고정 시나리오 반환 | 기본값. 설치 없이 시연 |
-| `vision` | 로컬 Ollama Vision(`qwen2.5vl`) | 로컬 개발. 배포 서버에서는 로컬 Ollama를 띄울 수 없어 동작하지 않음 |
-| `claude` | Anthropic Claude Vision(`claude-opus-4-8`) | **배포판** |
+| `LLM_MODE=mock` | 송금 목적의 키워드를 규칙으로 매칭 | 기본값. 키 없이 시연 |
+| `LLM_MODE=live` + Ollama Cloud | `gpt-oss:120b-cloud` | **배포판**. 로컬에서도 키만 넣으면 사용 |
+| `LLM_MODE=live` + 로컬 Ollama | `llama3.1` 등 | 로컬 개발(키 없이 무료) |
+
+```dotenv
+LLM_MODE=live
+# Ollama Cloud (배포판과 같음). 키는 ollama.com에서 발급
+OLLAMA_BASE_URL=https://ollama.com
+OLLAMA_MODEL=gpt-oss:120b-cloud
+OLLAMA_API_KEY=발급받은_키
+# 로컬 Ollama로 무료로 쓰려면 위 세 줄 대신
+# OLLAMA_BASE_URL=http://localhost:11434
+# OLLAMA_MODEL=llama3.1
+# OLLAMA_API_KEY=
+```
+
+- LLM·Vision·임베딩은 접속 정보(`OLLAMA_*` / `OLLAMA_VISION_*` / `OLLAMA_EMBED_*`)가
+  서로 독립입니다. Ollama Cloud는 Vision·임베딩 모델을 제공하지 않아서 Vision과
+  임베딩의 접속 주소는 로컬 Ollama(`http://localhost:11434`)가 기본입니다.
+- `LLM_MODE=live`로 바꾸면 임베딩도 실제 모델을 시도합니다(2.3).
+
+### 2.2 신청서 OCR (OCR_MODE)
+
+| 설정 | 방식 | 쓰는 곳 |
+|---|---|---|
+| `OCR_MODE=mock` | 파일명 키워드로 고정 시나리오 반환(1절 "Mock OCR 시나리오") | 기본값. 설치 없이 시연 |
+| `OCR_MODE=vision` | 로컬 Ollama Vision `qwen2.5vl` | 로컬 개발. 배포 서버에서는 로컬 Ollama를 띄울 수 없어 동작하지 않음 |
+| `OCR_MODE=claude` | Anthropic Claude Vision `claude-opus-4-8` | **배포판** |
 
 - 모든 모드가 JPG·PNG·PDF를 받습니다. PDF는 첫 페이지만 인식합니다.
 - 프롬프트·JSON 파싱·스키마 정규화는 `services/ocr/_common.py`를 공유하므로
@@ -144,63 +168,56 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
   개인정보가 외부 API로 나가지 않도록 자체 호스팅 Vision 모델을 검토해야
   합니다. 모델 선정 근거는 프롬프트 md 8절을 참고하세요.
 
-### Claude 설정 (OCR_MODE=claude)
+**`vision` 설정**: `ollama pull qwen2.5vl` 후 `OCR_MODE=vision`으로 바꿉니다. 이미지
+토큰이 컨텍스트를 넘어 `exceed_context_size_error`가 나면 `OLLAMA_VISION_NUM_CTX`
+(기본 `8192`)를 올립니다.
 
-키와 접속 주소만 바꾸면 코드 수정 없이 전환됩니다.
+**`claude` 설정**: 키와 접속 주소만 바꾸면 코드 수정 없이 전환됩니다.
 
-```dotenv
-OCR_MODE=claude
-# 테스트 기간 - SSAFY GMS 등 프록시 키
-CLAUDE_OCR_API_KEY=프록시_키
-CLAUDE_OCR_BASE_URL=프록시_주소
-# 제출/운영 - Anthropic 직접 발급 키 (https://platform.claude.com)
-# CLAUDE_OCR_API_KEY=sk-ant-...
-# CLAUDE_OCR_BASE_URL=            (비우면 https://api.anthropic.com)
-```
+| 설정 | 기본값 | 배포판 |
+|---|---|---|
+| `CLAUDE_OCR_API_KEY` | 비움 | SSAFY GMS 키 (제출 시 본인 Anthropic 키로 교체) |
+| `CLAUDE_OCR_BASE_URL` | 비움 (`https://api.anthropic.com`) | `https://gms.ssafy.io/gmsapi/api.anthropic.com` (Anthropic 키로 바꿀 때 비움) |
+| `CLAUDE_OCR_AUTH_HEADER` | `x-api-key` | `x-api-key` |
+| `CLAUDE_OCR_MODEL` | `claude-opus-4-8` | `claude-opus-4-8` |
 
-- 프록시가 `Authorization: Bearer <키>`를 요구하면 `CLAUDE_OCR_AUTH_HEADER=bearer`로
-  바꿉니다(기본 `x-api-key`).
-- 모델은 `CLAUDE_OCR_MODEL`(기본 `claude-opus-4-8`)로 바꿀 수 있습니다.
+- `CLAUDE_OCR_AUTH_HEADER`는 키를 담아 보낼 헤더입니다. Anthropic과 GMS는
+  `x-api-key`이고, `Authorization: Bearer <키>`만 받는 프록시라면 `bearer`로 바꿉니다.
 - 긴 변이 1800px 또는 3.5MB를 넘는 사진은 보내기 전에 JPEG로 축소합니다.
 - 구현: `services/ocr/claude_ocr.py`
 
-### Ollama 설정 (LLM_MODE=live / OCR_MODE=vision)
+### 2.3 사유코드·법령 임베딩
 
-LLM·Vision·임베딩은 접속 정보(`OLLAMA_*` / `OLLAMA_VISION_*` / `OLLAMA_EMBED_*`)가
-서로 독립입니다. Ollama Cloud는 Vision·임베딩 모델을 제공하지 않아 접속 주소의 기본값은
-**LLM은 Ollama Cloud, Vision·임베딩은 로컬 Ollama**입니다.
+별도 모드 변수 없이 `LLM_MODE`와 설정된 키에 따라 `services/embedding_client.py`가
+아래 순서로 연결에 성공한 첫 백엔드를 씁니다.
 
-| 용도 | 기본 모델 | 기본 접속 | 비고 |
+| 순서 | 백엔드 | 조건 | 쓰는 곳 |
 |---|---|---|---|
-| LLM 분석 | `gpt-oss:120b-cloud` | Ollama Cloud | [ollama.com](https://ollama.com)에서 발급한 키를 `OLLAMA_API_KEY`에 입력 |
-| Vision OCR | `qwen2.5vl` | 로컬 (`http://localhost:11434`) | `ollama pull qwen2.5vl` |
-| 임베딩 | `bge-m3` | 로컬 | `ollama pull bge-m3` |
+| 1 | 로컬 Ollama `bge-m3` | `LLM_MODE=live`, 로컬 Ollama에 `bge-m3`가 있음 | 로컬 개발 |
+| 2 | Cloudflare Workers AI `@cf/baai/bge-m3` | `LLM_MODE=live`, `CLOUDFLARE_EMBED_*` 설정 | **배포판** |
+| 3 | 해시 임베딩 | `LLM_MODE=mock`이거나 위가 모두 실패 | 기본값 |
 
-- 키 없이 로컬에서만 쓰려면 `OLLAMA_BASE_URL=http://localhost:11434`,
-  `OLLAMA_MODEL=llama3.1`로 바꾸고 `ollama pull llama3.1`을 실행합니다.
-- `OLLAMA_VISION_NUM_CTX`(기본 `8192`): 이미지 토큰이 컨텍스트를 넘어
-  `exceed_context_size_error`가 나면 올립니다.
+- 로컬 Ollama: `ollama pull bge-m3`. 원클릭 셋업이 자동으로 받습니다.
+- Cloudflare: `CLOUDFLARE_EMBED_ACCOUNT_ID`와 Workers AI 권한이 있는
+  `CLOUDFLARE_EMBED_API_TOKEN`을 넣습니다
+  ([API Tokens](https://dash.cloudflare.com/profile/api-tokens)). 로컬과 같은 모델이라
+  벡터 공간이 같습니다.
+- 해시 임베딩은 검색은 동작하지만 의미 검색만큼 정확하지 않습니다.
+- 백엔드마다 벡터 공간이 달라 ChromaDB 컬렉션을 따로 씁니다. 실제로 쓰이는
+  백엔드는 사이드바의 RAG 표시(`/api/config`)에 나옵니다.
+- 배포 서버에는 임베딩용 Ollama가 없어 1번이 항상 실패하고 2번으로 넘어갑니다. 이때
+  로그에 "Ollama 임베딩 연결 확인에 실패하여 Cloudflare Workers AI 임베딩을
+  시도합니다" 경고가 남는 것은 정상입니다.
 
-### 임베딩 폴백 (사유코드·법령 검색)
+### 2.4 법령 원문 (RAG_MODE)
 
-`LLM_MODE=live`일 때 `services/embedding_client.py`가 연결에 성공한 첫 백엔드를
-씁니다.
+| 설정 | 원문 | 쓰는 곳 |
+|---|---|---|
+| `RAG_MODE=mock` | `rag/sample_regulations.py`의 샘플 규정(실제 법령 아님, 화면에 "🧪 샘플" 표시) | 기본값. 키 없이 시연 |
+| `RAG_MODE=pdf` | `data/regulations/`의 국가법령정보센터 PDF | 로컬 개발(선택) |
+| `RAG_MODE=api` | 국가법령정보 공동활용 API의 최신 원문 | **배포판**, 권장 |
 
-1. **로컬 Ollama** `bge-m3` - 로컬 개발에서 사용
-2. **Cloudflare Workers AI** `@cf/baai/bge-m3` - 배포판에서 사용. 로컬과 같은
-   모델입니다. `CLOUDFLARE_EMBED_ACCOUNT_ID`와 Workers AI 권한이 있는
-   `CLOUDFLARE_EMBED_API_TOKEN`을 넣습니다
-   ([API Tokens](https://dash.cloudflare.com/profile/api-tokens)).
-3. **해시 임베딩** - 위가 모두 실패하거나 `LLM_MODE=mock`일 때. 검색은 동작하지만
-   정확도가 낮습니다.
-
-백엔드마다 벡터 공간이 달라 ChromaDB 컬렉션을 따로 씁니다. 실제로 쓰이는
-백엔드는 사이드바의 RAG 표시(`/api/config`)에 나옵니다. 배포 서버에는 임베딩용
-Ollama가 없어 1번이 항상 실패하고 2번으로 넘어갑니다. 이때 로그에 "Ollama 임베딩
-연결 확인에 실패하여 Cloudflare Workers AI 임베딩을 시도합니다" 경고가 남는 것은
-정상입니다.
-
-### 국가법령정보 공동활용 API (RAG_MODE=api, 권장)
+**`api` 설정**
 
 ```dotenv
 RAG_MODE=api
@@ -208,8 +225,8 @@ LAW_API_KEY=발급받은_OC_값
 ```
 
 > **IP 화이트리스트 등록이 필요합니다.** [open.law.go.kr](https://open.law.go.kr)
-> 마이페이지 > OPEN API 신청 > 신청 내역 > 수정에서 등록한 IP의 요청만
-> 허용합니다. 등록되지 않은 IP로 호출하면 "사용자 정보 검증에 실패하였습니다"
+> 마이페이지 > OPEN API 신청 > 신청 내역 > 수정의 "서버장비의 IP주소"에 등록한 IP의
+> 요청만 허용합니다. 등록되지 않은 IP로 호출하면 "사용자 정보 검증에 실패하였습니다"
 > 오류가 납니다. CIDR 표기(`/24`)는 지원하지 않아 IP를 하나씩 등록해야 합니다.
 >
 > - **로컬**: 개발 PC의 공인 IP(`curl ifconfig.me`) 하나를 등록합니다.
@@ -238,11 +255,19 @@ LAW_API_KEY=발급받은_OC_값
 - 자세한 검색 설계는 [`rag/RAG_API_GENERALIZED_V6.md`](rag/RAG_API_GENERALIZED_V6.md)를
   참고하세요.
 
-### 한국은행 ECOS 환율 API (④ 미화 환산)
+**`pdf` 설정**: [국가법령정보센터](https://www.law.go.kr)에서 받은 외국환거래법령 PDF를
+`data/regulations/`에 넣고 `RAG_MODE=pdf`로 바꾸면 다음 색인 때 PDF를 읽어
+색인합니다([`data/regulations/README.md`](data/regulations/README.md) 참고).
 
-무증빙 송금 한도(건당 미화 5,000불, 연간 누계 미화 100,000불)는 미화 기준이라,
-송금 통화가 USD가 아니면 [한국은행 ECOS Open API](https://ecos.bok.or.kr/api)의
-"주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)로 환산합니다.
+### 2.5 미화 환산 (BOK_ECOS_API_KEY)
+
+무증빙 송금 한도(건당 미화 5,000불, 연간 누계 미화 100,000불)는 미화 기준이라, ④
+지급절차 판정에서 송금 통화가 USD가 아니면 미화로 환산해야 합니다.
+
+| 설정 | 방식 | 쓰는 곳 |
+|---|---|---|
+| `BOK_ECOS_API_KEY` 비움 | 자동 환산 없음. 은행원이 'USD 환산액 직접 입력' 칸에 입력 | 기본값 |
+| `BOK_ECOS_API_KEY` 설정 | [한국은행 ECOS Open API](https://ecos.bok.or.kr/api) "주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)로 자동 환산 | **배포판** |
 
 ```dotenv
 BOK_ECOS_API_KEY=발급받은_인증키
@@ -253,18 +278,10 @@ BOK_ECOS_API_KEY=발급받은_인증키
 - 주말·공휴일에는 값이 없으므로 최근 14일 중 가장 최근 값을 쓰고, 기준일을
   화면에 보여줍니다. 같은 날에는 서버 메모리 캐시를 씁니다.
 - "EUR", "유로", "엔화", "USD $"처럼 적혀 있어도 ISO 코드로 바꿔 찾습니다.
-- 환산에 실패하면 사유를 보여주고 은행원이 USD 환산액을 직접 입력합니다.
-  인증키는 오류 메시지와 로그에서 가립니다.
+- 키가 있어도 환산에 실패하면 사유를 보여주고 은행원이 직접 입력합니다. 직접 입력한
+  값은 자동 환산보다 우선합니다. 인증키는 오류 메시지와 로그에서 가립니다.
 - 환산 결과는 참고용입니다. 창구 적용 환율은 은행원이 확인합니다.
 - 구현: `services/fx_rate.py`
-
-### 법령 PDF 등록 (RAG_MODE=pdf)
-
-[국가법령정보센터](https://www.law.go.kr)에서 받은 외국환거래법령 PDF를
-`data/regulations/`에 넣고 `RAG_MODE=pdf`로 바꾸면 다음 색인 때 PDF를 읽어
-색인합니다([`data/regulations/README.md`](data/regulations/README.md) 참고).
-`RAG_MODE=mock`이면 시연용 샘플 규정으로 동작하고, 화면에 "🧪 샘플 데이터"로
-표시합니다.
 
 ---
 
@@ -528,7 +545,7 @@ tests/                      # pytest
 | Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용 |
 | Render 웹 서비스 | Render 대시보드 | 무료 플랜은 한동안 요청이 없으면 잠들고, 첫 요청 때 깨어나느라 1분 안팎 걸림 |
 | Render PostgreSQL | Render 대시보드 > fixar-db | 무료 DB는 만료일이 있음. 발표·심사 기간이 만료일 안에 드는지 확인 |
-| 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2절). 등록 IP가 어긋나면 법령 검색 실패 |
+| 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2.4절). 등록 IP가 어긋나면 법령 검색 실패 |
 
 - Cloudflare 사용량은 대부분 서버가 깨어난 뒤 법령 원문을 다시 색인할 때 나옵니다.
   무료 서버는 디스크가 유지되지 않아 재시작마다 `data/law_api_cache/`,
