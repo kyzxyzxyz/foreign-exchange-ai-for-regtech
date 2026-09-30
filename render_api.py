@@ -167,7 +167,12 @@ async def lifespan(_: FastAPI):
                 session.add(PurposeCodeMaster(code=entry.code,major_name=entry.major_name,middle_name=entry.middle_name,minor_seq=entry.minor_seq,is_active=True))
     yield
 
-app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan)
+# 자동 API 문서(/docs, /redoc, /openapi.json)는 관리자 API까지 전체 목록을 공개하므로
+# 기본으로 끈다. 로컬에서 확인할 때만 ENABLE_API_DOCS=true로 켠다.
+_docs_enabled=os.getenv("ENABLE_API_DOCS","").strip().lower() in {"1","true","yes"}
+app = FastAPI(title="FIXAR API", version="1.0.0", lifespan=lifespan,
+              docs_url="/docs" if _docs_enabled else None, redoc_url="/redoc" if _docs_enabled else None,
+              openapi_url="/openapi.json" if _docs_enabled else None)
 origins=[x.strip().rstrip("/") for x in os.getenv("FRONTEND_ORIGINS","http://localhost:5500,http://127.0.0.1:5500").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 
@@ -203,7 +208,8 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 def admin_login(payload:AdminLoginPayload):
     configured=os.getenv("ADMIN_PASSWORD","")
     if not configured: raise HTTPException(503,"서버에 ADMIN_PASSWORD가 설정되지 않았습니다.")
-    if not hmac.compare_digest(payload.password,configured): raise HTTPException(401,"최고 관리자 암호가 올바르지 않습니다.")
+    # compare_digest는 str이면 ASCII만 받으므로(한글 암호 입력 시 500) 바이트로 비교한다.
+    if not hmac.compare_digest(payload.password.encode("utf-8"),configured.encode("utf-8")): raise HTTPException(401,"최고 관리자 암호가 올바르지 않습니다.")
     return {"token":_issue_admin_token(),"expires_in":3600}
 
 @app.get("/")
