@@ -89,6 +89,7 @@ def render() -> None:
             # 먼저 stale 결과를 비운다.
             st.session_state.regulation_matches = []
             st.session_state.required_documents = None
+            st.session_state.pop("payment_procedure_forced_reason", None)
         if not st.session_state.regulation_matches or stale_cache:
             # 해외직접투자 같은 특정 사유에 고정하지 않고, 현재 확정된 사유코드의
             # 이름/카테고리/키워드/거래문맥을 이용해 범용 필요서류 Query를 만든다.
@@ -204,6 +205,10 @@ def render() -> None:
                     "제10-11조(사후관리, 거래외국환은행 지정) 기준 참고 정보입니다. "
                     "최종 처리 가능 여부는 은행원이 확인하세요."
                 )
+                # 무증빙을 골랐는데 한도를 넘고 건당 5천불도 넘어 증빙 처리로 바뀐 경우,
+                # 위젯 값은 그려진 뒤에는 바꿀 수 없어 이유를 남기고 다시 그리면서 증빙으로 바꾼다.
+                if st.session_state.pop("payment_procedure_force_documented", False):
+                    st.session_state["payment_procedure_is_documented"] = True
                 is_documented = st.radio(
                     "이 송금에 대해 지급 사유를 입증하는 증빙서류를 제출/확인받습니까?",
                     options=[True, False],
@@ -252,6 +257,13 @@ def render() -> None:
                     residence_status=getattr(residence, "value", residence),
                 )
 
+                if result.forced_documented_reason and not is_documented:
+                    st.session_state["payment_procedure_force_documented"] = True
+                    st.session_state["payment_procedure_forced_reason"] = result.forced_documented_reason
+                    st.rerun()
+                forced_reason = st.session_state.get("payment_procedure_forced_reason")
+                if forced_reason and is_documented:
+                    st.warning(f"⚠️ {forced_reason}")
                 if result.can_proceed_as_selected:
                     st.success(f"✅ {result.message}")
                 else:

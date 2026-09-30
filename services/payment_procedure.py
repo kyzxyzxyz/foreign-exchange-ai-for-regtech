@@ -38,7 +38,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 ANNUAL_CUMULATIVE_LIMIT_USD = Decimal("100000")
@@ -98,10 +98,34 @@ class PaymentProcedureResult:
 
     reason_documents_required: bool = True
     """사유코드 기준 필요서류를 체크해야 하는지. 거짓이면 그 목록은 참고용이다
-    (무증빙 처리 가능, 또는 비거주자가 취득경위 입증서류만 내면 되는 경우)."""
+    (무증빙 처리 가능한 경우)."""
+
+    forced_documented_reason: str | None = None
+    """무증빙을 골랐지만 한도(거주자 10만불, 그 외 5만불)를 넘고 건당 5천불도 넘어
+    증빙 처리로 바꿨을 때 그 이유. 값이 있으면 이 결과는 증빙 기준 판정이고, 화면은
+    증빙/무증빙 선택을 증빙으로 바꾼다."""
 
 
-def evaluate_payment_procedure(
+def evaluate_payment_procedure(**kwargs) -> PaymentProcedureResult:
+    """지급 절차를 판정한다(인자는 ``_evaluate`` 참고).
+
+    무증빙을 골랐는데 한도를 넘고 건당 5천불도 넘으면 무증빙으로 처리할 수 없으므로,
+    불가 판정 대신 증빙 기준으로 다시 판정해 돌려준다(``forced_documented_reason``).
+    """
+
+    result = _evaluate(**kwargs)
+    if result.forced_documented_reason is None or kwargs.get("is_documented"):
+        return result
+    documented = _evaluate(**{**kwargs, "is_documented": True})
+    return replace(
+        documented,
+        forced_documented_reason=result.forced_documented_reason,
+        citation=f"{result.citation}, {documented.citation.removeprefix('외국환거래규정 ')}",
+        citation_articles=tuple(dict.fromkeys(result.citation_articles + documented.citation_articles)),
+    )
+
+
+def _evaluate(
     *,
     designated_bank_status: str,
     is_capital_transaction: bool,
@@ -235,14 +259,14 @@ def evaluate_payment_procedure(
         requires_documents=True,
         counts_toward_cumulative=False,
         projected_cumulative_usd=projected,
-        message=(
-            f"이 송금을 반영하면 연간 누계액이 {projected:,.0f}달러로 미화 "
-            f"{ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 초과하고, 건당 미화 "
-            f"{PER_TRANSACTION_LIMIT_USD:,.0f}불도 넘습니다. 무증빙으로 처리할 수 없으며 "
-            "증빙서류가 필요합니다."
-        ),
+        message="무증빙으로 처리할 수 없습니다.",
         citation="외국환거래규정 제4-3조제1항제1호·제2호",
         citation_articles=("제4-3조",),
+        forced_documented_reason=(
+            f"반영 후 연간 누계액이 {projected:,.0f}달러로 미화 {ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 "
+            f"넘고 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불도 넘어 무증빙으로 처리할 수 없습니다. "
+            "증빙으로 처리합니다."
+        ),
     )
 
 
@@ -292,19 +316,17 @@ def _evaluate_non_resident(
             reason_documents_required=False,
         )
 
-    # 3. 그 밖에는 취득경위 입증서류가 필요하다(제4-4조제1항).
+    # 3. 그 밖에는 무증빙 불가 - evaluate_payment_procedure가 증빙 기준으로 다시 판정한다.
     return PaymentProcedureResult(
         can_proceed_as_selected=False,
         requires_documents=True,
         counts_toward_cumulative=False,
         projected_cumulative_usd=projected,
-        message=(
-            f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불을 넘어 무증빙으로 처리할 수 없습니다. "
-            "비거주자·외국인거주자는 자금의 취득경위를 입증하는 서류가 필요합니다. 아래 필요서류에 "
-            "추가했습니다."
-        ),
-        citation="외국환거래규정 제4-4조제1항·제2항",
+        message="무증빙으로 처리할 수 없습니다.",
+        citation="외국환거래규정 제4-4조제2항",
         citation_articles=("제4-4조",),
-        additional_documents=(ACQUISITION_DOCUMENT,),
-        reason_documents_required=False,
+        forced_documented_reason=(
+            f"{reason} 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불을 넘어 무증빙으로 처리할 수 없습니다. "
+            "증빙(취득경위 입증서류)으로 처리합니다."
+        ),
     )
