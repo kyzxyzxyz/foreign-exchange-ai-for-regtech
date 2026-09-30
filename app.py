@@ -152,6 +152,7 @@ def _init_state() -> None:
         "required_documents": None,
         "required_documents_for_code": None,
         "payment_reason_docs_required": True,
+        "payment_procedure_blocked_message": None,
         "swift_result": None,
         "swift_queried_code": None,
         "db_customer_id": None,

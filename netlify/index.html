@@ -108,7 +108,7 @@
       <section class="view wide" data-step="10" hidden><div class="card"><div class="section-title"><b>⌕</b><div><h2>지정목적코드</h2><p>시연용 3자리 지정목적코드를 검색합니다.</p></div></div><div class="info">실제 은행 공식 코드가 아닌 프로토타입용 임의 코드입니다.</div><div class="table-tools"><input id="purposeSearch" type="search" placeholder="코드, 대분류, 중분류 검색"><button class="btn admin-open" data-admin-type="purpose-codes">관리자 수정</button></div><div class="table-wrap"><table><thead><tr><th>코드</th><th>대분류</th><th>중분류</th><th>소분류</th></tr></thead><tbody id="purposesBody"></tbody></table></div></div></section>
     </main>
   </div>
-  <div class="loading" id="loading" hidden><div class="spinner"></div><strong id="loadingText">처리 중입니다.</strong><small>창을 닫거나 같은 버튼을 반복해서 누르지 마세요.</small></div>
+  <div class="loading" id="loading" hidden><div class="spinner"></div><strong id="loadingText">처리 중입니다.</strong><small>응답이 오래 걸리면 취소하고 다시 시도할 수 있습니다.</small><button class="btn loading-cancel" id="loadingCancel" type="button">취소</button></div>
   <dialog id="adminDialog" class="admin-dialog"><form method="dialog" class="admin-dialog-head"><div><strong id="adminTitle">관리자 수정</strong><small>인증 세션은 1시간 후 만료됩니다.</small></div><button class="btn" value="cancel" aria-label="닫기">닫기</button></form><div id="adminContent"></div></dialog>
   <script src="./config.js"></script>
   <script type="module" src="./js/app.js"></script>
