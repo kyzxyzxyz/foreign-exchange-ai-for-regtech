@@ -64,19 +64,17 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
 
 ## 0.2 실행 모드
 
-세 가지 모드를 `.env`(배포판은 Render 환경변수)로 독립적으로 전환합니다.
-모두 `mock`이면 API 키나 외부 서비스 없이 전체 흐름을 시연할 수 있습니다.
+외부 API 사용 여부를 `.env`(배포판은 Render 환경변수)로 독립적으로 전환합니다. 기본값은
+코드와 `.env.example`의 값이고, 배포판은 Render 서버에 설정된 값(`render.yaml`)입니다.
+기본값만으로 API 키나 외부 서비스 없이 전체 흐름을 시연할 수 있습니다.
 
-| 변수 | 선택지 | 기본값 | 배포판 | 설명 |
+| 기능 | 설정 | 기본값 | 배포판 | 자세히 |
 |---|---|---|---|---|
-| `LLM_MODE` | `mock` / `live` | `mock` | `live` | `live`면 Ollama(로컬 또는 Cloud)로 거래 문맥 분석 |
-| `OCR_MODE` | `mock` / `vision` / `claude` | `mock` | `claude` | 8절 참고 |
-| `RAG_MODE` | `mock` / `pdf` / `api` | `mock` | `api` | 15절 참고 |
-
-기본값은 코드와 `.env.example`의 값이고, 배포판은 Render 서버에 설정된 값(`render.yaml`)입니다.
-
-`BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌 송금액을
-한국은행 ECOS 매매기준율로 미화 환산합니다(29절).
+| LLM 거래 문맥 분석 | `LLM_MODE` (`mock` / `live`) | `mock` (규칙 기반) | `live` (Ollama Cloud `gpt-oss:120b-cloud`) | 10절 |
+| 신청서 OCR | `OCR_MODE` (`mock` / `vision` / `claude`) | `mock` | `claude` (`claude-opus-4-8`) | 8절 |
+| 사유코드·법령 임베딩 | `LLM_MODE`와 Cloudflare 키로 결정 | 해시 임베딩 | Cloudflare Workers AI `bge-m3` | 14절 |
+| 법령 원문 | `RAG_MODE` (`mock` / `pdf` / `api`) | `mock` (샘플 규정) | `api` (국가법령정보 API) | 15절 |
+| 미화 환산 | `BOK_ECOS_API_KEY` | 비움 (은행원 직접 입력) | 설정 (한국은행 ECOS) | 29절 |
 
 ---
 
@@ -266,11 +264,11 @@ services/ocr/
 └── claude_ocr.py    # OCR_MODE=claude - Anthropic Claude Vision (claude-opus-4-8)
 ```
 
-| 모드 | 용도 | 비고 |
-|---|---|---|
-| `mock` | 키 없이 시연 | 파일명 키워드별 시나리오(36절) |
-| `vision` | 로컬 개발 | 로컬 Ollama 필요. 배포 서버에서는 실행할 수 없음 |
-| `claude` | **배포판** | API 키 필요. 키와 접속 주소만 바꿔 프록시 키(SSAFY GMS)와 Anthropic 직접 키를 전환 |
+| 모드 | 방식 | 쓰는 곳 | 비고 |
+|---|---|---|---|
+| `mock` | 파일명 키워드별 시나리오(36절) | 기본값 | 키 없이 시연 |
+| `vision` | 로컬 Ollama `qwen2.5vl` | 로컬 개발 | 로컬 Ollama 필요. 배포 서버에서는 실행할 수 없음 |
+| `claude` | Anthropic Claude Vision `claude-opus-4-8` | **배포판** | API 키 필요. 키와 접속 주소만 바꿔 프록시 키(SSAFY GMS)와 Anthropic 직접 키를 전환 |
 
 공통 동작:
 
@@ -318,6 +316,12 @@ services/llm/
 ├── ollama_service.py   # LLM_MODE=live
 └── mock_llm.py         # LLM_MODE=mock
 ```
+
+| 설정 | 방식 | 쓰는 곳 |
+|---|---|---|
+| `LLM_MODE=mock` | 송금 목적 키워드를 규칙으로 매칭(`mock_llm.py`) | 기본값 |
+| `LLM_MODE=live` + Ollama Cloud | `gpt-oss:120b-cloud` | **배포판** |
+| `LLM_MODE=live` + 로컬 Ollama | `llama3.1` 등 | 로컬 개발(키 없이) |
 
 - 로컬 Ollama(`http://localhost:11434`)와 Ollama Cloud(`https://ollama.com`)를 같은
   구현으로 지원합니다. `OLLAMA_API_KEY`를 설정하면 `Authorization: Bearer` 헤더가
@@ -404,9 +408,11 @@ LLM 거래 문맥 → 임베딩 → ChromaDB 벡터 검색 → Top-5 후보 → 
 임베딩 클라이언트(`services/embedding_client.py`)는 사유코드와 RAG가 함께 쓰며,
 `LLM_MODE=live`일 때 다음 순서로 연결을 시도합니다.
 
-1. 로컬 Ollama `bge-m3`
-2. Cloudflare Workers AI `@cf/baai/bge-m3` (로컬과 같은 모델)
-3. 경량 해시 임베딩 (위가 모두 실패하거나 `LLM_MODE=mock`)
+| 순서 | 백엔드 | 조건 | 쓰는 곳 |
+|---|---|---|---|
+| 1 | 로컬 Ollama `bge-m3` | `LLM_MODE=live`, 로컬 Ollama 있음 | 로컬 개발 |
+| 2 | Cloudflare Workers AI `@cf/baai/bge-m3` (로컬과 같은 모델) | `LLM_MODE=live`, `CLOUDFLARE_EMBED_*` 설정 | **배포판** |
+| 3 | 경량 해시 임베딩 | `LLM_MODE=mock`이거나 위가 모두 실패 | 기본값 |
 
 백엔드마다 벡터 차원이 달라 ChromaDB 컬렉션을 백엔드별로 나눕니다. 해시 임베딩으로
 떨어지면 화면에 경고를 표시하고, 모드 배지도 실제 연결된 백엔드를 보여줍니다.
@@ -432,11 +438,11 @@ LLM 거래 문맥 → 임베딩 → ChromaDB 벡터 검색 → Top-5 후보 → 
 
 `RAG_MODE`에 따라 원문을 가져옵니다.
 
-| 모드 | 원문 | 비고 |
-|---|---|---|
-| `mock` | `rag/sample_regulations.py`의 샘플 규정 | 실제 법령이 아니며 화면에 "샘플"로 표시 |
-| `pdf` | `data/regulations/`의 국가법령정보센터 PDF | 외국환거래법, 외국환거래규정 |
-| `api` | 국가법령정보 공동활용 API (**권장, 배포판**) | 외국환거래법·시행령·외국환거래규정과 참조 별지·별표 서식 |
+| 모드 | 원문 | 쓰는 곳 | 비고 |
+|---|---|---|---|
+| `mock` | `rag/sample_regulations.py`의 샘플 규정 | 기본값 | 실제 법령이 아니며 화면에 "샘플"로 표시 |
+| `pdf` | `data/regulations/`의 국가법령정보센터 PDF | 로컬 개발(선택) | 외국환거래법, 외국환거래규정 |
+| `api` | 국가법령정보 공동활용 API | **배포판**, 권장 | 외국환거래법·시행령·외국환거래규정과 별표·별지 서식 |
 
 `api` 모드 동작(`rag/law_api.py`):
 
@@ -686,8 +692,12 @@ PDF·JPG·PNG(최대 20MB)를 업로드하고 "OCR 분석 시작"을 누릅니�
 아니면 한국은행 ECOS "주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)로
 교차 환산합니다. `USD 환산액 = 송금액 × (원/해당통화 ÷ 고시 단위) ÷ (원/미국달러)`입니다.
 
-- 인증키는 `BOK_ECOS_API_KEY` 환경변수로만 받습니다. 비어 있으면 자동 환산을 하지
-  않습니다.
+| 설정 | 방식 | 쓰는 곳 |
+|---|---|---|
+| `BOK_ECOS_API_KEY` 비움 | 자동 환산 없음, 은행원이 USD 환산액 직접 입력 | 기본값 |
+| `BOK_ECOS_API_KEY` 설정 | 한국은행 ECOS 매매기준율로 자동 환산 | **배포판** |
+
+- 인증키는 `BOK_ECOS_API_KEY` 환경변수로만 받습니다.
 - 항목코드는 하드코딩하지 않고 통계표 항목 목록에서 항목명으로 찾습니다.
 - 최근 14일 중 가장 최근 값을 쓰고, 기준일을 화면에 표시합니다.
 - 환산에 실패하면 사유를 보여줍니다. 은행원이 USD 환산액을 직접 입력하면 그 값이
