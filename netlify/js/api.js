@@ -38,7 +38,7 @@ export const api = {
   procedure: payload => request("/api/payment-procedure", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   documents: (id, checked) => request(`/api/transactions/${id}/documents`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({checked})}),
   swift: code => request(`/api/swift/${encodeURIComponent(code)}`),
-  complete: id => request(`/api/transactions/${id}/complete`, {method: "POST"}),
+  complete: (id, payload) => request(`/api/transactions/${id}/complete`, {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload || {})}),
   logs: query => request(`/api/logs?q=${encodeURIComponent(query || "")}`),
   customers: (query, type) => request(`/api/customers?q=${encodeURIComponent(query || "")}&customer_type=${encodeURIComponent(type || "")}`),
   reasons: query => request(`/api/reason-codes?q=${encodeURIComponent(query || "")}`),

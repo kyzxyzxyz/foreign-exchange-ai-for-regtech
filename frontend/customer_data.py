@@ -21,6 +21,7 @@ import streamlit as st
 from database.connection import get_session
 from database.models import RegisteredCustomerMaster as CustomerMasterORM
 from frontend import theme
+from services.system_lookup.processed import processed_by_identification
 from utils.labels import (
     CUSTOMER_TYPE_LABELS,
     DESIGNATED_BANK_STATUS_LABELS,
@@ -64,8 +65,13 @@ def _mask_account(value: str | None) -> str:
 
 
 def _load_registered_customers() -> list[dict]:
-    """등록 고객 마스터를 신용등급순으로 읽어 화면 표시용 dict 목록으로 변환한다."""
+    """등록 고객 마스터를 신용등급순으로 읽어 화면 표시용 dict 목록으로 변환한다.
 
+    연간누계액은 마스터 값에 당행에서 올해 무증빙으로 처리 완료한 송금을 더한다
+    (④ 조회와 같은 기준).
+    """
+
+    processed = processed_by_identification()
     with get_session() as session:
         rows = (
             session.query(CustomerMasterORM)
@@ -74,8 +80,10 @@ def _load_registered_customers() -> list[dict]:
         )
         records = []
         for row in rows:
+            summary = processed.get((row.identification_no or "").strip())
+            accumulated = row.annual_accumulated_usd + (summary.cumulative_usd if summary else 0)
             usage_pct = (
-                float(row.annual_accumulated_usd / row.annual_remittance_limit_usd) * 100
+                float(accumulated / row.annual_remittance_limit_usd) * 100
                 if row.annual_remittance_limit_usd else 0
             )
             records.append(
@@ -88,7 +96,7 @@ def _load_registered_customers() -> list[dict]:
                     "거주자구분": label(RESIDENCE_STATUS_LABELS, row.residence_status),
                     "신용등급": str(row.credit_rating),
                     "연간한도(USD)": f"{row.annual_remittance_limit_usd:,.0f}",
-                    "연간누계액(USD)": f"{row.annual_accumulated_usd:,.0f}",
+                    "연간누계액(USD)": f"{accumulated:,.0f}",
                     "한도사용률": f"{usage_pct:.0f}%" + (" ⚠️" if usage_pct >= 100 else ""),
                     "지정거래은행": label(DESIGNATED_BANK_STATUS_LABELS, row.designated_bank_status),
                     "기존지정목적": row.designated_purpose or "-",

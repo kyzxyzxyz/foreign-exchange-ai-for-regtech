@@ -204,6 +204,14 @@ class TransactionRequest(Base):
     # null. 처리 로그(⑦)에서 OCR 정확도 참고용으로 보여준다.
     ocr_corrections: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
+    # 처리 완료 때 ④ 지급절차 판정에서 가져온다. 무증빙으로 처리한 송금만 이번 송금의
+    # 미화 금액을 남기고(증빙이면 null), 같은 고객의 다음 신청서를 조회할 때 연간
+    # 누계액에 더한다(services/system_lookup/processed.py).
+    cumulative_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    # 연간 한도를 넘었거나 지정거래은행이 아니어서 건당 5천불 이하 예외로 처리했는지.
+    # 같은 고객의 올해 예외 처리 횟수를 세어 1~2회 제재 안내에 보여준다.
+    small_amount_exception: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow

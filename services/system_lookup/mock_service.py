@@ -10,6 +10,10 @@
    조회할 수 없는 게 현실적이므로 그 값들은 비워두고, 지정은행/체납 여부
    같은 나머지 항목만 식별정보를 해시한 결정론적 Mock 값으로 채운다
    (이전 버전과 동일한 동작 - 데모에서 다양한 케이스를 보여주기 위함).
+
+어느 쪽이든 연간 누계액에는 당행에서 올해 처리 완료한 같은 고객의 무증빙 송금을
+더한다(``processed.py``). 그래서 무증빙으로 송금한 고객이 다시 오면 늘어난 누계로
+판정한다.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from database.connection import get_session
 from database.models import RegisteredCustomerMaster
 from schemas.system_lookup import SystemLookupData
 from services.system_lookup.base import SystemLookupService
+from services.system_lookup.processed import processed_remittances
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -40,6 +45,29 @@ class MockSystemLookupService(SystemLookupService):
     def get_customer_data(
         self, identification_no: str | None, account_number: str | None
     ) -> SystemLookupData:
+        base = self._base_customer_data(identification_no, account_number)
+        processed = processed_remittances(identification_no, account_number)
+        if not processed.cumulative_usd and not processed.small_amount_exception_count:
+            return base
+        logger.info(
+            "System Lookup: 당행 처리 완료분 반영 id=%s -> +%s USD, 5천불 예외 %s회",
+            identification_no,
+            processed.cumulative_usd,
+            processed.small_amount_exception_count,
+        )
+        return base.model_copy(
+            update={
+                "annual_accumulated_usd": base.annual_accumulated_usd + processed.cumulative_usd,
+                "processed_cumulative_usd": processed.cumulative_usd,
+                "small_amount_exception_count": processed.small_amount_exception_count,
+            }
+        )
+
+    def _base_customer_data(
+        self, identification_no: str | None, account_number: str | None
+    ) -> SystemLookupData:
+        """고객 마스터(또는 식별정보 해시)의 값. 당행 처리 완료분은 더하지 않은 값이다."""
+
         registered = self._lookup_registered_customer(identification_no)
         if registered is not None:
             logger.info(
