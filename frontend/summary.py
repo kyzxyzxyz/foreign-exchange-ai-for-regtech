@@ -51,6 +51,9 @@ def render() -> None:
             with st.container(border=True, key="fx_card_sum_remit"):
                 st.markdown("**[송금]**")
                 st.write(f"{transaction.remittance_currency or ''} {transaction.remittance_amount or ''}")
+                cumulative_added = st.session_state.get("payment_cumulative_added_usd")
+                if cumulative_added is not None:
+                    st.caption(f"무증빙 · 처리 완료 시 연간 누계 +USD {cumulative_added:,.2f}")
 
             with st.container(border=True, key="fx_card_sum_recipient"):
                 st.markdown("**[수취인]**")
@@ -162,6 +165,9 @@ def render() -> None:
                 row = session.get(TransactionORM, st.session_state.db_transaction_id)
                 if row is not None:
                     row.status = TransactionStatus.COMPLETED
+                    # 무증빙이면 이번 송금액이 같은 고객의 다음 조회부터 연간 누계에 더해진다.
+                    row.cumulative_usd = st.session_state.get("payment_cumulative_added_usd")
+                    row.small_amount_exception = bool(st.session_state.get("payment_small_amount_exception"))
                     saved = True
         if saved:
             st.session_state.max_step_reached = max(st.session_state.max_step_reached, 7)
