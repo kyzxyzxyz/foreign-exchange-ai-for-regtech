@@ -157,6 +157,8 @@ class ProcedurePayload(BaseModel):
     # 신청서의 송금 통화·금액 원문. USD가 아니면 한국은행 ECOS 환율로 환산한다.
     currency: str | None = Field(default=None, max_length=20)
     amount: Decimal | None = None
+    # 비거주자·외국인거주자는 거주자 무증빙 예외(제4-3조) 대신 제4-4조를 적용한다.
+    residence_status: str | None = Field(default=None, pattern=r"^(RESIDENT|NON_RESIDENT|FOREIGN_RESIDENT)$")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -379,7 +381,8 @@ def procedure(payload:ProcedurePayload):
         else:
             conversion={"source":None,"error":error}
     result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,is_capital_transaction=payload.is_capital_transaction,
-                                      is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd)
+                                      is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd,
+                                      residence_status=payload.residence_status)
     return {**jsonable_encoder(result),"usd_conversion":conversion}
 
 @app.put("/api/transactions/{transaction_id}/documents")

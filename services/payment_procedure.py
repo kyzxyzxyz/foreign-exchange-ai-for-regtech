@@ -1,33 +1,34 @@
-"""지급등의 절차 판정 - 외국환거래규정 제4-2조/제4-3조 + 제10-9조/제10-11조 (섹션 41.x).
+"""지급등의 절차 판정 - 외국환거래규정 제4-2조~제4-4조 + 제10-9조/제10-11조.
 
-④ 법령·필요서류 화면에서 "지정거래은행 상태 + 증빙/무증빙 선택 + 송금액 +
-연간 누계액"을 기준으로 이 송금을 당행에서 어떻게 처리할 수 있는지 판정한다.
+④ 법령·필요서류 화면에서 "거주자 구분 + 지정거래은행 상태 + 증빙/무증빙 선택 +
+송금액 + 연간 누계액"을 기준으로 이 송금을 당행에서 어떻게 처리할 수 있는지 판정한다.
 
-근거 조문 (data/regulations/외국환거래규정_...pdf 원문 확인, 국가법령정보센터 기준):
+근거 조문 (data/regulations/외국환거래규정 제2026-88호 원문, 2026-01-01 시행 개정 반영):
     - 제4-2조(지급등의 절차) ①: 지급등을 하려는 자는 원칙적으로 지급등의
-      증빙서류를 제출해야 한다. ⑤: 거래외국환은행을 지정한 경우에는 그
-      은행을 통해서만 지급등을 해야 한다.
-    - 제4-3조(거주자의 지급등 절차 예외) ①1호: 신고 불요 거래로서 "연간
-      누계금액이 미화 10만불 이내"인 지급은 증빙서류 없이 가능하다(단,
-      외국환업무취급기관 전체 합산 기준). ①2호: 연간 누계금액을 초과하여
-      지급하려는 경우 가목(건당 미화 5천불 이내) 또는 나목(신고 불요 거래로서
-      서류로 내용/금액을 은행이 확인 가능)에 해당하면 예외적으로 가능. ①3호:
-      수령의 경우 건당 미화 5천불 이내(또는 신고 불요)는 증빙 없이 가능.
-    - 제10-9조(사후관리절차 등) ①: 거래외국환은행을 지정한 경우에는 그
-      지정된 은행이 사후관리를 한다.
-    - 제10-11조(거래외국환은행 지정 등) ①: 해외직접투자·해외부동산취득·
-      증권발행·자금차입 등 열거된 사후관리 대상 거래는 거래외국환은행을
-      반드시 지정해야 한다. ⑤: 지정된 은행을 변경하려면 현재 지정 은행을
-      경유해 새 은행의 확인을 받아야 한다("변경 절차").
+      증빙서류를 제출해야 한다.
+    - 제4-3조(거주자의 지급등 절차 예외) - 거주자(외국인거주자 제외)만 해당.
+      ①1호: 신고 불요 거래로서 연간 누계금액이 미화 10만불 이내인 지급은 증빙서류
+      없이 가능하다. 10만불은 은행·소액송금업자 등 외국환업무취급기관 전체를 합산한
+      금액이다(해외송금 통합관리시스템으로 합산 관리). 2026-01-01부터 거주자 무증빙
+      송금의 지정거래은행 제도는 폐지되었다.
+      ①2호 가목: 연간 누계금액을 초과하여 지급하려는 경우에도 건당 미화 5천불
+      이내면 증빙 없이 가능하다. 다만 반복 송금은 국세청·관세청 통보 대상이다.
+    - 제4-4조(비거주자 또는 외국인거주자의 지급등) ①: 자금의 취득경위를 입증하는
+      서류를 제출해 확인받은 경우에 지급할 수 있다. ②: 그런 서류가 없으면 연간
+      미화 5만불 범위에서 지정거래외국환은행을 통해 지급할 수 있다.
+    - 제10-9조(사후관리절차 등) ①: 거래외국환은행을 지정한 경우에는 그 지정된
+      은행이 사후관리를 한다.
+    - 제10-11조(거래외국환은행 지정 등) ①: 해외직접투자·해외부동산취득 등 열거된
+      사후관리 대상 거래와 제4-4조제2항 지급은 거래외국환은행을 지정해야 한다.
+      ⑤: 지정된 은행을 변경하려면 현재 지정 은행을 경유해야 한다("변경 절차").
 
 이 프로젝트의 사유코드 마스터(data/reason_codes.csv)는 제10-11조가 열거하는
 "사후관리 필요" 항목을 개별 사유코드 단위로 태깅하지 않으므로, `category ==
-"자본거래"`로 근사한다(제10-11조가 열거하는 해외직접투자/해외부동산취득/
-증권발행/자금차입 등이 대부분 자본거래에 속함 - 정확한 목록은 사유코드별로
-다를 수 있으므로 은행원의 최종 확인이 필요하다는 점을 화면에 함께 안내한다).
+"자본거래"`로 근사한다(정확한 해당 여부는 은행원의 최종 확인이 필요하다는 점을
+화면에 함께 안내한다).
 
 이 모듈은 임의의 숫자 가중치를 조합한 점수식이 아니라, 조문에 나온 금액
-기준(미화 5천불/10만불)을 그대로 비교하는 명확한 규칙이다(섹션 12 원칙과
+기준(미화 5천불/5만불/10만불)을 그대로 비교하는 명확한 규칙이다(섹션 12 원칙과
 동일). 최종 처리 가능 여부는 은행원이 확인한다(섹션 3 원칙) - 이 모듈은
 판단을 대신하지 않고 참고 정보와 근거 조문을 제시할 뿐이다.
 """
@@ -38,16 +39,22 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 ANNUAL_CUMULATIVE_LIMIT_USD = Decimal("100000")
-"""제4-3조제1항제1호 - 무증빙 지급의 연간 누계 한도(미화 10만불)."""
+"""제4-3조제1항제1호 - 거주자 무증빙 지급의 연간 누계 한도(미화 10만불, 전 기관 합산)."""
 
 PER_TRANSACTION_LIMIT_USD = Decimal("5000")
-"""제4-3조제1항제2호가목·제3호 - 건당 무증빙 한도(미화 5천불).
+"""제4-3조제1항제2호가목 - 연간 누계를 넘은 뒤에도 무증빙이 가능한 건당 한도(미화 5천불)."""
 
-지정거래은행이 당행이 아닌 경우, 당행은 그 고객의 다른 은행 거래까지
-합산한 연간 누계를 확인할 방법이 없어(제4-3조제1항제1호 본문의 "외국환업무
-취급기관등을 통해 지급한 금액을 합산한 금액" 요건을 당행 혼자서는 확인할 수
-없음) 연간 누계 한도 대신 이 건당 한도만 적용한다.
-"""
+NON_RESIDENT_ANNUAL_LIMIT_USD = Decimal("50000")
+"""제4-4조제2항 - 비거주자·외국인거주자가 취득경위 입증서류 없이 지정거래외국환은행을
+통해 지급할 수 있는 연간 한도(미화 5만불)."""
+
+SPLIT_REMITTANCE_NOTICE = (
+    "건당 미화 5천불 이하로 나눠 보내는 송금이 2~3회 이상 반복되면 국세청·관세청 제재 "
+    "대상이 될 수 있습니다. 쪼개기 송금 여부를 확인하세요."
+)
+"""건당 5천불 이하 무증빙 송금에 붙이는 안내(반복 송금은 국세청·관세청 통보 대상)."""
+
+RESIDENT = "RESIDENT"
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,13 @@ class PaymentProcedureResult:
     citation_articles: tuple[str, ...] = ()
     """semantic 검색 없이 조문번호로 정확 조회할 근거 조문 목록."""
 
+    notice: str | None = None
+    """판정과 별도로 은행원에게 보여줄 주의 문구(예: 쪼개기 송금 제재 안내)."""
+
+
+def _small_amount_notice(amount_usd: Decimal) -> str | None:
+    return SPLIT_REMITTANCE_NOTICE if amount_usd <= PER_TRANSACTION_LIMIT_USD else None
+
 
 def evaluate_payment_procedure(
     *,
@@ -84,6 +98,7 @@ def evaluate_payment_procedure(
     is_documented: bool,
     amount_usd: Decimal | None,
     accumulated_usd: Decimal,
+    residence_status: str | None = RESIDENT,
 ) -> PaymentProcedureResult:
     """지급 절차를 판정한다.
 
@@ -91,15 +106,19 @@ def evaluate_payment_procedure(
         designated_bank_status: "SELF"(당행) / "OTHER"(타행) / "NONE"(미지정).
         is_capital_transaction: 사유코드가 자본거래(제10-11조 사후관리 대상
             추정)인지 - ``ReasonCode.category == "자본거래"``.
-        is_documented: 은행원이 이 거래에 대해 증빙서류를 제출/확인받기로
-            했는지(참) 아니면 무증빙으로 처리하려는지(거짓).
+        is_documented: 은행원이 이 거래에 대해 증빙서류(비거주자·외국인거주자는
+            취득경위 입증서류)를 제출/확인받기로 했는지(참) 아니면 무증빙으로
+            처리하려는지(거짓).
         amount_usd: 이번 송금액(USD). 알 수 없으면 ``None``.
         accumulated_usd: 이번 송금 반영 전 연간 누계액(USD).
+        residence_status: "RESIDENT"(거주자) / "NON_RESIDENT"(비거주자) /
+            "FOREIGN_RESIDENT"(외국인거주자). 비우면 거주자로 본다.
     """
 
     bank_label = {"SELF": "당행", "OTHER": "타행", "NONE": "미지정"}.get(
         designated_bank_status, designated_bank_status
     )
+    is_resident = (residence_status or RESIDENT) == RESIDENT
 
     # 1. 사후관리가 필요한 거래인데 당행이 지정거래은행이 아니면, 증빙 여부와
     #    무관하게 당행에서 사후관리 자체를 할 수 없다(제10-9조제1항).
@@ -121,9 +140,22 @@ def evaluate_payment_procedure(
             citation_articles=("제10-9조", "제10-11조"),
         )
 
-    # 2. 증빙서류를 제출/확인받는 경우 - 원칙(제4-2조제1항) 그대로 처리 가능하고
-    #    연간 누계액에는 반영되지 않는다.
+    # 2. 증빙서류를 제출/확인받는 경우 - 연간 누계액에는 반영되지 않는다.
     if is_documented:
+        if not is_resident:
+            return PaymentProcedureResult(
+                can_proceed_as_selected=True,
+                requires_documents=True,
+                counts_toward_cumulative=False,
+                projected_cumulative_usd=accumulated_usd,
+                message=(
+                    "비거주자·외국인거주자는 자금의 취득경위를 입증하는 서류(국내 급여·소득, "
+                    "외국에서 받은 자금 등)를 확인하면 처리 가능한 거래입니다. 연간 누계액에는 "
+                    "반영되지 않습니다."
+                ),
+                citation="외국환거래규정 제4-4조제1항",
+                citation_articles=("제4-4조",),
+            )
         return PaymentProcedureResult(
             can_proceed_as_selected=True,
             requires_documents=True,
@@ -145,40 +177,97 @@ def evaluate_payment_procedure(
                 "송금액의 미화(USD) 환산액을 확인할 수 없어 무증빙 한도를 판정할 수 없습니다. "
                 "송금액을 확인하거나 USD 환산액을 직접 입력하세요."
             ),
-            citation="외국환거래규정 제4-3조제1항",
-            citation_articles=("제4-3조",),
+            citation="외국환거래규정 제4-3조제1항" if is_resident else "외국환거래규정 제4-4조제2항",
+            citation_articles=("제4-3조",) if is_resident else ("제4-4조",),
         )
 
-    if designated_bank_status != "SELF" and amount_usd > PER_TRANSACTION_LIMIT_USD:
+    projected = accumulated_usd + amount_usd
+
+    if not is_resident:
+        return _evaluate_non_resident(designated_bank_status, bank_label, amount_usd, projected)
+
+    # 3-1. 거주자: 전 기관 합산 연간 누계 10만불 이내(제4-3조제1항제1호).
+    if projected <= ANNUAL_CUMULATIVE_LIMIT_USD:
+        return PaymentProcedureResult(
+            can_proceed_as_selected=True,
+            requires_documents=False,
+            counts_toward_cumulative=True,
+            projected_cumulative_usd=projected,
+            message=(
+                f"무증빙으로 처리 가능합니다(반영 후 연간 누계액 {projected:,.0f}달러, "
+                "은행·소액송금업자 등 전 기관 합산 기준)."
+            ),
+            citation="외국환거래규정 제4-3조제1항제1호",
+            citation_articles=("제4-3조",),
+            notice=_small_amount_notice(amount_usd),
+        )
+
+    # 3-2. 누계를 넘어도 건당 5천불 이내면 무증빙 가능(제4-3조제1항제2호가목).
+    if amount_usd <= PER_TRANSACTION_LIMIT_USD:
+        return PaymentProcedureResult(
+            can_proceed_as_selected=True,
+            requires_documents=False,
+            counts_toward_cumulative=True,
+            projected_cumulative_usd=projected,
+            message=(
+                f"반영 후 연간 누계액이 {projected:,.0f}달러로 미화 {ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 "
+                f"넘지만, 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 이내라 무증빙으로 처리 가능합니다."
+            ),
+            citation="외국환거래규정 제4-3조제1항제2호가목",
+            citation_articles=("제4-3조",),
+            notice=SPLIT_REMITTANCE_NOTICE,
+        )
+
+    return PaymentProcedureResult(
+        can_proceed_as_selected=False,
+        requires_documents=True,
+        counts_toward_cumulative=False,
+        projected_cumulative_usd=projected,
+        message=(
+            f"이 송금을 반영하면 연간 누계액이 {projected:,.0f}달러로 미화 "
+            f"{ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 초과하고, 건당 미화 "
+            f"{PER_TRANSACTION_LIMIT_USD:,.0f}불도 넘습니다. 무증빙으로 처리할 수 없으며 "
+            "증빙서류가 필요합니다."
+        ),
+        citation="외국환거래규정 제4-3조제1항제1호·제2호",
+        citation_articles=("제4-3조",),
+    )
+
+
+def _evaluate_non_resident(
+    designated_bank_status: str, bank_label: str, amount_usd: Decimal, projected: Decimal
+) -> PaymentProcedureResult:
+    """비거주자·외국인거주자가 취득경위 입증서류 없이 지급하려는 경우(제4-4조제2항)."""
+
+    if designated_bank_status != "SELF":
         return PaymentProcedureResult(
             can_proceed_as_selected=False,
             requires_documents=True,
             counts_toward_cumulative=False,
             projected_cumulative_usd=None,
             message=(
-                f"지정거래은행이 {bank_label}이라 무증빙 송금은 건당 미화 {PER_TRANSACTION_LIMIT_USD:,.0f}불 "
-                f"이하만 가능합니다(당행은 다른 은행 거래까지 합산한 연간 누계를 확인할 수 없기 때문). "
-                "증빙서류를 제출하거나, 더 큰 금액을 무증빙으로 보내려면 당행으로 지정거래외국환은행을 "
-                "변경/신규 지정해야 합니다."
+                "비거주자·외국인거주자에게는 거주자 무증빙 예외(제4-3조)가 적용되지 않습니다. "
+                "취득경위 입증서류 없이 보내려면 지정거래외국환은행을 통해야 하는데(연간 미화 "
+                f"{NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불 이내), 지정거래은행이 {bank_label}입니다. "
+                "취득경위 입증서류를 받거나, 당행을 지정거래외국환은행으로 지정해야 합니다."
             ),
-            citation="외국환거래규정 제4-3조제1항제2호가목·제3호",
-            citation_articles=("제4-3조",),
+            citation="외국환거래규정 제4-4조제1항·제2항, 제10-11조제1항제3호",
+            citation_articles=("제4-4조", "제10-11조"),
         )
 
-    projected = accumulated_usd + amount_usd
-    if projected > ANNUAL_CUMULATIVE_LIMIT_USD:
+    if projected > NON_RESIDENT_ANNUAL_LIMIT_USD:
         return PaymentProcedureResult(
             can_proceed_as_selected=False,
             requires_documents=True,
             counts_toward_cumulative=False,
             projected_cumulative_usd=projected,
             message=(
-                f"이 송금을 반영하면 연간 누계액이 {projected:,.0f}달러로 미화 "
-                f"{ANNUAL_CUMULATIVE_LIMIT_USD:,.0f}불을 초과합니다. 무증빙으로 처리할 수 없으며 "
-                "증빙서류가 필요합니다."
+                f"이 송금을 반영하면 연간 누계액이 {projected:,.0f}달러로 비거주자·외국인거주자 "
+                f"한도(미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불)를 초과합니다. 취득경위 입증서류가 "
+                "필요합니다."
             ),
-            citation="외국환거래규정 제4-3조제1항제1호·제2호",
-            citation_articles=("제4-3조",),
+            citation="외국환거래규정 제4-4조제1항·제2항",
+            citation_articles=("제4-4조",),
         )
 
     return PaymentProcedureResult(
@@ -186,7 +275,11 @@ def evaluate_payment_procedure(
         requires_documents=False,
         counts_toward_cumulative=True,
         projected_cumulative_usd=projected,
-        message=f"무증빙으로 처리 가능합니다(반영 후 연간 누계액 {projected:,.0f}달러).",
-        citation="외국환거래규정 제4-3조제1항제1호",
-        citation_articles=("제4-3조",),
+        message=(
+            "당행이 지정거래외국환은행이라 취득경위 입증서류 없이 처리 가능합니다"
+            f"(반영 후 연간 누계액 {projected:,.0f}달러, 한도 미화 {NON_RESIDENT_ANNUAL_LIMIT_USD:,.0f}불)."
+        ),
+        citation="외국환거래규정 제4-4조제2항",
+        citation_articles=("제4-4조",),
+        notice=_small_amount_notice(amount_usd),
     )

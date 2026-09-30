@@ -188,15 +188,16 @@ def render() -> None:
                 c4.metric("체납여부", "⚠️ 해당" if system_lookup.is_delinquent_borrower else "해당없음")
                 if bank_status == "OTHER":
                     st.warning(
-                        "⚠️ 타행이 지정거래은행입니다 - 당행에서 이 거래를 처리하려면 "
-                        "지정거래외국환은행 변경 절차가 필요할 수 있습니다."
+                        "⚠️ 타행이 지정거래은행입니다 - 사후관리 대상 거래(자본거래)나 "
+                        "비거주자·외국인거주자의 서류 없는 지급(제4-4조제2항)을 당행에서 처리하려면 "
+                        "지정거래외국환은행 변경 절차가 필요합니다."
                     )
 
         if reason_code is not None:
             st.markdown("##### 📐 지급 절차 판정 (증빙/무증빙)")
             with st.container(border=True, key="fx_card_payment_procedure"):
                 st.caption(
-                    "외국환거래규정 제4-2조/제4-3조(지급등의 절차 및 예외)와 제10-9조/"
+                    "외국환거래규정 제4-2조~제4-4조(지급등의 절차 및 예외)와 제10-9조/"
                     "제10-11조(사후관리, 거래외국환은행 지정) 기준 참고 정보입니다. "
                     "최종 처리 가능 여부는 은행원이 확인하세요."
                 )
@@ -237,18 +238,23 @@ def render() -> None:
                     if manual_usd > 0:
                         amount_usd = Decimal(str(manual_usd))
 
+                customer = st.session_state.customer_profile
+                residence = customer.residence_status if customer is not None else None
                 result = evaluate_payment_procedure(
                     designated_bank_status=bank_status_pp,
                     is_capital_transaction=is_capital,
                     is_documented=is_documented,
                     amount_usd=amount_usd,
                     accumulated_usd=accumulated_usd,
+                    residence_status=getattr(residence, "value", residence),
                 )
 
                 if result.can_proceed_as_selected:
                     st.success(f"✅ {result.message}")
                 else:
                     st.warning(f"⚠️ {result.message}")
+                if result.notice:
+                    st.warning(f"⚠️ {result.notice}")
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -315,7 +321,7 @@ def render() -> None:
             else:
                 if not is_documented:
                     st.caption(
-                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조 예외에 "
+                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조(비거주자·외국인거주자는 제4-4조제2항) 예외에 "
                         "해당하는 거래는 증빙서류 없이 처리할 수 있으므로, 아래 체크는 "
                         "참고용이며 전부 체크하지 않아도 다음 단계로 진행할 수 있습니다."
                     )
