@@ -299,3 +299,20 @@ def test_amount_unknown_cannot_be_evaluated():
     )
     assert result.can_proceed_as_selected is False
     assert result.projected_cumulative_usd is None
+
+
+def test_forced_reason_wording_reads_naturally():
+    """증빙 전환 이유는 '…넘지만 …넘어'처럼 앞뒤가 어긋난 문장이 되지 않아야 한다."""
+    cases = [
+        dict(designated_bank_status="SELF", accumulated_usd=Decimal("50000"), residence_status="NON_RESIDENT"),
+        dict(designated_bank_status="OTHER", accumulated_usd=Decimal("0"), residence_status="NON_RESIDENT"),
+        dict(designated_bank_status="NONE", accumulated_usd=Decimal("0"), residence_status="FOREIGN_RESIDENT"),
+        dict(designated_bank_status="SELF", accumulated_usd=Decimal("90000")),
+    ]
+    for case in cases:
+        reason = evaluate_payment_procedure(
+            is_capital_transaction=False, is_documented=False, amount_usd=Decimal("30000"), **case
+        ).forced_documented_reason
+        assert reason is not None
+        assert "지만" not in reason
+        assert "미지정이" not in reason
