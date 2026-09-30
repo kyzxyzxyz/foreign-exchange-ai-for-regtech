@@ -116,13 +116,16 @@ def render() -> None:
             )
         )
         reason_missing = reason_code is None
-        needs_ack = sanction_flag or swift_not_queried or docs_incomplete or reason_missing
+        procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
+        needs_ack = sanction_flag or swift_not_queried or docs_incomplete or reason_missing or bool(procedure_blocked)
 
         ack = True
         if needs_ack:
             unresolved = []
             if sanction_flag:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
+            if procedure_blocked:
+                unresolved.append(f"**지급절차 판정**: {procedure_blocked}")
             if swift_not_queried:
                 unresolved.append("**SWIFT 조회**를 하지 않았습니다.")
             if reason_missing:
