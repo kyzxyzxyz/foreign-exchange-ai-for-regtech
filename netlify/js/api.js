@@ -12,11 +12,19 @@ async function request(path, options = {}) {
   return body;
 }
 
+// 드래그앤드롭 등에서 파일 종류가 비거나 application/octet-stream으로 잡히는 경우가
+// 있어, 확장자로 알 수 있으면 그 종류로 다시 감싸서 보낸다.
+const EXTENSION_TYPES = {pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg"};
+function withExtensionType(file) {
+  const type = EXTENSION_TYPES[String(file.name || "").split(".").pop().toLowerCase()];
+  return type && type !== file.type ? new Blob([file], {type}) : file;
+}
+
 export const api = {
   config: () => request("/api/config"),
   countries: () => request("/api/countries"),
   banks: country => request(`/api/banks?country=${encodeURIComponent(country)}`),
-  ocr(file) { const data = new FormData(); data.append("file", file); return request("/api/ocr", {method: "POST", body: data}); },
+  ocr(file) { const data = new FormData(); data.append("file", withExtensionType(file), file.name); return request("/api/ocr", {method: "POST", body: data}); },
   confirm: payload => request("/api/transactions/confirm", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   analyze: payload => request("/api/analysis", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   recommendReason: payload => request("/api/reason-codes/recommend", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),

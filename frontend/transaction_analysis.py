@@ -119,11 +119,10 @@ def render() -> None:
         st.caption("※ 이 분석 결과는 참고 정보이며 법률적 최종 판단이 아닙니다.")
 
         st.markdown("##### 📋 추천 사유코드 (은행원 확인 필요)")
-        if st.session_state.get("reason_code_embedding_backend") == "hash":
+        if settings.llm_mode == "live" and st.session_state.get("reason_code_embedding_backend") == "hash":
             st.caption(
-                "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
-                "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
-                "정확도는 낮을 수 있습니다."
+                "⚠️ 임베딩 서버(Ollama·Cloudflare)에 연결하지 못해 경량 해시 임베딩으로 "
+                "검색했습니다 - 이 검색 결과의 정확도는 낮을 수 있습니다."
             )
         candidates = st.session_state.reason_code_candidates
         if not candidates:

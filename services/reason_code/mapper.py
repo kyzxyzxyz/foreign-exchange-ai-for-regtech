@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -30,6 +31,21 @@ logger = get_logger(__name__)
 
 def _index_text(rc: ReasonCodeORM) -> str:
     return f"{rc.name} {rc.description} {' '.join(rc.keywords)}"
+
+
+def _index_signature(reason_codes: list[ReasonCodeORM]) -> str:
+    """색인 대상(활성 사유코드의 코드와 색인 텍스트)이 바뀌었는지 비교하는 값."""
+
+    rows = sorted(f"{rc.code}\t{_index_text(rc)}" for rc in reason_codes)
+    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
+
+
+def _load_active_reason_codes(session) -> list[ReasonCodeORM]:
+    return list(
+        session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)))
+        .scalars()
+        .all()
+    )
 
 
 def _to_schema(rc: ReasonCodeORM) -> ReasonCode:
@@ -56,6 +72,12 @@ class ReasonCodeMapper:
             name=f"reason_codes_{self._embedder.backend_name}",
             metadata={"hnsw:space": "cosine"},
         )
+        # 인덱스를 만든 시점의 사유코드 목록 서명. 관리자 화면에서 사유코드를
+        # 추가·수정·비활성화하거나 CSV를 다시 적재하면 서명이 달라지고, 다음
+        # 검색 때 인덱스를 다시 만든다.
+        self._signature_path = Path(settings.chroma_persist_dir) / (
+            f"reason_codes_{self._embedder.backend_name}.signature"
+        )
 
     @property
     def embedding_backend(self) -> str:
@@ -81,11 +103,7 @@ class ReasonCodeMapper:
                 self._collection.delete(ids=existing_ids)
 
         with get_session() as session:
-            reason_codes = (
-                session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)))
-                .scalars()
-                .all()
-            )
+            reason_codes = _load_active_reason_codes(session)
             if not reason_codes:
                 logger.warning("색인할 사유코드가 없습니다. 먼저 database.seed를 실행하세요.")
                 return 0
@@ -93,19 +111,43 @@ class ReasonCodeMapper:
             texts = [_index_text(rc) for rc in reason_codes]
             ids = [rc.code for rc in reason_codes]
             metadatas = [{"code": rc.code} for rc in reason_codes]
+            signature = _index_signature(reason_codes)
             embeddings = self._embedder.embed(texts)
 
         self._collection.add(ids=ids, embeddings=embeddings, documents=texts, metadatas=metadatas)
+        self._write_signature(signature)
         logger.info(
             "사유코드 %d건 인덱싱 완료 (embedding backend=%s)", len(ids), self._embedder.backend_name
         )
         return len(ids)
 
+    def _stored_signature(self) -> str:
+        try:
+            return self._signature_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def _write_signature(self, signature: str) -> None:
+        try:
+            self._signature_path.parent.mkdir(parents=True, exist_ok=True)
+            self._signature_path.write_text(signature, encoding="utf-8")
+        except OSError:
+            logger.warning("사유코드 인덱스 서명을 저장하지 못했습니다.", exc_info=True)
+
+    def _refresh_if_stale(self) -> None:
+        """DB의 활성 사유코드가 색인 당시와 다르면 인덱스를 다시 만든다."""
+
+        with get_session() as session:
+            signature = _index_signature(_load_active_reason_codes(session))
+        if self._collection.count() == 0 or self._stored_signature() != signature:
+            if self._collection.count() > 0:
+                logger.info("사유코드 마스터가 바뀌어 사유코드 인덱스를 다시 만듭니다.")
+            self.build_index(force=True)
+
     def search(self, query_text: str, top_k: int = 5) -> list[ReasonCodeCandidate]:
         """자연어 거래 문맥 텍스트로 사유코드 후보 Top-K를 검색한다."""
 
-        if self._collection.count() == 0:
-            self.build_index()
+        self._refresh_if_stale()
         if self._collection.count() == 0:
             return []
 
@@ -120,7 +162,9 @@ class ReasonCodeMapper:
         with get_session() as session:
             for code, distance in zip(codes, distances):
                 rc = session.execute(
-                    select(ReasonCodeORM).where(ReasonCodeORM.code == code)
+                    select(ReasonCodeORM).where(
+                        ReasonCodeORM.code == code, ReasonCodeORM.is_active.is_(True)
+                    )
                 ).scalar_one_or_none()
                 if rc is None:
                     continue

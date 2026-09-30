@@ -8,6 +8,7 @@ RAG 검색 결과는 은행원의 업무 참고 정보이며 법률적 최종 �
 from __future__ import annotations
 
 from decimal import Decimal
+import hashlib
 import re
 
 import streamlit as st
@@ -18,7 +19,7 @@ from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever, build_required_document_query
 from services.fx_rate import convert_to_usd
-from services.payment_procedure import evaluate_payment_procedure
+from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
@@ -26,6 +27,7 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+PROCEDURE_DOCUMENT_NAMES = {ACQUISITION_DOCUMENT}
 _DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*>")
 _ORDERED_LIST_MARKER_RE = re.compile(r"^(\s*)(\d{1,3})\.(?=\s|$)")
 
@@ -50,7 +52,7 @@ def _format_law_text_for_display(value: str) -> str:
 @st.cache_resource(show_spinner="법령 검색 엔진을 준비하는 중입니다...")
 def _get_rag_retriever() -> RagRetriever:
     """RagRetriever(Chroma client + Ollama 임베딩 클라이언트 보유)를 프로세스당
-    한 번만 만들어 재사용한다 - ui/transaction_analysis.py의
+    한 번만 만들어 재사용한다 - frontend/transaction_analysis.py의
     _get_reason_code_mapper()와 동일한 이유."""
 
     return RagRetriever()
@@ -141,6 +143,9 @@ def render() -> None:
     # 지급 절차 판정 섹션이 아직 렌더링되지 않은 경우에는 기존과 동일하게
     # 체크를 요구한다.
     is_documented = True
+    # 지급절차 판정이 사유코드 필요서류와 별도로 요구하는 서류(예: 비거주자·외국인거주자가
+    # 증빙으로 보낼 때의 취득경위 입증서류). 아래 체크리스트 끝에 붙인다.
+    procedure_documents: list[str] = []
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
@@ -187,15 +192,16 @@ def render() -> None:
                 c4.metric("체납여부", "⚠️ 해당" if system_lookup.is_delinquent_borrower else "해당없음")
                 if bank_status == "OTHER":
                     st.warning(
-                        "⚠️ 타행이 지정거래은행입니다 - 당행에서 이 거래를 처리하려면 "
-                        "지정거래외국환은행 변경 절차가 필요할 수 있습니다."
+                        "⚠️ 타행이 지정거래은행입니다 - 사후관리 대상 거래(자본거래)나 "
+                        "비거주자·외국인거주자의 서류 없는 지급(제4-4조제2항)을 당행에서 처리하려면 "
+                        "지정거래외국환은행 변경 절차가 필요합니다."
                     )
 
         if reason_code is not None:
             st.markdown("##### 📐 지급 절차 판정 (증빙/무증빙)")
             with st.container(border=True, key="fx_card_payment_procedure"):
                 st.caption(
-                    "외국환거래규정 제4-2조/제4-3조(지급등의 절차 및 예외)와 제10-9조/"
+                    "외국환거래규정 제4-2조~제4-4조(지급등의 절차 및 예외)와 제10-9조/"
                     "제10-11조(사후관리, 거래외국환은행 지정) 기준 참고 정보입니다. "
                     "최종 처리 가능 여부는 은행원이 확인하세요."
                 )
@@ -236,18 +242,24 @@ def render() -> None:
                     if manual_usd > 0:
                         amount_usd = Decimal(str(manual_usd))
 
+                customer = st.session_state.customer_profile
+                residence = customer.residence_status if customer is not None else None
                 result = evaluate_payment_procedure(
                     designated_bank_status=bank_status_pp,
                     is_capital_transaction=is_capital,
                     is_documented=is_documented,
                     amount_usd=amount_usd,
                     accumulated_usd=accumulated_usd,
+                    residence_status=getattr(residence, "value", residence),
                 )
 
                 if result.can_proceed_as_selected:
                     st.success(f"✅ {result.message}")
                 else:
                     st.warning(f"⚠️ {result.message}")
+                if result.notice:
+                    st.warning(f"⚠️ {result.notice}")
+                procedure_documents = list(result.additional_documents)
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -314,7 +326,7 @@ def render() -> None:
             else:
                 if not is_documented:
                     st.caption(
-                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조 예외에 "
+                        "ℹ️ 위 지급 절차 판정에서 \"무증빙\"을 선택했습니다 - 제4-3조(비거주자·외국인거주자는 제4-4조제2항) 예외에 "
                         "해당하는 거래는 증빙서류 없이 처리할 수 있으므로, 아래 체크는 "
                         "참고용이며 전부 체크하지 않아도 다음 단계로 진행할 수 있습니다."
                     )
@@ -331,8 +343,25 @@ def render() -> None:
                 required = st.session_state.required_documents
                 st.caption(required.source_note or "")
 
-                for item in required.items:
-                    checked = st.checkbox(item.name, value=item.checked, key=f"doc_{item.name}")
+                # 체크박스 상태는 key로 세션에 남는다. 거래·사유코드·검색 조건이 바뀌면
+                # 이전 체크가 그대로 보이지 않도록 key에 그 조합을 넣는다.
+                doc_key_prefix = hashlib.sha1(
+                    f"{st.session_state.db_transaction_id}|{rag_cache_key}".encode("utf-8")
+                ).hexdigest()[:12]
+                # 판정이 요구하는 서류는 판정에 따라 달라지므로, 저장된 목록에서 빼고 지금
+                # 판정 기준으로 다시 붙인다.
+                display_items = [
+                    item for item in required.items if item.name not in PROCEDURE_DOCUMENT_NAMES
+                ] + [
+                    RequiredDocumentItem(
+                        name=name, source_article="제4-4조", source_law_name="외국환거래규정"
+                    )
+                    for name in procedure_documents
+                ]
+                for item in display_items:
+                    checked = st.checkbox(
+                        item.name, value=item.checked, key=f"doc_{doc_key_prefix}_{item.name}"
+                    )
                     updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
 
@@ -346,11 +375,13 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 관련 법령 검색 결과가 여기에 표시됩니다.")
             else:
-                if st.session_state.get("regulation_embedding_backend") == "hash":
+                if (
+                    get_settings().llm_mode == "live"
+                    and st.session_state.get("regulation_embedding_backend") == "hash"
+                ):
                     st.caption(
-                        "⚠️ Ollama 임베딩 연결에 실패해 경량 해시 임베딩으로 검색했습니다 - "
-                        "사이드바의 RAG 배지가 'bge-m3 + ChromaDB'로 표시되어도 이 검색 결과의 "
-                        "정확도는 낮을 수 있습니다."
+                        "⚠️ 임베딩 서버(Ollama·Cloudflare)에 연결하지 못해 경량 해시 임베딩으로 "
+                        "검색했습니다 - 이 검색 결과의 정확도는 낮을 수 있습니다."
                     )
                 # 상단 expander는 송금 처리 판정 조문을 별도로 보여준다. 이 영역에는
                 # 실제 필요서류 항목의 source_article로 채택된 조문만 표시해 두 근거가
@@ -406,6 +437,9 @@ def render() -> None:
             )
 
     if next_clicked:
+        # ⑥ 요약 화면이 무증빙 선택 여부를 알 수 있게 남긴다(라디오 위젯 값은
+        # 화면을 벗어나면 지워진다).
+        st.session_state.payment_is_documented = is_documented
         if required is not None:
             st.session_state.required_documents = required
             if st.session_state.db_transaction_id:

@@ -109,7 +109,7 @@ def render() -> None:
         if query and filtered.empty:
             st.info(f"\"{query}\"와(과) 일치하는 처리 로그가 없습니다.")
         else:
-            st.dataframe(filtered, use_container_width=True, hide_index=True)
+            st.dataframe(filtered, width="stretch", hide_index=True)
 
         st.caption(
             "※ 이 로그는 업무 참고용 이력이며, SWIFT 제재 조회 결과 등 세션에서만 "
@@ -129,4 +129,4 @@ def render() -> None:
                 {"필드": field, "OCR 인식값": diff["ocr"] or "(빈값)", "은행원 확정값": diff["confirmed"] or "(빈값)"}
                 for field, diff in corrected[picked]["_corrections"].items()
             ]
-            st.dataframe(pd.DataFrame(detail_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(detail_rows), width="stretch", hide_index=True)

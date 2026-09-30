@@ -144,3 +144,41 @@ def test_cloudflare_call_failure_falls_back_to_hash(monkeypatch):
     vectors = client.embed(["텍스트"])
     assert client.backend_name == "hash"
     assert len(vectors[0]) == 256
+
+
+def test_probe_result_is_reused_until_a_call_fails(monkeypatch):
+    """요청마다 새로 만들어도 연결 확인은 한 번만 하고, 호출이 실패하면 다시 확인한다."""
+
+    monkeypatch.setattr(
+        embedding_client_module,
+        "get_settings",
+        lambda: _fake_settings(
+            llm_mode="live",
+            cloudflare_embed_account_id="acc",
+            cloudflare_embed_api_token="token",
+        ),
+    )
+    monkeypatch.setattr(embedding_client_module, "build_ollama_client", lambda *a, **k: _FailingOllamaClient())
+
+    calls: list[list[str]] = []
+    fail = {"on": False}
+
+    def _cloudflare(texts, **kwargs):
+        calls.append(list(texts))
+        if fail["on"]:
+            raise CloudflareEmbedError("일시 오류")
+        return [[1.0] for _ in texts]
+
+    monkeypatch.setattr(embedding_client_module, "cloudflare_embed_texts", _cloudflare)
+
+    assert EmbeddingClient().backend_name == "cloudflare"
+    assert EmbeddingClient().backend_name == "cloudflare"
+    assert calls.count(["ping"]) == 1
+
+    fail["on"] = True
+    client = EmbeddingClient()
+    client.embed(["텍스트"])
+    assert client.backend_name == "hash"
+
+    EmbeddingClient()
+    assert calls.count(["ping"]) == 2
