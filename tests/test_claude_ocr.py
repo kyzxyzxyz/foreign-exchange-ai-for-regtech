@@ -1,7 +1,7 @@
 """Claude Vision OCR 테스트.
 
 ``ClaudeOCRService.extract()`` 전체 흐름은 실제 네트워크 호출이 필요해
-결정론적 단위 테스트에 적합하지 않다(``tests/test_qwen_ocr.py``와 같은 이유).
+결정론적 단위 테스트에 적합하지 않다.
 프롬프트/JSON 파싱/스키마 정규화 로직은 ``services/ocr/_common.py``를 공유하므로
 이미 ``test_vision_ocr.py``에서 검증된다 - 여기서는 Claude 고유 로직인 키/접속
 주소 설정, 요청 형식, 이미지 축소, 오류 처리만 확인한다(API 호출은

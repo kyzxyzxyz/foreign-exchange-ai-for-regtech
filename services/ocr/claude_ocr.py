@@ -1,6 +1,6 @@
 """Claude(Anthropic Messages API) Vision 기반 OCR.
 
-로컬 Ollama Vision(``vision_ocr.py``), Qwen Cloud(``qwen_ocr.py``)와 동일한
+로컬 Ollama Vision(``vision_ocr.py``)과 동일한
 프롬프트/파싱/정규화 로직(``services/ocr/_common.py``)을 그대로 쓰고, 모델
 호출 부분만 Anthropic 공식 Python SDK로 바꾼 구현체다.
 
