@@ -954,7 +954,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | SWIFT | `test_swift.py` |
 | 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
 
-**현재 상태**: 136건 중 135건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
+**현재 상태**: 137건 중 136건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
 설치된 환경에서만 실행됩니다.
 
 - 해외부동산 필요서류 테스트(`test_end_to_end_real_estate_scenario`,
