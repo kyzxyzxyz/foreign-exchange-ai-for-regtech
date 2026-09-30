@@ -54,6 +54,9 @@ SPLIT_REMITTANCE_NOTICE = (
 )
 """건당 5천불 이하 무증빙 송금에 붙이는 안내(반복 송금은 국세청·관세청 통보 대상)."""
 
+ACQUISITION_DOCUMENT = "자금 취득경위 입증서류(외국환거래규정 제4-4조제1항)"
+"""비거주자·외국인거주자가 증빙으로 지급할 때 ④ 필요서류 체크리스트에 더하는 항목."""
+
 RESIDENT = "RESIDENT"
 
 
@@ -85,6 +88,9 @@ class PaymentProcedureResult:
 
     notice: str | None = None
     """판정과 별도로 은행원에게 보여줄 주의 문구(예: 쪼개기 송금 제재 안내)."""
+
+    additional_documents: tuple[str, ...] = ()
+    """사유코드 기준 필요서류와 별도로 ④ 체크리스트에 더해야 하는 서류."""
 
 
 def _small_amount_notice(amount_usd: Decimal) -> str | None:
@@ -150,11 +156,12 @@ def evaluate_payment_procedure(
                 projected_cumulative_usd=accumulated_usd,
                 message=(
                     "비거주자·외국인거주자는 자금의 취득경위를 입증하는 서류(국내 급여·소득, "
-                    "외국에서 받은 자금 등)를 확인하면 처리 가능한 거래입니다. 연간 누계액에는 "
-                    "반영되지 않습니다."
+                    "외국에서 받은 자금 등)를 받아 확인하면 처리 가능한 거래입니다. 아래 필요서류에 "
+                    "추가했습니다. 연간 누계액에는 반영되지 않습니다."
                 ),
                 citation="외국환거래규정 제4-4조제1항",
                 citation_articles=("제4-4조",),
+                additional_documents=(ACQUISITION_DOCUMENT,),
             )
         return PaymentProcedureResult(
             can_proceed_as_selected=True,

@@ -19,7 +19,7 @@ from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever, build_required_document_query
 from services.fx_rate import convert_to_usd
-from services.payment_procedure import evaluate_payment_procedure
+from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
@@ -27,6 +27,7 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+PROCEDURE_DOCUMENT_NAMES = {ACQUISITION_DOCUMENT}
 _DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*>")
 _ORDERED_LIST_MARKER_RE = re.compile(r"^(\s*)(\d{1,3})\.(?=\s|$)")
 
@@ -142,6 +143,9 @@ def render() -> None:
     # 지급 절차 판정 섹션이 아직 렌더링되지 않은 경우에는 기존과 동일하게
     # 체크를 요구한다.
     is_documented = True
+    # 지급절차 판정이 사유코드 필요서류와 별도로 요구하는 서류(예: 비거주자·외국인거주자가
+    # 증빙으로 보낼 때의 취득경위 입증서류). 아래 체크리스트 끝에 붙인다.
+    procedure_documents: list[str] = []
 
     with st.container(border=True, key="fx_card_regulation"):
         theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
@@ -255,6 +259,7 @@ def render() -> None:
                     st.warning(f"⚠️ {result.message}")
                 if result.notice:
                     st.warning(f"⚠️ {result.notice}")
+                procedure_documents = list(result.additional_documents)
                 st.caption(
                     f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
                     "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
@@ -343,7 +348,17 @@ def render() -> None:
                 doc_key_prefix = hashlib.sha1(
                     f"{st.session_state.db_transaction_id}|{rag_cache_key}".encode("utf-8")
                 ).hexdigest()[:12]
-                for item in required.items:
+                # 판정이 요구하는 서류는 판정에 따라 달라지므로, 저장된 목록에서 빼고 지금
+                # 판정 기준으로 다시 붙인다.
+                display_items = [
+                    item for item in required.items if item.name not in PROCEDURE_DOCUMENT_NAMES
+                ] + [
+                    RequiredDocumentItem(
+                        name=name, source_article="제4-4조", source_law_name="외국환거래규정"
+                    )
+                    for name in procedure_documents
+                ]
+                for item in display_items:
                     checked = st.checkbox(
                         item.name, value=item.checked, key=f"doc_{doc_key_prefix}_{item.name}"
                     )

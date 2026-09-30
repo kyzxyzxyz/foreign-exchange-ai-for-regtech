@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from services.payment_procedure import SPLIT_REMITTANCE_NOTICE, evaluate_payment_procedure
+from services.payment_procedure import (
+    ACQUISITION_DOCUMENT,
+    SPLIT_REMITTANCE_NOTICE,
+    evaluate_payment_procedure,
+)
 
 
 def test_capital_transaction_blocked_when_other_bank_designated():
@@ -211,6 +215,18 @@ def test_non_resident_documented_cites_acquisition_documents():
     assert result.can_proceed_as_selected is True
     assert "취득경위" in result.message
     assert result.citation == "외국환거래규정 제4-4조제1항"
+    assert result.additional_documents == (ACQUISITION_DOCUMENT,)
+
+
+def test_resident_documented_has_no_additional_documents():
+    result = evaluate_payment_procedure(
+        designated_bank_status="SELF",
+        is_capital_transaction=False,
+        is_documented=True,
+        amount_usd=Decimal("80000"),
+        accumulated_usd=Decimal("0"),
+    )
+    assert result.additional_documents == ()
 
 
 def test_amount_unknown_cannot_be_evaluated():
