@@ -176,7 +176,7 @@ def render() -> None:
                 r2.metric("연간누계액(USD)", f"{accumulated:,.0f}")
                 r3.metric("잔여한도액(USD)", f"{remaining:,.0f}" if remaining is not None else "-")
                 if remaining is not None and remaining < 0:
-                    st.warning("🧪 Mock 데이터 기준 연간 송금 한도를 초과했습니다.")
+                    st.warning("Mock 데이터 기준 연간 송금 한도를 초과했습니다.")
 
                 bank_status = getattr(system_lookup, "designated_bank_status", "NONE")
 
@@ -290,7 +290,7 @@ def render() -> None:
                         st.caption(f"관련 조문을 찾지 못했습니다. {message}")
                     else:
                         for m in proc_matches:
-                            badge = " · 🧪 샘플 데이터" if m.is_sample else ""
+                            badge = " · 샘플 데이터" if m.is_sample else ""
                             st.markdown(f"**{m.law_name} {m.article or ''}{badge}**")
                             st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
@@ -375,14 +375,14 @@ def render() -> None:
                     st.warning("필요서류 산출에 직접 사용된 법령 근거를 찾지 못했습니다. 최신 원문을 확인해주세요.")
                 else:
                     for idx, m in enumerate(matches):
-                        badge = " · 🧪 샘플 데이터" if m.is_sample else ""
+                        badge = " · 샘플 데이터" if m.is_sample else ""
                         with st.expander(f"{m.law_name} {m.article or ''}{badge}", expanded=False):
                             st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
                             st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
                     if any(m.is_sample for m in matches):
                         st.caption(
-                            "🧪 샘플 데이터로 표시된 항목은 실제 국가법령정보센터 PDF가 아닌 시연용 예시입니다. "
+                            "샘플 데이터로 표시된 항목은 실제 국가법령정보센터 PDF가 아닌 시연용 예시입니다. "
                             "실제 업무에는 최신 법령 원문을 확인하세요."
                         )
 
