@@ -323,7 +323,7 @@ pytest
 | `test_cloudflare_embed_client.py` / `test_qwen_embed_client.py` | 클라우드 임베딩 배치·오류 처리 |
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
 | `test_reason_code.py` | 사유코드 Vector Search, 필요서류 추출 |
-| `test_law_api.py` | 법령 API 응답 파싱 |
+| `test_law_api.py` | 법령 API 응답 파싱, 별지 서식 HWP 본문·첨부서류 추출 |
 | `test_rag.py` | Chunking, PDF 로더, 조문 검색 |
 | `test_regulation_display.py` | 법령 원문 표시 형식 |
 | `test_payment_procedure.py` | 지급절차 판정(제4-2·4-3조, 제10-9·10-11조) |
@@ -333,7 +333,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 128건 중 125건이 통과합니다. 실패 3건은 "8. 알려진 제약"을 참고하세요.
+현재 133건 중 131건이 통과합니다. 실패 2건은 "8. 알려진 제약"을 참고하세요.
 
 ---
 
@@ -436,16 +436,14 @@ tests/                      # pytest
 - **필요서류가 비어 있을 수 있습니다.** 규정이 "지급등의 사유와 금액을 입증하는
   서류"처럼 포괄적으로만 정한 경우 구체 서류명을 만들어내지 않고 부분 추출로
   표시합니다. 근거를 못 찾아도 예시 서류로 대체하지 않습니다.
-- **테스트 3건이 실패합니다**(128건 중 125건 통과). 모두 필요서류 추출과
-  관련 있습니다.
+- **Mock 모드에서 테스트 2건이 실패합니다**(133건 중 131건 통과).
   - `test_integration_flow.py::test_end_to_end_real_estate_scenario`
   - `test_reason_code.py::test_required_documents_result_from_reason_code`
-  - `test_reason_code.py::test_parenthesized_real_estate_form_name_is_extracted`
 
-  앞의 두 건은 Mock 샘플 규정의 "부동산 매매계약서, … 서류 등을 제출" 같은
-  쉼표 나열 문장을 현재 추출 규칙이 읽지 못해 빈 목록이 나오기 때문입니다.
-  그래서 **Mock 모드에서는 해외부동산 시나리오의 필요서류 목록이 비어**
-  보입니다. 마지막 한 건은 법령 API 캐시가 있어야 통과합니다.
+  Mock 샘플 규정의 "부동산 매매계약서, … 서류 등을 제출" 같은 쉼표 나열 문장을
+  현재 추출 규칙이 읽지 못해 빈 목록이 나오기 때문입니다. 그래서 **Mock
+  모드에서는 해외부동산 시나리오의 필요서류 목록이 비어** 보입니다. 실제 법령
+  원문을 쓰는 API 모드(배포판)에서는 같은 검색으로 필요서류가 추출됩니다.
 - **OCR은 PDF 첫 페이지만 인식합니다.** 외화송금신청서는 1페이지에 필요한
   정보가 모두 있습니다. 여러 페이지면 화면에 경고를 표시합니다.
 - **OCR이 스키마 밖 값을 돌려주면** 그 필드만 비우고 경고를 남깁니다. 은행원이

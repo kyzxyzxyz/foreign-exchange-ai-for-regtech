@@ -119,3 +119,85 @@ def test_administrative_rule_preserves_deleted_paragraphs_and_items():
     assert "\n④ 삭제" in text
     assert "\n⑤ 사후신고를 할 수 있다." in text
     assert "\n⑥ 삭제" in text
+
+
+# ---- 별지 서식 파일(HWP 5.0 바이너리) ----
+# 국가법령정보 API가 외국환거래규정 별지 서식을 옛 HWP 형식으로 내려주는데, 예전에는
+# PDF/HWPX만 읽어서 서식 60개가 모두 제외되고 첨부서류 목록이 비어 있었다.
+# fixture는 API의 별표서식파일링크에서 받은 실제 별지 제9-12호 서식 파일이다.
+
+from pathlib import Path
+
+from rag.form_resolver import FormResolver, extract_attachment_documents
+from rag.law_api import LawApiClient, extract_hwp_text, is_valid_form_text
+
+_HWP_FORM = Path(__file__).parent / "fixtures" / "law_forms" / "admbyl_000912.hwp"
+_EXPECTED_ATTACHMENTS = ["부동산매매계약서", "부동산감정서", "기타 부동산 취득신고수리시 필요한 서류"]
+
+
+def test_hwp_form_text_is_extracted():
+    text = extract_hwp_text(_HWP_FORM.read_bytes())
+
+    assert is_valid_form_text(text)
+    assert "[별지 제9-12호 서식]" in text
+    assert "부동산취득신고(수리)서" in text
+    assert extract_attachment_documents(text) == _EXPECTED_ATTACHMENTS
+
+
+def test_non_hwp_payload_is_not_parsed_as_hwp():
+    assert extract_hwp_text(b"%PDF-1.7 not a hwp file") == ""
+    assert extract_hwp_text(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 broken ole") == ""
+
+
+class _FakeResponse:
+    def __init__(self, content: bytes, content_type: str) -> None:
+        self.content = content
+        self.headers = {"content-type": content_type}
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+class _FakeSession:
+    def __init__(self, response: _FakeResponse) -> None:
+        self._response = response
+        self.params: dict | None = None
+
+    def get(self, url, params=None, timeout=None):
+        self.params = params
+        return self._response
+
+
+def _client_with(response: _FakeResponse) -> tuple[LawApiClient, _FakeSession]:
+    session = _FakeSession(response)
+    client = LawApiClient(session=session)
+    client._api_key = "TEST-OC"
+    return client, session
+
+
+def test_form_file_download_reads_hwp():
+    client, session = _client_with(
+        _FakeResponse(_HWP_FORM.read_bytes(), "application/hwp;;charset=UTF-8")
+    )
+
+    text = client._get_form_file_text("/LSW/flDownload.do?flSeq=169382631")
+
+    assert extract_attachment_documents(text) == _EXPECTED_ATTACHMENTS
+    assert session.params == {"flSeq": "169382631", "OC": "TEST-OC"}
+
+
+def test_unsupported_form_file_returns_empty():
+    client, _ = _client_with(_FakeResponse(b"GIF89a....", "image/gif"))
+
+    assert client._get_form_file_text("/LSW/flDownload.do?flSeq=1") == ""
+
+
+def test_hwp_form_attachments_are_resolved_by_reference():
+    text = extract_hwp_text(_HWP_FORM.read_bytes())
+    resolver = FormResolver(
+        [{"law_name": "외국환거래규정", "form_number": "000912", "branch_number": "", "text": text}]
+    )
+
+    [form] = resolver.resolve("별지 제9-12호 서식", law_name="외국환거래규정")
+
+    assert list(form.attachment_documents) == _EXPECTED_ATTACHMENTS
