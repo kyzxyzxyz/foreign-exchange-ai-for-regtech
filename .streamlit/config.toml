@@ -6,10 +6,8 @@
 # static/fonts/)를 앱 전체 기본 폰트로 적용한다 (frontend/theme.py의 수동 CSS
 # font-family 지정과 함께 사용해 이중으로 보강한다).
 #
-# 주의: static/fonts/ 의 TTF 파일은 하나은행의 라이선스 서체라 git에는
-# 포함하지 않는다(.gitignore). 이 저장소를 새로 받은 사람은 폰트 파일을
-# 별도로 구해 같은 경로에 넣어야 이 설정이 실제로 동작한다 - 파일이 없어도
-# 앱 실행 자체는 정상 동작하며, 브라우저 기본 폰트로 대체될 뿐이다.
+# static/fonts/ 의 TTF 파일은 저장소에 포함되어 있다(README 1절). 파일이
+# 없어도 앱은 정상 동작하며, 브라우저 기본 폰트로 대체될 뿐이다.
 
 [server]
 enableStaticServing = true
