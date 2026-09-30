@@ -333,3 +333,34 @@ def test_conditional_document_does_not_lose_condition_metadata():
     conditional = next(item for item in result.items if "기타" in item.name)
     assert conditional.is_conditional is True
     assert "요구 시" in conditional.name
+
+
+def test_conditional_documents_are_listed_last():
+    """'(요구 시)' 조건부 서류는 원문 순서와 관계없이 체크리스트 맨 끝에 둔다."""
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+    from services.reason_code.mapper import build_required_documents_result
+
+    reason_code = ReasonCode(
+        code="FX-CONDITIONAL-ORDER",
+        name="해외투자",
+        category="자본거래",
+        description="테스트",
+        required_documents=[],
+    )
+    match = RegulationMatch(
+        law_name="외국환거래규정",
+        article="제9-5조",
+        file_name="regulation.pdf",
+        content=(
+            "③ 거주자는 신고서에 다음 각 호의 서류를 첨부하여 제출한다.\n"
+            "1. 기타 신고기관의 장이 필요하다고 인정하는 서류\n"
+            "2. 사업계획서\n"
+            "3. 납세증명서"
+        ),
+    )
+    result = build_required_documents_result(reason_code, [match])
+    flags = [item.is_conditional for item in result.items]
+    assert flags[-1] is True
+    assert flags == sorted(flags)
+    assert result.items[0].name.startswith("사업계획서")
