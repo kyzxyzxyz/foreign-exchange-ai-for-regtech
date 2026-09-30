@@ -6,6 +6,8 @@ python-dotenv>=1.0
 ollama>=0.3
 chromadb>=0.5
 pypdf>=4.3
+# 국가법령정보 API의 별지 서식(HWP 5.0 바이너리) 본문 추출
+olefile>=0.46
 requests>=2.32
 # OCR_MODE=claude에서 Claude Vision 호출에 사용 (Anthropic 공식 SDK, Python 3.10 이상).
 anthropic>=1.0

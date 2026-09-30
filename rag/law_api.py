@@ -17,7 +17,9 @@ from __future__ import annotations
 import html
 import json
 import re
+import struct
 import xml.etree.ElementTree as ET
+import zlib
 from io import BytesIO
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -26,6 +28,7 @@ from typing import Any, Iterable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from zipfile import BadZipFile, ZipFile
 
+import olefile
 import requests
 from pypdf import PdfReader
 
@@ -40,7 +43,15 @@ TARGET_REGULATIONS: tuple[tuple[str, str, str], ...] = (
     ("외국환거래규정", "admrul", "regulation_article"),
 )
 
-_CACHE_VERSION = 5
+# 6: 별지 서식이 HWP(5.0 바이너리)로 내려와 서식 본문이 전부 비어 있던 snapshot을
+#    버리고 다시 동기화한다.
+_CACHE_VERSION = 6
+_HWP_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_HWPTAG_PARA_TEXT = 67
+# HWP 문단 텍스트의 제어문자 중 8글자(16바이트)를 차지하는 인라인/확장 제어문자.
+# 나머지 제어문자(0, 10, 13, 24~31)는 1글자다.
+_HWP_WIDE_CONTROLS = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23})
+_HWP_PRIVATE_USE_RE = re.compile("[-\U000f0000-\U0010ffff]")
 _TAG_RE = re.compile(r"<[^>]+>")
 _DELETED_MARKER_RE = re.compile(r"<\s*삭\s*제\s*/?\s*>", re.IGNORECASE)
 _SCRIPT_STYLE_RE = re.compile(
@@ -157,6 +168,86 @@ def extract_hwpx_text(payload: bytes) -> str:
     except (BadZipFile, KeyError, ET.ParseError, OSError):
         return ""
     return _clean_text("\n".join(paragraphs))
+
+
+def _hwp_paragraph_text(data: bytes) -> str:
+    """HWPTAG_PARA_TEXT 레코드(UTF-16LE)에서 제어문자를 걸러 본문 글자만 남긴다."""
+
+    units = struct.unpack(f"<{len(data) // 2}H", data[: len(data) // 2 * 2])
+    kept: list[int] = []
+    index = 0
+    while index < len(units):
+        code = units[index]
+        if code >= 32:
+            kept.append(code)
+            index += 1
+        elif code in _HWP_WIDE_CONTROLS:
+            if code == 9:  # 탭
+                kept.append(0x20)
+            index += 8
+        else:
+            if code in (10, 13):
+                kept.append(0x0A)
+            elif code in (30, 31):  # 묶음 빈칸, 고정폭 빈칸
+                kept.append(0x20)
+            elif code == 24:  # 하이픈
+                kept.append(0x2D)
+            index += 1
+    # 보조 평면 문자는 UTF-16 서로게이트 쌍이므로 코드 단위를 모아 한 번에 디코딩한다.
+    text = struct.pack(f"<{len(kept)}H", *kept).decode("utf-16-le", "ignore")
+    # 한글 문서의 체크박스 등 사용자 정의 기호(사용자 영역 문자)는 본문이 아니다.
+    return _HWP_PRIVATE_USE_RE.sub("", text)
+
+
+def extract_hwp_text(payload: bytes) -> str:
+    """공식 HWP(5.0 바이너리, OLE) 서식에서 문단 텍스트를 추출한다.
+
+    국가법령정보 API의 외국환거래규정 별지 서식은 HWPX가 아니라 이 형식으로
+    내려온다. 본문(BodyText/SectionN)의 문단 텍스트 레코드를 읽고, 읽지
+    못하면(배포용 문서 등) 파일에 함께 저장된 미리보기 텍스트(PrvText)를 쓴다.
+    미리보기 텍스트는 긴 서식에서 뒷부분이 잘릴 수 있어 보조 수단으로만 쓴다.
+    """
+
+    if not payload.startswith(_HWP_SIGNATURE):
+        return ""
+    try:
+        with olefile.OleFileIO(BytesIO(payload)) as ole:
+            header = ole.openstream("FileHeader").read()
+            compressed = len(header) > 36 and bool(header[36] & 1)
+            sections = sorted(
+                (entry for entry in ole.listdir() if len(entry) == 2 and entry[0] == "BodyText"),
+                key=lambda entry: int(re.sub(r"\D", "", entry[1]) or 0),
+            )
+            paragraphs: list[str] = []
+            for entry in sections:
+                data = ole.openstream(entry).read()
+                if compressed:
+                    data = zlib.decompress(data, -15)
+                position = 0
+                while position + 4 <= len(data):
+                    record = struct.unpack_from("<I", data, position)[0]
+                    position += 4
+                    tag, size = record & 0x3FF, (record >> 20) & 0xFFF
+                    if size == 0xFFF:
+                        size = struct.unpack_from("<I", data, position)[0]
+                        position += 4
+                    if tag == _HWPTAG_PARA_TEXT:
+                        text = _hwp_paragraph_text(data[position : position + size]).strip()
+                        if text:
+                            paragraphs.append(text)
+                    position += size
+            text = "\n".join(paragraphs)
+            if not text and ole.exists("PrvText"):
+                # 미리보기 텍스트는 표 칸을 <...>로 감싸므로 칸 경계를 줄바꿈으로 바꾼다.
+                preview = ole.openstream("PrvText").read().decode("utf-16-le", "ignore")
+                text = _HWP_PRIVATE_USE_RE.sub("", re.sub(r"[<>]+", "\n", preview))
+    except (OSError, struct.error, zlib.error, ValueError):
+        return ""
+    # 서식 본문의 꺾쇠괄호가 이후 _clean_text()에서 HTML 태그로 지워지지 않도록
+    # 전각 괄호로 바꾼다.
+    text = text.replace("<", "〈").replace(">", "〉").replace("\r", "\n").replace("\xa0", " ")
+    lines = [_SPACE_RE.sub(" ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
 
 
 def _administrative_chapter(article: str | None) -> str:
@@ -546,7 +637,7 @@ class LawApiClient:
         return max(valid, key=len) if valid else ""
 
     def _get_form_file_text(self, link: str) -> str:
-        """공식 다운로드 링크의 PDF 또는 HWPX 서식 본문을 추출한다."""
+        """공식 다운로드 링크의 PDF, HWPX, HWP 서식 본문을 추출한다."""
 
         if not link:
             return ""
@@ -555,6 +646,7 @@ class LawApiClient:
         parsed = urlparse(absolute)
         params = dict(parse_qsl(parsed.query))
         params.setdefault("OC", self._api_key)
+        source = _safe_source_url(absolute)
         try:
             response = self._session.get(
                 urlunparse(parsed._replace(query="")), params=params, timeout=self._timeout
@@ -564,15 +656,26 @@ class LawApiClient:
             content_type = str(response.headers.get("content-type") or "").lower()
             if payload.startswith(b"%PDF") or "application/pdf" in content_type:
                 reader = PdfReader(BytesIO(payload))
-                text = "\n".join(page.extract_text() or "" for page in reader.pages)
+                text = _clean_text("\n".join(page.extract_text() or "" for page in reader.pages))
             elif payload.startswith(b"PK") or "hwp+zip" in content_type:
                 text = extract_hwpx_text(payload)
+            elif payload.startswith(_HWP_SIGNATURE):
+                # extract_hwp_text()가 이미 정리한 텍스트라 _clean_text()를 다시
+                # 거치지 않는다.
+                text = extract_hwp_text(payload)
             else:
+                logger.warning(
+                    "지원하지 않는 서식 파일 형식입니다(%s, 앞 4바이트 %s): %s",
+                    content_type or "content-type 없음", payload[:4].hex(), source,
+                )
                 return ""
-        except Exception:  # 다양한 파일·응답 오류는 다음 공식 경로로 폴백한다.
+        except Exception as exc:  # 다양한 파일·응답 오류는 다음 공식 경로로 폴백한다.
+            logger.warning("서식 파일을 읽지 못했습니다(%s): %s", type(exc).__name__, source)
             return ""
-        cleaned = _clean_text(text)
-        return cleaned if is_valid_form_text(cleaned) else ""
+        if not is_valid_form_text(text):
+            logger.warning("서식 파일에서 본문을 추출하지 못했습니다: %s", source)
+            return ""
+        return text
 
     def _get_form_text(self, detail_link: str, download_link: str = "") -> str:
         """동기화 시 공식 파일, HTML, JSON 순으로 유효한 서식 본문을 찾는다."""
