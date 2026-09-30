@@ -651,7 +651,8 @@ def build_required_documents_result(
                     source_law_name=item.source_law_name,
                     form_reference=item.form_reference,
                 )
-                for item in extraction.documents
+                # '(요구 시)' 조건부 서류는 선택 사항이라 필수 서류 뒤로 보낸다(sorted는 안정 정렬).
+                for item in sorted(extraction.documents, key=lambda doc: doc.is_conditional)
             ],
             is_sample=bool(regulation_matches) and all(m.is_sample for m in regulation_matches or []),
             extraction_status=extraction.status,
