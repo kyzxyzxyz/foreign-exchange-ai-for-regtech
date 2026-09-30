@@ -116,9 +116,14 @@ def render() -> None:
         if st.session_state.swift_result is not None and stale:
             st.caption("⚠️ 조회 이후 SWIFT BIC 입력값이 변경되었습니다. 다시 조회해주세요.")
 
+        # 지금 입력된 BIC로 조회해야 다음으로 넘어갈 수 있다(조회 전이거나 조회 뒤
+        # 입력값을 바꾸면 막음). 제재·안내사항이 있으면 확인 체크도 해야 한다.
+        queried = st.session_state.swift_result is not None and not stale
         ack_confirmed = st.session_state.get(_swift_ack_key(), False)
-        next_disabled = ack_required and not ack_confirmed
-        if next_disabled:
+        next_disabled = not queried or (ack_required and not ack_confirmed)
+        if st.session_state.swift_result is None:
+            st.caption("SWIFT BIC를 조회한 뒤 다음 단계로 진행할 수 있습니다.")
+        elif ack_required and not ack_confirmed and not stale:
             st.caption("⚠️ 위 안내사항 확인 체크박스를 눌러야 다음 단계로 진행할 수 있습니다.")
 
         foot_left, foot_right = st.columns(2)
