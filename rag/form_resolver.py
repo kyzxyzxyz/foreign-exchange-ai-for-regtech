@@ -10,6 +10,12 @@ from rag.law_api import is_valid_form_text
 _REFERENCE_RE = re.compile(r"(?:별지|별표)?\s*제?\s*(\d+)\s*(?:[-의]\s*(\d+))?\s*호?")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:\d+\s*[.)]|[가-하]\s*[.)]|[①-⑳])\s*(.*)$")
 _DOCUMENT_CUES = ("서", "증명", "계약", "감정", "등본", "사본", "원본", "명세", "내역", "자료")
+# 첨부서류 목록이 끝났음을 뜻하는 표시. HWP 서식은 목록 바로 뒤에 "※ 유의사항"이나
+# 다음 서식("[별지 제2-4호의 2 서식]")이 같은 줄로 이어지는 경우가 많다.
+_ATTACHMENT_END_RE = re.compile(
+    r"※|\[\s*별지|유\s*의\s*사\s*항|작\s*성\s*방\s*법|처\s*리\s*기\s*간"
+)
+_AMENDMENT_MARK_RE = re.compile(r"[〈<]\s*(?:신설|개정|삭제)[^〉>]{0,20}[〉>]")
 
 
 @dataclass(frozen=True)
@@ -59,20 +65,32 @@ def extract_attachment_documents(text: str) -> list[str]:
             return
         value = re.sub(r"\s+", " ", " ".join(current)).strip(" ·,:;.-")
         current = []
+        # "“양도가액”란에는 … 기재"처럼 번호가 붙은 작성요령 문장은 서류가 아니다.
+        if re.search(r"란에는", value):
+            return
         if value and len(value) <= 320 and any(cue in value for cue in _DOCUMENT_CUES):
             if value not in documents:
                 documents.append(value)
 
     for line in lines:
+        line = _AMENDMENT_MARK_RE.sub("", line).strip()
         match = _LIST_ITEM_RE.match(line)
         if match:
             flush()
-            current = [match.group(1).strip()]
+            body = match.group(1).strip()
         elif current:
             if re.match(r"^(?:처리기간|신청인|신고인|유의사항|작성방법)", line):
                 flush()
                 break
-            current.append(line)
+            body = line
+        else:
+            continue
+        end = _ATTACHMENT_END_RE.search(body)
+        if end:
+            current.append(body[: end.start()])
+            flush()
+            break
+        current.append(body)
     flush()
     return documents
 

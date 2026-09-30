@@ -391,7 +391,10 @@ def _required_document_rank_score(
 
 
 class RagRetriever:
-    INDEX_VERSION = "hierarchical_v7_regulation_scope_forms"
+    # 색인 내용(샘플 규정, 서식 추출 방식 등)이 바뀌면 이 값을 바꾼다. 저장된 인덱스의
+    # 버전 표시와 다르면 다음 검색 때 한 번 다시 색인한다.
+    # hwp_forms: 별지 서식 HWP 읽기(41.73)와 Mock 샘플 제9-39조 문장 교체.
+    INDEX_VERSION = "hierarchical_v7_regulation_scope_forms_hwp"
 
     def __init__(self) -> None:
         settings = get_settings()
@@ -420,6 +423,24 @@ class RagRetriever:
             f"rag_forms_v7_{settings.rag_mode}.json"
         )
         self._forms = self._load_form_store()
+        self._version_path = Path(settings.chroma_persist_dir) / (
+            f"rag_index_version_v7_{settings.rag_mode}_{self._embedder.backend_name}.txt"
+        )
+        if self._collection.count() > 0 and self._stored_index_version() != self.INDEX_VERSION:
+            # 인덱스는 비어 있을 때만 자동으로 만들어지므로, 버전이 다른 기존 인덱스는
+            # 비워서 다음 검색 때 새로 색인되게 한다.
+            logger.info("RAG 인덱스 버전이 바뀌어 다음 검색 때 다시 색인합니다: %s", self.INDEX_VERSION)
+            existing_ids = self._collection.get()["ids"]
+            if existing_ids:
+                self._collection.delete(ids=existing_ids)
+            self._parents = {}
+            self._forms = []
+
+    def _stored_index_version(self) -> str:
+        try:
+            return self._version_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
 
     @property
     def form_resolver(self) -> FormResolver:
@@ -573,6 +594,7 @@ class RagRetriever:
         )
         self._save_parent_store()
         self._save_form_store()
+        self._version_path.write_text(self.INDEX_VERSION, encoding="utf-8")
         logger.info(
             "RAG 청크 %d건 / Parent %d건 인덱싱 완료 (embedding backend=%s)",
             len(chunk_rows),

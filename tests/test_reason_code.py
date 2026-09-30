@@ -178,18 +178,37 @@ def test_institution_reporting_article_falls_back_to_reason_code_documents():
     assert "예시 데이터는 반환하지 않습니다" in (result.source_note or "")
 
 
-def test_parenthesized_real_estate_form_name_is_extracted():
+def test_parenthesized_real_estate_form_name_is_extracted(monkeypatch):
     """부동산취득신고(수리)서처럼 괄호가 포함된 별지 서식명도 추출한다.
 
     FormResolver가 본문의 "별지 제9-12호" 참조를 실제 색인된 공식 서식과
     매칭하면 그 서식의 첨부서류 목록(부동산매매계약서 등)까지 함께 반환한다
     - 서식명 하나만 있는 PARTIAL이 아니라 첨부목록까지 확인된 COMPLETE가
     맞는 동작이다.
+
+    서식 저장소는 법령 API 동기화 결과라 실행 환경마다 다르므로, API가 실제로
+    내려주는 별지 제9-12호 HWP 파일(tests/fixtures)로 만든 저장소를 주입한다.
     """
 
+    from pathlib import Path
+
+    from rag.form_resolver import FormResolver
+    from rag.law_api import extract_hwp_text
     from schemas.analysis import RegulationMatch
     from schemas.reason_code import ReasonCode
+    from services.reason_code import mapper
     from services.reason_code.mapper import build_required_documents_result
+
+    form_text = extract_hwp_text(
+        (Path(__file__).parent / "fixtures" / "law_forms" / "admbyl_000912.hwp").read_bytes()
+    )
+    monkeypatch.setattr(
+        mapper,
+        "_load_form_resolver",
+        lambda: FormResolver(
+            [{"law_name": "외국환거래규정", "form_number": "000912", "branch_number": "", "text": form_text}]
+        ),
+    )
 
     reason_code = ReasonCode(
         code="FX-0048",
