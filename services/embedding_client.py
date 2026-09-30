@@ -2,7 +2,7 @@
 
 사유코드 검색(``services/reason_code/mapper.py``)과 RAG 임베딩
 (``rag/embedder.py``)이 동일한 임베딩 백엔드를 공유하도록 분리한
-모듈이다. ``LLM_MODE=live``일 때 다음 순서로 시도하고, 전부 실패하면
+모듈이다. ``LLM_MODE=live``일 때 다음 순서로 시도하고, 모두 실패하면
 경량 해시 기반 임베딩으로 자동 폴백하여 Mock 모드에서도 Vector Search
 파이프라인 자체는 동작하도록 한다.
 
@@ -10,13 +10,9 @@
     2. Cloudflare Workers AI(``CLOUDFLARE_EMBED_*``) - 로컬 Ollama가 없는
        배포 환경에서 로컬과 완전히 동일한 모델(``@cf/baai/bge-m3``)을 그대로
        쓰기 위한 클라우드 백엔드(하루 10,000 뉴런 무료).
-    3. Qwen Cloud(``QWEN_EMBED_*``) - 위 둘 다 안 되면 시도하는 2차 폴백.
-       Ollama Cloud는 임베딩 모델을 제공하지 않아 1번이 항상 실패하는 배포
-       환경에서, bge-m3는 아니지만(text-embedding-v3, 근사 대체) 최소한
-       의미 기반 임베딩을 쓰기 위해 도입했다.
-    4. 경량 해시 임베딩 - 위 셋 다 실패(또는 미설정)하면 최후 폴백.
+    3. 경량 해시 임베딩 - 위 둘 다 실패(또는 미설정)하면 최후 폴백.
 
-주의: 네 백엔드는 벡터 차원/의미 체계가 다르므로, 같은 이름의 Vector DB
+주의: 세 백엔드는 벡터 차원/의미 체계가 다르므로, 같은 이름의 Vector DB
 컬렉션을 공유하지 않도록 백엔드별로 컬렉션 이름을 구분한다
 (``backend_name`` 참고).
 """
@@ -34,7 +30,6 @@ from services.cloudflare_embed_client import (
     embed_texts as cloudflare_embed_texts,
 )
 from services.ollama_client import build_ollama_client
-from services.qwen_embed_client import QwenEmbedError, embed_texts as qwen_embed_texts
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -107,33 +102,12 @@ class EmbeddingClient:
                 return
             except CloudflareEmbedError:
                 logger.warning(
-                    "Cloudflare Workers AI 임베딩 연결 확인에 실패하여 Qwen Cloud 임베딩을 시도합니다.",
+                    "Cloudflare Workers AI 임베딩 연결 확인에 실패하여 경량 해시 임베딩으로 대체합니다.",
                     exc_info=True,
                 )
         else:
-            logger.info(
-                "Cloudflare Workers AI 자격증명이 없어 건너뛰고 Qwen Cloud 임베딩을 시도합니다."
-            )
-
-        qwen_api_key = settings.qwen_embed_api_key or settings.qwen_ocr_api_key
-        if not qwen_api_key:
             logger.warning(
-                "Qwen Cloud 임베딩 API Key도 없어 경량 해시 임베딩으로 대체합니다."
-            )
-            return
-        try:
-            qwen_embed_texts(
-                ["ping"],
-                api_key=qwen_api_key,
-                base_url=settings.qwen_embed_base_url,
-                model=settings.qwen_embed_model,
-                timeout=settings.qwen_embed_timeout,
-            )
-            self.backend_name = "qwen_cloud"
-        except QwenEmbedError:
-            logger.warning(
-                "Qwen Cloud 임베딩 연결 확인에 실패하여 경량 해시 임베딩으로 대체합니다.",
-                exc_info=True,
+                "Cloudflare Workers AI 자격증명이 없어 경량 해시 임베딩으로 대체합니다."
             )
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -166,23 +140,6 @@ class EmbeddingClient:
             except CloudflareEmbedError:
                 logger.warning(
                     "Cloudflare Workers AI 임베딩 호출에 실패하여 경량 해시 임베딩으로 대체합니다.",
-                    exc_info=True,
-                )
-                self.backend_name = "hash"
-
-        if self.backend_name == "qwen_cloud":
-            qwen_api_key = self._settings.qwen_embed_api_key or self._settings.qwen_ocr_api_key
-            try:
-                return qwen_embed_texts(
-                    list(texts),
-                    api_key=qwen_api_key or "",
-                    base_url=self._settings.qwen_embed_base_url,
-                    model=self._settings.qwen_embed_model,
-                    timeout=self._settings.qwen_embed_timeout,
-                )
-            except QwenEmbedError:
-                logger.warning(
-                    "Qwen Cloud 임베딩 호출에 실패하여 경량 해시 임베딩으로 대체합니다.",
                     exc_info=True,
                 )
                 self.backend_name = "hash"

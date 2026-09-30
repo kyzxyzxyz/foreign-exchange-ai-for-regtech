@@ -15,10 +15,10 @@ JSON으로 추출한다.
 
 로컬 Ollama(또는 Ollama가 설치된 서버)가 반드시 필요해 Streamlit
 Cloud/Render처럼 별도 GPU/Ollama 프로세스를 띄울 수 없는 배포 환경에서는
-동작하지 않는다 - 그런 환경에서는 ``OCR_MODE=qwen_cloud``(REST API만
-필요한 ``services/ocr/qwen_ocr.py``)를 대신 쓴다.
+동작하지 않는다 - 그런 환경에서는 ``OCR_MODE=claude``(API 키만 필요한
+``services/ocr/claude_ocr.py``)를 대신 쓴다.
 
-프롬프트/JSON 파싱/스키마 정규화 로직은 ``qwen_ocr.py``와 공유하며
+프롬프트/JSON 파싱/스키마 정규화 로직은 ``claude_ocr.py``와 공유하며
 ``services/ocr/_common.py``에 있다(중복 구현 방지).
 
 제약:

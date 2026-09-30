@@ -69,12 +69,12 @@ _MODE_LABELS = {
 def _model_mode_label(mode: str, model_name: str, backend_label: str = "Ollama") -> str:
     """LLM/OCR 모드 배지 라벨.
 
-    ``live``/``vision``/``qwen_cloud``/``claude``면 실제 사용 중인 모델명을 함께
-    보여준다(예: ``qwen2.5vl (Ollama)``, ``qwen2.5-omni-7b (Qwen Cloud)``) -
+    ``live``/``vision``/``claude``면 실제 사용 중인 모델명을 함께
+    보여준다(예: ``qwen2.5vl (Ollama)``, ``claude-opus-4-8 (Claude)``) -
     그냥 "Live(Ollama)"라고만 나오면 어떤 모델을 쓰는지 화면만 봐서는 알 수
     없다는 점을 개선했다.
     """
-    if mode in ("live", "vision", "qwen_cloud", "claude"):
+    if mode in ("live", "vision", "claude"):
         return f"{model_name} ({backend_label})"
     return _MODE_LABELS.get(mode, mode)
 
@@ -84,7 +84,7 @@ def _current_embedding_backend() -> tuple[str, str]:
     """실제로 연결에 성공한 임베딩 백엔드와 그 모델명을 반환한다.
 
     ``services/embedding_client.py``가 시도하는 순서(Ollama → Cloudflare
-    Workers AI → Qwen Cloud → 해시)대로 실제 연결을 한 번 확인해야 정확히
+    Workers AI → 해시)대로 실제 연결을 한 번 확인해야 정확히
     알 수 있어(설정만 보고는 Ollama Cloud처럼 설정상 "live"여도 실제로는
     임베딩을 지원하지 않아 런타임에 폴백되는 경우를 판단할 수 없다),
     ``EmbeddingClient()``를 직접 만들어 ``backend_name``을 읽는다. 매
@@ -96,8 +96,6 @@ def _current_embedding_backend() -> tuple[str, str]:
         return "ollama", settings.ollama_embed_model
     if backend.backend_name == "cloudflare":
         return "cloudflare", settings.cloudflare_embed_model
-    if backend.backend_name == "qwen_cloud":
-        return "qwen_cloud", settings.qwen_embed_model
     return "hash", "해시 임베딩"
 
 
@@ -111,8 +109,7 @@ def _rag_mode_label(rag_mode: str, llm_mode: str) -> str:
 
     임베딩은 ``LLM_MODE=live``일 때만 시도하며(``RAG_MODE``와는 무관),
     로컬 Ollama(``bge-m3``) → Cloudflare Workers AI(``@cf/baai/bge-m3``,
-    로컬과 동일한 모델을 그대로 쓰는 배포 환경용) → Qwen Cloud
-    (``text-embedding-v3``, 근사 대체 2차 폴백) → 경량 해시 순서로 폴백한다
+    로컬과 동일한 모델을 그대로 쓰는 배포 환경용) → 경량 해시 순서로 폴백한다
     (``services/embedding_client.py``). 배지도 실제로 어느 백엔드에
     연결됐는지(``_current_embedding_backend``) 그대로 보여준다 - 예전에는
     ``llm_mode=="live"``면 무조건 ``bge-m3``라고만 표시해서, Ollama Cloud처럼
@@ -123,7 +120,7 @@ def _rag_mode_label(rag_mode: str, llm_mode: str) -> str:
         embedding = "해시 임베딩 + ChromaDB"
     else:
         backend_name, model_name = _current_embedding_backend()
-        backend_label = {"ollama": "Ollama", "cloudflare": "Cloudflare", "qwen_cloud": "Qwen Cloud"}.get(
+        backend_label = {"ollama": "Ollama", "cloudflare": "Cloudflare"}.get(
             backend_name
         )
         embedding = f"{model_name} + ChromaDB" if backend_label is None else f"{model_name} ({backend_label}) + ChromaDB"
@@ -177,7 +174,6 @@ def main() -> None:
 
     settings = get_settings()
     ocr_model_name, ocr_backend_label = {
-        "qwen_cloud": (settings.qwen_ocr_model, "Qwen Cloud"),
         "claude": (settings.claude_ocr_model, "Claude"),
     }.get(settings.ocr_mode, (settings.ollama_vision_model, "Ollama"))
     mode_badges = [

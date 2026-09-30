@@ -114,7 +114,7 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` (기본) / `live` | `live`면 Ollama로 거래 문맥 분석, 사유코드·법령 검색에 실제 임베딩 사용 |
-| `OCR_MODE` | `mock` (기본) / `vision` / `qwen_cloud` / `claude` | 아래 "OCR 모드" 참고 |
+| `OCR_MODE` | `mock` (기본) / `vision` / `claude` | 아래 "OCR 모드" 참고 |
 | `RAG_MODE` | `mock` (기본) / `pdf` / `api` | `api`면 국가법령정보 API의 최신 원문을 색인 |
 
 `BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌
@@ -130,7 +130,6 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 |---|---|---|
 | `mock` | 파일명 키워드로 고정 시나리오 반환 | 설치 없이 시연 |
 | `vision` | 로컬 Ollama Vision(`qwen2.5vl`) | 로컬 개발. 배포 서버에서는 로컬 Ollama를 띄울 수 없어 동작하지 않음 |
-| `qwen_cloud` | Qwen Cloud(`qwen-vl-max`) REST API | 이전 배포 기본값 |
 | `claude` | Anthropic Claude Vision(`claude-opus-4-8`) | **현재 배포 기본값** |
 
 - 모든 모드가 JPG·PNG·PDF를 받습니다. PDF는 첫 페이지만 인식합니다.
@@ -139,7 +138,7 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 - 인식이 틀리거나 빈 필드는 ② OCR 결과 확인 화면에서 은행원이 고칩니다.
 - 실측에서는 로컬 `qwen2.5vl`이 가장 정확했습니다. 실제 운영에서는 고객
   개인정보가 외부 API로 나가지 않도록 자체 호스팅 Vision 모델을 검토해야
-  합니다. 모델별 비교 결과는 프롬프트 md 8절과 41.17·41.57을 참고하세요.
+  합니다. 모델 선정 근거는 프롬프트 md 8절을 참고하세요.
 
 ### Claude 설정 (OCR_MODE=claude)
 
@@ -160,21 +159,6 @@ CLAUDE_OCR_BASE_URL=프록시_주소
 - 모델은 `CLAUDE_OCR_MODEL`(기본 `claude-opus-4-8`)로 바꿀 수 있습니다.
 - 긴 변이 1800px 또는 3.5MB를 넘는 사진은 보내기 전에 JPEG로 축소합니다.
 - 구현: `services/ocr/claude_ocr.py`
-
-### Qwen Cloud 설정 (OCR_MODE=qwen_cloud)
-
-```dotenv
-OCR_MODE=qwen_cloud
-QWEN_OCR_API_KEY=발급받은_API_Key
-```
-
-- [Qwen Cloud](https://www.qwencloud.com)에서 발급한 키를 씁니다. Alibaba Cloud
-  Model Studio(DashScope)의 OpenAI 호환 엔드포인트를 REST로 호출합니다.
-- 모델은 `QWEN_OCR_MODEL`(기본 `qwen-vl-max`)로 바꿀 수 있습니다. 계정에 따라
-  일부 모델은 콘솔에서 사용 권한을 따로 켜야 합니다.
-- `QWEN_OCR_API_KEY`는 OCR을 `claude`로 바꾼 뒤에도 임베딩 예비 백엔드(아래)가
-  재사용합니다.
-- 구현: `services/ocr/qwen_ocr.py`
 
 ### Ollama 설정 (LLM_MODE=live / OCR_MODE=vision)
 
@@ -203,13 +187,14 @@ Ollama Cloud, Vision·임베딩은 로컬 Ollama**입니다.
    모델입니다. `CLOUDFLARE_EMBED_ACCOUNT_ID`와 Workers AI 권한이 있는
    `CLOUDFLARE_EMBED_API_TOKEN`을 넣습니다
    ([API Tokens](https://dash.cloudflare.com/profile/api-tokens)).
-3. **Qwen Cloud** `text-embedding-v3` - 예비. `QWEN_EMBED_API_KEY`가 비어 있으면
-   `QWEN_OCR_API_KEY`를 씁니다.
-4. **해시 임베딩** - 위가 모두 실패하거나 `LLM_MODE=mock`일 때. 검색은 동작하지만
+3. **해시 임베딩** - 위가 모두 실패하거나 `LLM_MODE=mock`일 때. 검색은 동작하지만
    정확도가 낮습니다.
 
 백엔드마다 벡터 공간이 달라 ChromaDB 컬렉션을 따로 씁니다. 실제로 쓰이는
-백엔드는 사이드바의 RAG 표시(`/api/config`)에 나옵니다.
+백엔드는 사이드바의 RAG 표시(`/api/config`)에 나옵니다. 배포 서버에는 임베딩용
+Ollama가 없어 1번이 항상 실패하고 2번으로 넘어갑니다. 이때 로그에 "Ollama 임베딩
+연결 확인에 실패하여 Cloudflare Workers AI 임베딩을 시도합니다" 경고가 남는 것은
+정상입니다.
 
 ### 국가법령정보 공동활용 API (RAG_MODE=api, 권장)
 
@@ -228,9 +213,22 @@ LAW_API_KEY=발급받은_OC_값
 >   Outbound IP Addresses, 예: `74.220.48.0/24`, `74.220.56.0/24`)에서 요청마다
 >   다른 IP로 나갑니다. 대역의 IP 512개를 모두 등록해야 안정적으로 동작합니다.
 
-- 외국환거래법·시행령·외국환거래규정과 규정이 참조하는 별지·별표 서식을
-  동기화합니다. 검색할 때마다 API를 부르지 않고 `data/law_api_cache/`의 스냅샷을
+- 외국환거래법·시행령·외국환거래규정과 각 법령의 별표·별지 서식을 동기화합니다.
+  검색할 때마다 API를 부르지 않고 `data/law_api_cache/`의 스냅샷(24시간마다 갱신)을
   색인해 검색합니다. API 장애 시에는 마지막 정상 스냅샷을 씁니다.
+
+  | 법령 | 조문 | 별표·서식 |
+  |---|---|---|
+  | 외국환거래법 | 37 | 0 |
+  | 외국환거래법 시행령 | 66 | 5 |
+  | 외국환거래규정 | 208 | 52 (전체 60건 중 내용이 "삭제"뿐인 8건 제외) |
+
+- 서식 본문을 주는 API는 없어서 서식 파일을 내려받아 읽습니다. 외국환거래규정
+  서식은 옛 HWP(5.0 바이너리) 파일이라 `olefile`로 본문을 읽고, "〈첨부서류〉"
+  목록을 뽑아 필요서류에 덧붙입니다(예: 별지 제9-12호 → 부동산매매계약서,
+  부동산감정서).
+- 원문의 짝이 맞지 않는 개정 표시(`<… 개정〉`)는 바로잡은 뒤 정리하고, 법률·시행령의
+  장 제목("제1장 총칙")은 조문으로 저장하지 않습니다.
 - 필요서류는 규정 조문과 그 조문이 직접 참조하는 공식 서식에서만 추출합니다.
   추출에 실패해도 사유코드 CSV의 예시 서류로 대체하지 않습니다.
 - 자세한 검색 설계는 [`rag/RAG_API_GENERALIZED_V6.md`](rag/RAG_API_GENERALIZED_V6.md)를
@@ -295,7 +293,9 @@ python -m database.seed --reset    # 지우고 CSV에서 다시 적재
   2.1의 기본 드라이버 변경 대응).
 
 사유코드·법령 벡터 인덱스(`data/chroma/`)는 첫 검색 때 자동으로 만들어집니다.
-DB를 다시 적재했거나 임베딩 백엔드를 바꿨다면 강제로 재색인합니다.
+법령 인덱스는 버전(`RagRetriever.INDEX_VERSION`)을 함께 기록해 두고, 코드에서 색인
+방식이 바뀌어 버전이 달라지면 다음 검색 때 한 번 자동으로 다시 만듭니다. DB를 다시
+적재했거나 사유코드를 고쳤다면 아래 명령으로 강제로 재색인합니다.
 
 ```bash
 python -c "from services.reason_code.mapper import ReasonCodeMapper; ReasonCodeMapper().build_index(force=True)"
@@ -318,9 +318,8 @@ pytest
 | `test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 은행원 수정 |
 | `test_vision_ocr.py` | PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
 | `test_claude_ocr.py` | Claude OCR 키·주소·인증 헤더, 요청 형식, 이미지 축소, 오류 처리 |
-| `test_qwen_ocr.py` | Qwen Cloud OCR 스트림 처리, 빈 응답 |
-| `test_embedding_client.py` | 임베딩 4단계 폴백 선택 |
-| `test_cloudflare_embed_client.py` / `test_qwen_embed_client.py` | 클라우드 임베딩 배치·오류 처리 |
+| `test_embedding_client.py` | 임베딩 3단계 폴백 선택 |
+| `test_cloudflare_embed_client.py` | Cloudflare 임베딩 배치·오류 처리 |
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
 | `test_reason_code.py` | 사유코드 Vector Search, 필요서류 추출 |
 | `test_law_api.py` | 법령 API 응답 파싱, 별지 서식 HWP 본문·첨부서류 추출 |
@@ -333,7 +332,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 136건이 모두 통과합니다.
+현재 125건이 모두 통과합니다.
 
 ---
 
@@ -357,15 +356,15 @@ config/settings.py          # 환경변수 기반 전역 설정 (다른 모듈�
 database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조
 services/
-  ocr/                      # OCR (mock / vision / qwen_cloud / claude)
+  ocr/                      # OCR (mock / vision / claude)
   llm/                      # LLM 거래 문맥 분석 (mock / Ollama)
   reason_code/              # 사유코드 Vector Search, 법령 원문 기반 필요서류 추출
   payment_procedure.py      # 지급절차 판정 (결정론적 규칙)
   fx_rate.py                # 한국은행 ECOS 미화 환산
   swift/                    # SWIFT/제재 조회
   system_lookup/            # 고객 시스템 조회 (Mock)
-  embedding_client.py       # 임베딩 폴백 (Ollama → Cloudflare → Qwen → 해시)
-  ollama_client.py, cloudflare_embed_client.py, qwen_embed_client.py
+  embedding_client.py       # 임베딩 폴백 (Ollama → Cloudflare → 해시)
+  ollama_client.py, cloudflare_embed_client.py
   designated_purpose_codes.py
 rag/                        # 법령 API/PDF 로더, Chunker, Embedder, Retriever,
                             #   적용 범위 판정(legal_scope), 서식 해석(form_resolver)
@@ -415,6 +414,11 @@ tests/                      # pytest
   무관한 조회 화면입니다. 처리 로그의 "OCR 수정 내역"은 은행원이 ②에서 고친
   필드만 OCR 인식값과 확정값을 대조해 보여줍니다. 고객 데이터는 식별번호·계좌번호를
   마스킹합니다.
+- **사유코드 후보의 유사도**: 확률이 아니라 임베딩 코사인 유사도(참고값)입니다.
+  bge-m3는 사유코드 이름을 그대로 넣어도 70%대가 최고라, 실제 신청서 문장에서는
+  50~60%대가 보통입니다. "키워드 일치"는 사유코드 키워드가 검색 문장에 글자
+  그대로 들어 있는지를 뜻합니다. 검색 문장은 LLM이 정리한 정규화 목적과 송금 목적
+  원문을 합친 것입니다.
 - **Mock 표시**: Streamlit 화면은 고객 시스템 조회(Mock)와 샘플 규정에 "🧪"
   표시를 붙이고, 배포 화면은 사이드바에 "Mock/데모 데이터가 포함되어 있습니다"
   경고를 항상 표시합니다.
@@ -445,7 +449,13 @@ tests/                      # pytest
 - **OCR이 스키마 밖 값을 돌려주면** 그 필드만 비우고 경고를 남깁니다. 은행원이
   ②에서 직접 입력합니다.
 - **SWIFT 마스터는 31건뿐입니다.** 그 외 BIC는 "등록되지 않은 SWIFT Code"로
-  나옵니다. 제재 조회 흐름 시연용입니다.
+  나옵니다. 제재 조회 흐름 시연용입니다. `BKTRUS33XXX`는 데이터에 CHASE BANK로
+  적혀 있지만 실제로는 Deutsche Bank Trust Company Americas입니다.
+- **⑦ 처리 로그 API(`/api/logs`)는 인증 없이 조회됩니다.** 고객 데이터(⑧)는
+  마스킹하지만 처리 로그의 OCR 수정 내역에는 원문이 그대로 나옵니다.
+- **임베딩 백엔드 확인을 요청마다 합니다.** 배포 서버에서는 사유코드 추천·법령
+  검색·모드 표시 요청마다 Ollama 연결 시도(실패)와 Cloudflare 연결 확인이 한 번씩
+  일어나, 응답이 조금 느려지고 로그에 경고가 반복됩니다.
 - **Mock 해시 임베딩은 의미 검색만큼 정확하지 않습니다.** 검색 품질은
   `LLM_MODE=live`에서 확인하세요.
 - **가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면** `fixar/bin/streamlit`,
@@ -483,7 +493,6 @@ tests/                      # pytest
 | `OLLAMA_API_KEY` | LLM 거래 문맥 분석 (Ollama Cloud) |
 | `CLAUDE_OCR_API_KEY`, `CLAUDE_OCR_BASE_URL`, `CLAUDE_OCR_AUTH_HEADER` | OCR (Claude) |
 | `CLOUDFLARE_EMBED_ACCOUNT_ID`, `CLOUDFLARE_EMBED_API_TOKEN` | 임베딩 (Cloudflare) |
-| `QWEN_OCR_API_KEY` | 이름과 달리 지금은 임베딩 예비 백엔드용. 지우면 Cloudflare 실패 시 해시 임베딩으로 떨어짐 |
 | `LAW_API_KEY` | 법령 원문 (국가법령정보 API) |
 | `BOK_ECOS_API_KEY` | ④ 미화 환산 (한국은행 ECOS) |
 | `DATABASE_URL` | PostgreSQL (Blueprint가 자동 연결) |
@@ -507,7 +516,7 @@ tests/                      # pytest
 
 | 서비스 | 확인 위치 | 한도·주의 |
 |---|---|---|
-| Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘어도 과금 없이 그날 호출만 거절되고 Qwen 임베딩으로 폴백 |
+| Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘어도 과금 없이 그날 호출만 거절되고 해시 임베딩으로 폴백(검색 정확도 저하) |
 | Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용 |
 | Render 웹 서비스 | Render 대시보드 | 무료 플랜은 한동안 요청이 없으면 잠들고, 첫 요청 때 깨어나느라 1분 안팎 걸림 |
 | Render PostgreSQL | Render 대시보드 > fixar-db | 무료 DB는 만료일이 있음. 발표·심사 기간이 만료일 안에 드는지 확인 |
@@ -520,13 +529,20 @@ tests/                      # pytest
 
 ### 배포 후 확인
 
-1. 사이드바 모드 표시가 LLM `gpt-oss:120b-cloud (Ollama)`, OCR `claude-opus-4-8
+1. Render 로그에서 법령 동기화 결과를 확인합니다.
+   ```
+   국가법령정보 API 동기화: 외국환거래법 조문=37 별표/서식=0
+   국가법령정보 API 동기화: 외국환거래법 시행령 조문=66 별표/서식=5
+   국가법령정보 API 동기화: 외국환거래규정 조문=208 별표/서식=52
+   ```
+2. 사이드바 모드 표시가 LLM `gpt-oss:120b-cloud (Ollama)`, OCR `claude-opus-4-8
    (Claude)`, RAG `@cf/baai/bge-m3 (Cloudflare) + ChromaDB (API)`, 환율 `한국은행 ECOS
-   매매기준율`인지 봅니다. RAG가 Qwen이나 해시로 나오면 Cloudflare 키와 사용량을
+   매매기준율`인지 봅니다. RAG가 해시 임베딩으로 나오면 Cloudflare 키와 사용량을
    확인합니다.
-2. 실제 신청서 한 장으로 ①~⑥을 끝까지 진행합니다. USD가 아닌 신청서라면 ④에서
-   무증빙을 골라 환산 결과가 나오는지 봅니다.
-3. 새 화면이 안 보이면 `Ctrl+Shift+R`로 강력 새로고침합니다. `netlify/_headers`가
+3. 실제 신청서 한 장으로 ①~⑥을 끝까지 진행합니다. 해외부동산이면 ④ 필요서류에
+   부동산취득신고(수리)서와 서식 첨부서류(부동산매매계약서 등)가 나오는지, USD가
+   아닌 신청서라면 무증빙을 골라 환산 결과가 나오는지 봅니다.
+4. 새 화면이 안 보이면 `Ctrl+Shift+R`로 강력 새로고침합니다. `netlify/_headers`가
    js/css를 `no-cache`로 두어 보통은 바로 반영됩니다.
 
 ### 문제 해결
@@ -534,6 +550,7 @@ tests/                      # pytest
 | 증상 | 확인할 것 |
 |---|---|
 | ④ 법령·필요서류 검색이 계속 실패 | 국가법령정보 API IP 화이트리스트, `LAW_API_KEY` |
+| 필요서류에 서식 첨부서류가 안 붙음 | Render 로그의 `별표/서식=` 숫자, "서식 파일을 읽지 못했습니다" 경고 |
 | RAG 표시가 해시 임베딩 | Cloudflare 토큰·Account ID, 오늘 사용량 |
 | OCR 오류 | `CLAUDE_OCR_*` 값, GMS 토큰 잔량 또는 Anthropic 크레딧 |
 | ④ "미화 자동 환산 실패" | `BOK_ECOS_API_KEY`, 화면에 나온 ECOS 오류 코드 |
