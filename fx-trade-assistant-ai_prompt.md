@@ -54,7 +54,7 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
       │
       ├─ OCR     : Claude Vision (Anthropic API, OCR_MODE=claude)
       ├─ LLM     : Ollama Cloud (gpt-oss:120b-cloud, LLM_MODE=live)
-      ├─ 임베딩  : Cloudflare Workers AI (bge-m3) → Qwen Cloud → 해시 폴백
+      ├─ 임베딩  : Cloudflare Workers AI (bge-m3) → 해시 폴백
       ├─ 벡터 DB : ChromaDB (서버 디스크)
       ├─ 법령    : 국가법령정보 공동활용 API (RAG_MODE=api, 스냅샷 캐시)
       └─ 환율    : 한국은행 ECOS 매매기준율 (④ 미화 환산)
@@ -70,7 +70,7 @@ Render - render_api.py (FastAPI) ──── PostgreSQL (거래·마스터 데�
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `LLM_MODE` | `mock` / `live` | `live`면 Ollama(로컬 또는 Cloud)로 거래 문맥 분석 |
-| `OCR_MODE` | `mock` / `vision` / `qwen_cloud` / `claude` | 8절 참고 |
+| `OCR_MODE` | `mock` / `vision` / `claude` | 8절 참고 |
 | `RAG_MODE` | `mock` / `pdf` / `api` | 15절 참고 |
 
 `BOK_ECOS_API_KEY`는 모드와 별개입니다. 넣으면 ④ 지급절차 판정에서 USD가 아닌 송금액을
@@ -261,7 +261,6 @@ services/ocr/
 ├── _common.py       # 공용 프롬프트, JSON 파싱, 스키마 정규화, PDF 첫 페이지 변환
 ├── mock_ocr.py      # OCR_MODE=mock - 파일명 키워드로 고정 시나리오 반환
 ├── vision_ocr.py    # OCR_MODE=vision - 로컬 Ollama Vision (qwen2.5vl)
-├── qwen_ocr.py      # OCR_MODE=qwen_cloud - Qwen Cloud REST API (qwen-vl-max)
 └── claude_ocr.py    # OCR_MODE=claude - Anthropic Claude Vision (claude-opus-4-8)
 ```
 
@@ -269,7 +268,6 @@ services/ocr/
 |---|---|---|
 | `mock` | 키 없이 시연 | 파일명 키워드별 시나리오(36절) |
 | `vision` | 로컬 개발 | 로컬 Ollama 필요. 배포 서버에서는 실행할 수 없음 |
-| `qwen_cloud` | 이전 배포 기본값 | API 키 필요 |
 | `claude` | **현재 배포 기본값** | API 키 필요. 키와 접속 주소만 바꿔 프록시 키(SSAFY GMS)와 Anthropic 직접 키를 전환 |
 
 공통 동작:
@@ -290,7 +288,8 @@ services/ocr/
   로컬 Ollama를 띄울 수 없어 배포판은 클라우드 API를 씁니다.
 - `llava`, `qwen2.5-omni-7b`, `qwen-vl-ocr`은 프롬프트 문구를 그대로 베끼거나 필드를
   혼동해 쓰지 않습니다.
-- 배포판은 Qwen Cloud 키 만료(2026-10-10)에 맞춰 Claude Vision으로 바꿨습니다.
+- 배포판은 Qwen Cloud 서비스 종료(2026-10-10)에 맞춰 Claude Vision으로 바꿨고,
+  `qwen_cloud` 모드는 코드에서 제거했습니다(41.75).
 - 실제 운영에서는 고객 개인정보가 외부 API로 나가지 않도록 자체 호스팅 Vision 모델도
   검토해야 합니다.
 
@@ -401,8 +400,7 @@ LLM 거래 문맥 → 임베딩 → ChromaDB 벡터 검색 → Top-5 후보 → 
 
 1. 로컬 Ollama `bge-m3`
 2. Cloudflare Workers AI `@cf/baai/bge-m3` (로컬과 같은 모델)
-3. Qwen Cloud `text-embedding-v3` (근사 대체)
-4. 경량 해시 임베딩 (위가 모두 실패하거나 `LLM_MODE=mock`)
+3. 경량 해시 임베딩 (위가 모두 실패하거나 `LLM_MODE=mock`)
 
 백엔드마다 벡터 차원이 달라 ChromaDB 컬렉션을 백엔드별로 나눕니다. 해시 임베딩으로
 떨어지면 화면에 경고를 표시하고, 모드 배지도 실제 연결된 백엔드를 보여줍니다.
@@ -736,9 +734,8 @@ foreign-exchange-ai-for-regtech/
 │
 ├── services/
 │   ├── ollama_client.py       # Ollama 클라이언트 (로컬/Cloud, API Key)
-│   ├── embedding_client.py    # 임베딩 폴백 (Ollama → Cloudflare → Qwen → 해시)
+│   ├── embedding_client.py    # 임베딩 폴백 (Ollama → Cloudflare → 해시)
 │   ├── cloudflare_embed_client.py
-│   ├── qwen_embed_client.py
 │   ├── payment_procedure.py   # 지급절차 판정
 │   ├── fx_rate.py             # 한국은행 ECOS 미화 환산
 │   ├── designated_purpose_codes.py
@@ -821,9 +818,9 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 
 | 영역 | 파일 |
 |---|---|
-| OCR | `test_ocr.py`, `test_vision_ocr.py`, `test_qwen_ocr.py`, `test_claude_ocr.py` |
+| OCR | `test_ocr.py`, `test_vision_ocr.py`, `test_claude_ocr.py` |
 | LLM | `test_llm.py` |
-| 임베딩 | `test_embedding_client.py`, `test_cloudflare_embed_client.py`, `test_qwen_embed_client.py` |
+| 임베딩 | `test_embedding_client.py`, `test_cloudflare_embed_client.py` |
 | 사유코드·필요서류 | `test_reason_code.py` |
 | RAG | `test_rag.py`, `test_law_api.py`, `test_regulation_display.py` |
 | 지급절차 판정 | `test_payment_procedure.py` |
@@ -831,7 +828,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | SWIFT | `test_swift.py` |
 | 기타 | `test_validation.py`, `test_database_url.py`, `test_integration_flow.py` |
 
-**현재 상태**: 136건 모두 통과합니다.
+**현재 상태**: 125건 모두 통과합니다.
 
 해외부동산 필요서류 테스트 2건(`test_end_to_end_real_estate_scenario`,
 `test_required_documents_result_from_reason_code`)은 Mock 샘플 규정으로 돌아갑니다. 샘플
@@ -1384,3 +1381,19 @@ README에 개발 과정의 비교표와 경위 설명(PaddleOCR 제거, 모델�
   시행령 5, 규정 52개입니다.
 - 테스트 3건을 추가했습니다(개정 표시 오기, HTML 태그 제거 유지, 장 제목 제외). 예전 코드에서는
   실패하고 수정 후 통과하는 것을 확인했습니다. 전체 136건이 통과합니다.
+
+## 41.75 Qwen Cloud 제거
+
+Qwen Cloud(Alibaba Cloud Model Studio)가 2026-10-10에 서비스를 종료해 프로젝트에서
+완전히 뺐습니다. 배포 OCR은 이미 Claude(41.63)로 바꿨고, 남은 쓰임은 임베딩 예비
+백엔드뿐이었습니다.
+
+- 삭제: `services/ocr/qwen_ocr.py`(`OCR_MODE=qwen_cloud`), `services/qwen_embed_client.py`
+  (임베딩 예비 `text-embedding-v3`), 각 테스트.
+- 설정: `QWEN_OCR_*`, `QWEN_EMBED_*` 설정과 `.env` 예시, `render.yaml`의 `QWEN_OCR_API_KEY`를
+  뺐습니다. `OCR_MODE`는 `mock`/`vision`/`claude`만 받습니다.
+- 임베딩 폴백은 Ollama → Cloudflare Workers AI → 해시의 3단계가 됐습니다. Cloudflare가
+  실패하거나 하루 한도를 넘으면 곧바로 해시 임베딩으로 떨어집니다.
+- 화면(Streamlit·배포)의 모드 표시와 README, 이 문서의 명세 절을 정리했습니다. 로컬 Vision
+  모델 `qwen2.5vl`은 Ollama로 직접 돌리는 모델이라 Qwen Cloud와 무관해 그대로 둡니다.
+- 테스트 125건이 모두 통과합니다(Qwen 전용 테스트 삭제분 반영).

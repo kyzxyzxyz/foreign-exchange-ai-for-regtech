@@ -1,9 +1,8 @@
 """Cloudflare Workers AI(``@cf/baai/bge-m3``) 텍스트 임베딩 REST 클라이언트.
 
 로컬 Ollama가 없는 배포 환경에서도 로컬과 "동일한" bge-m3 모델을 그대로
-쓰기 위한 클라우드 백엔드다. ``services/qwen_embed_client.py``(text-
-embedding-v3, bge-m3와는 다른 모델)와 달리 이건 로컬에서 쓰는 것과
-완전히 같은 모델을 그대로 호스팅하고 있어(하루 10,000 뉴런 무료), 벡터
+쓰기 위한 클라우드 백엔드다. 로컬에서 쓰는 것과 완전히 같은 모델을 그대로
+호스팅하고 있어(하루 10,000 뉴런 무료), 벡터
 공간이 로컬과 동일하다. Workers AI의 모든 모델이 공유하는 공통 REST
 엔드포인트(``/accounts/{account_id}/ai/run/{model}``)로 호출한다.
 
