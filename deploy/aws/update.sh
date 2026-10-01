@@ -17,7 +17,14 @@ sudo -u fixar -H git -C "$APP" log -1 --oneline
 say "패키지 설치"
 sudo -u fixar -H "$VENV/bin/pip" install -q -r "$APP/requirements-render.txt"
 
-say "마스터 데이터 동기화"
+# 개인정보 암호화 키가 없으면 만든다(암호화를 넣기 전에 설치한 서버).
+if ! sudo grep -q "^PII_ENCRYPTION_KEY=." "$ENV_FILE"; then
+  sudo sed -i '/^PII_ENCRYPTION_KEY=/d' "$ENV_FILE"
+  echo "PII_ENCRYPTION_KEY='$(python3.11 -c 'import secrets; print(secrets.token_urlsafe(48))')'" | sudo tee -a "$ENV_FILE" >/dev/null
+  say "개인정보 암호화 키(PII_ENCRYPTION_KEY)를 만들었습니다. 잃으면 개인정보를 되살릴 수 없으니 따로 보관하세요."
+fi
+
+say "마스터 데이터 동기화 (평문으로 남은 개인정보 암호화 포함)"
 sudo systemd-run --quiet --wait --pipe --collect --uid=fixar --gid=fixar \
   -p EnvironmentFile="$ENV_FILE" -p WorkingDirectory="$APP" "$VENV/bin/python" -m database.seed
 
