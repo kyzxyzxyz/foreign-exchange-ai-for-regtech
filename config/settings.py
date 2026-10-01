@@ -122,6 +122,10 @@ class Settings(BaseSettings):
 
     # ---- Database ----
     database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'fx_remittance.db').as_posix()}"
+    # 고객명·식별번호·계좌번호 등 개인정보 컬럼 암호화 키(32자 이상 임의 문자열,
+    # database/encryption.py). 배포 서버는 환경변수로만 넣는다. 비워두면 로컬 개발용
+    # 키 파일(data/.pii_key)을 만들어 쓴다. 키를 잃으면 암호화된 값을 되살릴 수 없다.
+    pii_encryption_key: str | None = None
 
     # ---- Vector Store / RAG ----
     chroma_persist_dir: str = str(BASE_DIR / "data" / "chroma")

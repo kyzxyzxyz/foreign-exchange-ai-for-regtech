@@ -75,5 +75,6 @@ class OllamaLLMService(LLMService):
             parsed = json.loads(content)
             return TransactionAnalysis(**parsed)
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            logger.error("Ollama 응답 파싱 실패: %s / content=%s", exc, content)
+            # 응답에 수취인명 같은 프롬프트 내용이 섞일 수 있어 본문은 로그에 남기지 않는다.
+            logger.error("Ollama 응답 파싱 실패: %s (응답 %d자)", exc, len(content or ""))
             raise LLMServiceError(f"AI 분석 결과를 해석하지 못했습니다: {exc}") from exc

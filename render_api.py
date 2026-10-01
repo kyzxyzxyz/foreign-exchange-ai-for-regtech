@@ -23,11 +23,12 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Upload
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, String, or_, select
+from sqlalchemy import Boolean, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from config.settings import get_settings
 from database.connection import Base, get_session, init_db
+from database.encryption import blind_index
 from database.models import (
     CustomerProfile as CustomerORM,
     ReasonCode as ReasonCodeORM,
@@ -452,10 +453,11 @@ def logs(q:str=""):
 @app.get("/api/customers")
 def customers(q:str="",customer_type:str=""):
     with get_session() as session:
-        stmt=select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)
+        stmt=select(RegisteredCustomerMaster)
         if customer_type:stmt=stmt.where(RegisteredCustomerMaster.customer_type==customer_type)
-        if q.strip():stmt=stmt.where(or_(RegisteredCustomerMaster.name_ko.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.name_eng.ilike(f"%{q.strip()}%"),RegisteredCustomerMaster.identification_no.ilike(f"%{q.strip()}%")))
-        rows=session.execute(stmt).scalars().all()
+        # 이름·식별번호는 암호화돼 있어 SQL로 검색·정렬하지 못한다. 읽어서 복호화한 뒤 거른다.
+        term=q.strip().lower();rows=sorted(session.execute(stmt).scalars().all(),key=lambda r:r.name_ko or "")
+        if term:rows=[r for r in rows if any(term in (v or "").lower() for v in (r.name_ko,r.name_eng,r.identification_no))]
         # 누계는 고객 마스터 값에 당행에서 올해 처리 완료한 무증빙 송금을 더해 보여준다(② 조회와 같은 기준).
         processed=processed_by_identification();zero=ProcessedRemittances()
         return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":_mask(r.account_number,keep=4),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd+processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"processed_cumulative_usd":str(processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
@@ -507,7 +509,7 @@ def _admin_customer_row(r:RegisteredCustomerMaster):
 
 @app.get("/api/admin/customers",dependencies=[Depends(require_admin)])
 def admin_customers():
-    with get_session() as session:return [_admin_customer_row(x) for x in session.execute(select(RegisteredCustomerMaster).order_by(RegisteredCustomerMaster.name_ko)).scalars().all()]
+    with get_session() as session:return [_admin_customer_row(x) for x in sorted(session.execute(select(RegisteredCustomerMaster)).scalars().all(),key=lambda r:r.name_ko or "")]
 
 def _set_customer(row:RegisteredCustomerMaster,p:AdminCustomerPayload):
     for key,value in p.model_dump().items():setattr(row,key,value)
@@ -516,7 +518,7 @@ def _set_customer(row:RegisteredCustomerMaster,p:AdminCustomerPayload):
 @app.post("/api/admin/customers",dependencies=[Depends(require_admin)])
 def admin_customer_create(payload:AdminCustomerPayload):
     with get_session() as session:
-        if session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no==payload.identification_no)).scalar_one_or_none():raise HTTPException(409,"이미 등록된 식별번호입니다.")
+        if session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no_hash==blind_index(payload.identification_no))).scalar_one_or_none():raise HTTPException(409,"이미 등록된 식별번호입니다.")
         row=RegisteredCustomerMaster(registered_since=date.today());_set_customer(row,payload);session.add(row);session.flush();return {"id":row.id}
 
 @app.put("/api/admin/customers/{item_id}",dependencies=[Depends(require_admin)])
@@ -524,7 +526,7 @@ def admin_customer_update(item_id:int,payload:AdminCustomerPayload):
     with get_session() as session:
         row=session.get(RegisteredCustomerMaster,item_id)
         if not row:raise HTTPException(404,"고객을 찾지 못했습니다.")
-        duplicate=session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no==payload.identification_no,RegisteredCustomerMaster.id!=item_id)).scalar_one_or_none()
+        duplicate=session.execute(select(RegisteredCustomerMaster).where(RegisteredCustomerMaster.identification_no_hash==blind_index(payload.identification_no),RegisteredCustomerMaster.id!=item_id)).scalar_one_or_none()
         if duplicate:raise HTTPException(409,"이미 등록된 식별번호입니다.")
         _set_customer(row,payload)
     return {"ok":True}

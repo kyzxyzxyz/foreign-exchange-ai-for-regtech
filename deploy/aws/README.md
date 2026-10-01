@@ -120,8 +120,9 @@ bash ~/fixar-src/deploy/aws/setup.sh
 1. Python 3.11·git 설치, 스왑 2GB 추가
 2. 서비스 전용 사용자 `fixar`를 만들고 저장소를 `/opt/fixar/app`에 받음
 3. 가상환경(`/opt/fixar/venv`)에 `requirements-render.txt` 설치
-4. 환경변수를 `/etc/fixar/fixar.env`(root:fixar, 640)에 저장. `ADMIN_TOKEN_SECRET`은 자동 생성
-5. DB 연결 확인과 마스터 데이터 적재(`python -m database.seed`)
+4. 환경변수를 `/etc/fixar/fixar.env`(root:fixar, 640)에 저장. `ADMIN_TOKEN_SECRET`과 개인정보 암호화 키
+   `PII_ENCRYPTION_KEY`는 자동 생성
+5. DB 연결 확인과 마스터 데이터 적재(`python -m database.seed`). 개인정보 컬럼은 암호화해 저장
 6. `fixar-api` 서비스 시작(내부 `127.0.0.1:8000`, 쓰기는 `data/`만 허용)
 7. Caddy 설치, Let's Encrypt 인증서 발급, `https://<DuckDNS 주소>/api/health` 확인
 
@@ -159,6 +160,11 @@ bash /opt/fixar/app/deploy/aws/update.sh
 | HTTPS·인증서 로그 | `sudo journalctl -u caddy -n 50` |
 | 환경변수 고치기 | `sudo nano /etc/fixar/fixar.env` 후 `sudo systemctl restart fixar-api` |
 | 재시작 | `sudo systemctl restart fixar-api` |
+| 암호화 키 보관 | `sudo grep ^PII_ENCRYPTION_KEY /etc/fixar/fixar.env` 로 본 값을 비밀번호 관리자 등에 보관 |
+
+`PII_ENCRYPTION_KEY`를 잃거나 바꾸면 DB에 암호화된 고객명·식별번호·계좌번호를 되살릴 수 없습니다
+(화면에 "(복호화 실패)"로 나옵니다). EC2를 새로 만들 때는 이 값을 그대로 옮겨 넣습니다.
+암호화를 넣기 전에 설치한 서버는 `update.sh`가 키를 만들고, 평문으로 남은 개인정보를 암호문으로 바꿉니다.
 
 ## 비용 관리와 정리
 
@@ -167,3 +173,4 @@ bash /opt/fixar/app/deploy/aws/update.sh
   RDS 삭제, 탄력적 IP 릴리스를 해 두면 남는 비용이 없습니다.
 - DB를 비우고 새로 시작하려면 RDS를 지우고 3단계로 다시 만든 뒤
   `sudo nano /etc/fixar/fixar.env`의 `DATABASE_URL` 엔드포인트를 바꾸고 `update.sh`를 실행합니다.
+  새 DB는 비어 있으므로 `PII_ENCRYPTION_KEY`는 그대로 둬도, 새로 바꿔도 됩니다.

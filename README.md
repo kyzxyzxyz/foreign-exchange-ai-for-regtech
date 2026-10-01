@@ -358,10 +358,11 @@ pytest
 | `test_validation.py` | 금액 파싱, SWIFT BIC 검증 |
 | `test_kst.py` | 처리 로그 한국 시간 표시, 금액 소수점 |
 | `test_cumulative.py` | 처리 완료한 무증빙 송금의 연간 누계 반영, 5천불 예외 횟수 |
+| `test_pii_encryption.py` | 개인정보 컬럼 암호화, 식별번호 색인 조회, 기존 평문 DB 전환 |
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 154건 중 153건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 167건 중 166건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -529,13 +530,14 @@ tests/                      # pytest
 | 영역 | 조치 |
 |---|---|
 | API 키 | 모든 키는 Render 환경변수·`.env`로만 받고 코드·저장소에 넣지 않습니다(커밋 이력 전체 점검 완료). 한국은행 ECOS 키는 로그에서 가리고, 법령 API 키는 로그·캐시·벡터 metadata에 남기지 않습니다. |
-| 스크립트 삽입(XSS) | 배포 화면은 사용자·OCR 값을 모두 HTML 이스케이프해서 넣습니다. Netlify에 CSP 헤더를 두어 스크립트는 자기 사이트 파일만, API 호출은 Render 주소로만 허용합니다. |
+| 스크립트 삽입(XSS) | 배포 화면은 사용자·OCR 값을 모두 HTML 이스케이프해서 넣습니다. Netlify에 CSP 헤더를 두어 스크립트는 자기 사이트 파일만, API 호출은 API 서버 주소로만 허용합니다. |
 | SQL 인젝션 | 모든 DB 조회를 SQLAlchemy ORM 매개변수 방식으로 합니다. |
 | 파일 업로드 | PDF·JPG·PNG만, 20MB 이하, 확장자와 파일 앞부분(매직 바이트)이 일치해야 받습니다. 파일명은 특수문자를 지우고, 배포 API는 OCR이 끝나면(실패해도) 서버에서 지웁니다. 로컬 Streamlit은 ② 원본 미리보기를 위해 `data/uploads/`에 보관합니다. |
 | 관리자 기능 | `ADMIN_PASSWORD`로 로그인하면 HMAC 서명 토큰(1시간 만료)을 발급합니다. 암호·서명은 시간차 공격이 안 되는 방식으로 비교합니다. |
+| 개인정보 저장 | 고객명·식별번호·계좌번호·수취인명·OCR 수정 내역을 DB에 AES-256-GCM으로 암호화해 저장합니다(`database/encryption.py`). 키(`PII_ENCRYPTION_KEY`)는 서버 환경변수에만 두고, 같은 고객 찾기는 HMAC 색인으로 합니다. 로그에는 식별번호 뒤 2자리만 남깁니다. |
 | 개인정보 표시 | 인증 없이 열리는 조회 화면(⑦ 처리 로그의 OCR 수정 내역, ⑧ 고객 데이터)은 식별번호·계좌번호를 마스킹합니다. 원문은 관리자 수정 화면에서만 보입니다. |
 | API 문서 | FastAPI 자동 문서(`/docs`, `/redoc`, `/openapi.json`)는 기본으로 끕니다. 로컬에서 볼 때만 `ENABLE_API_DOCS=true`로 켭니다. |
-| 전송 구간 | Netlify·Render 모두 HTTPS이고, Netlify는 HSTS, `X-Frame-Options: DENY`, `nosniff` 헤더를 보냅니다. CORS는 `FRONTEND_ORIGINS`의 Netlify 주소만 허용합니다. |
+| 전송 구간 | Netlify·API 서버(AWS, Caddy) 모두 HTTPS이고, Netlify는 HSTS, `X-Frame-Options: DENY`, `nosniff` 헤더를 보냅니다. CORS는 `FRONTEND_ORIGINS`의 Netlify 주소만 허용합니다. |
 | 의존성 | `pip-audit` 점검 결과 chromadb에 알려진 취약점 5건이 있으나, 모두 Chroma를 별도 서버로 띄워 HTTP API를 열 때 해당합니다. 이 프로젝트는 파일에 저장하는 내장 방식(`PersistentClient`)이라 해당하지 않습니다. |
 | AI 판단 범위 | AI 결과는 참고 정보이고 사유코드·필요서류·송금 여부는 은행원이 확정합니다. 신청서 문장에 LLM을 속이는 내용이 들어가도 자동으로 승인되는 것은 없습니다. |
 
@@ -547,7 +549,7 @@ tests/                      # pytest
 | 한계 | 지금 상태 | 실제 도입 시 |
 |---|---|---|
 | 업무 API 인증 | OCR·분석·거래 저장·처리 로그 API를 누구나 호출할 수 있습니다(관리자 수정만 인증). CORS는 브라우저만 제한하므로 호출 횟수 제한도 없습니다. | 은행 내부망 안에서만 서비스하고, 행내 SSO로 직원을 인증하며 역할별 권한과 접근 감사 로그를 둡니다. 게이트웨이에서 호출 횟수를 제한합니다. |
-| 개인정보 저장 | DB에 고객명·식별번호·계좌번호가 평문으로 저장됩니다. | 은행의 DB 암호화 솔루션으로 컬럼을 암호화(또는 토큰화)하고, 보관 기간·파기 정책을 적용합니다. |
+| 개인정보 저장 | 앱에서 개인정보 컬럼을 암호화하지만, 키는 서버 환경변수 하나이고 키 교체 기능이 없습니다. | 키를 은행 KMS·HSM에서 관리하고 정기 교체하거나, 은행의 DB 암호화 솔루션으로 옮깁니다. 보관 기간·파기 정책을 적용합니다. |
 | 외부 AI 전송 | 신청서 이미지는 외부 Claude API(현재 SSAFY GMS 경유)로, 송금 목적 문장은 Ollama Cloud로 전송됩니다. | 은행 자체 AI 인프라(내부망에 설치한 OCR·LLM·임베딩 모델)를 씁니다. 모델 호출부는 환경변수로 교체할 수 있게 분리되어 있고, 로컬 Vision OCR(`OCR_MODE=vision`)과 로컬 Ollama LLM·임베딩으로 외부 전송 없이 돌리는 구성도 이미 지원합니다. |
 
 내부망에 두는 것만으로 인증이 해결되지는 않습니다. 내부 직원이라도 담당 업무에
@@ -630,6 +632,7 @@ tests/                      # pytest
 | `DATABASE_URL` | PostgreSQL (Blueprint가 자동 연결) |
 | `FRONTEND_ORIGINS` | CORS 허용 주소 (Netlify 주소) |
 | `ADMIN_PASSWORD`, `ADMIN_TOKEN_SECRET` | 관리자 수정 화면 로그인 |
+| `PII_ENCRYPTION_KEY` | 개인정보 DB 암호화 키(자동 생성). 잃으면 암호화된 개인정보를 되살릴 수 없습니다 |
 | `ENABLE_API_DOCS` | (선택) `true`면 `/docs` API 문서를 켭니다. 배포판에서는 넣지 않습니다 |
 | `PYTHON_VERSION` | 빌드용 Python (3.11.11) |
 

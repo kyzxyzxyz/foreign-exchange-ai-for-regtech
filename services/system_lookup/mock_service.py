@@ -22,6 +22,7 @@ import hashlib
 from decimal import Decimal
 
 from database.connection import get_session
+from database.encryption import blind_index, mask_identifier
 from database.models import RegisteredCustomerMaster
 from schemas.system_lookup import SystemLookupData
 from services.system_lookup.base import SystemLookupService
@@ -51,7 +52,7 @@ class MockSystemLookupService(SystemLookupService):
             return base
         logger.info(
             "System Lookup: 당행 처리 완료분 반영 id=%s -> +%s USD, 5천불 예외 %s회",
-            identification_no,
+            mask_identifier(identification_no),
             processed.cumulative_usd,
             processed.small_amount_exception_count,
         )
@@ -72,7 +73,7 @@ class MockSystemLookupService(SystemLookupService):
         if registered is not None:
             logger.info(
                 "System Lookup(등록 고객): id=%s -> rating=%s, limit=%s, designated=%s, delinquent=%s",
-                identification_no,
+                mask_identifier(identification_no),
                 registered.credit_rating,
                 registered.annual_remittance_limit_usd,
                 registered.designated_bank_status,
@@ -95,7 +96,7 @@ class MockSystemLookupService(SystemLookupService):
 
         logger.info(
             "System Lookup(미등록 고객, 해시 Mock): id=%s -> designated=%s, accumulated=%s, delinquent=%s",
-            identification_no,
+            mask_identifier(identification_no),
             bank_status,
             annual_accumulated_usd,
             is_delinquent_borrower,
@@ -115,7 +116,7 @@ class MockSystemLookupService(SystemLookupService):
         with get_session() as session:
             row = (
                 session.query(RegisteredCustomerMaster)
-                .filter(RegisteredCustomerMaster.identification_no == identification_no.strip())
+                .filter(RegisteredCustomerMaster.identification_no_hash == blind_index(identification_no))
                 .first()
             )
             if row is None:
