@@ -1,0 +1,15 @@
+# setup.sh가 __DOMAIN__을 DuckDNS 주소로 바꿔 /etc/caddy/Caddyfile로 설치한다.
+# Caddy가 Let's Encrypt 인증서를 자동으로 받고 갱신한다(80·443 포트가 열려 있어야 함).
+__DOMAIN__ {
+	encode gzip
+	request_body {
+		max_size 25MB
+	}
+	# Claude OCR이 최대 2분 걸릴 수 있어 응답 대기 시간을 따로 줄이지 않는다.
+	reverse_proxy 127.0.0.1:8000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}
