@@ -113,10 +113,18 @@ PY
   ask ADMIN_PASSWORD "ADMIN_PASSWORD (관리자 수정 화면 암호)" secret
   ask FRONTEND_ORIGINS "FRONTEND_ORIGINS" "" "https://fixar-fx-regtech.netlify.app"
   set_var ADMIN_TOKEN_SECRET "$(python3.11 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+  set_var PII_ENCRYPTION_KEY "$(python3.11 -c 'import secrets; print(secrets.token_urlsafe(48))')"
 
   sudo install -d -o root -g fixar -m 750 /etc/fixar
   sudo install -o root -g fixar -m 640 "$tmp" "$ENV_FILE"
   rm -f "$tmp"
+fi
+
+# 개인정보 암호화를 넣기 전에 만든 환경변수 파일이면 키를 추가한다.
+if ! sudo grep -q "^PII_ENCRYPTION_KEY=." "$ENV_FILE"; then
+  sudo sed -i '/^PII_ENCRYPTION_KEY=/d' "$ENV_FILE"
+  echo "PII_ENCRYPTION_KEY='$(python3.11 -c 'import secrets; print(secrets.token_urlsafe(48))')'" | sudo tee -a "$ENV_FILE" >/dev/null
+  warn "개인정보 암호화 키(PII_ENCRYPTION_KEY)를 만들었습니다. 잃으면 개인정보를 되살릴 수 없으니 따로 보관하세요."
 fi
 
 say "6/8 DB 연결 확인과 마스터 데이터 적재"

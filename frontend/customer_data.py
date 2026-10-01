@@ -73,10 +73,10 @@ def _load_registered_customers() -> list[dict]:
 
     processed = processed_by_identification()
     with get_session() as session:
-        rows = (
-            session.query(CustomerMasterORM)
-            .order_by(CustomerMasterORM.credit_rating.asc(), CustomerMasterORM.name_ko.asc())
-            .all()
+        # 이름은 암호화돼 있어 SQL로 정렬하지 못하므로 읽은 뒤 정렬한다.
+        rows = sorted(
+            session.query(CustomerMasterORM).all(),
+            key=lambda r: (r.credit_rating, r.name_ko or ""),
         )
         records = []
         for row in rows:

@@ -15,6 +15,7 @@ venv/
 
 # Data / generated artifacts
 data/*.db
+data/.pii_key
 data/chroma/
 data/law_api_cache/
 data/uploads/

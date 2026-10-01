@@ -6,6 +6,10 @@ SWIFT / RAG 문서 관리를 위한 테이블을 정의한다.
 customer_profile, transaction_request, system_lookup_data 는 실제 업무
 흐름상 1건의 거래 처리마다 생성되는 레코드로 취급한다 (은행원이 신청서를
 처리할 때마다 새 고객/거래 레코드가 생기는 프로토타입 전제).
+
+고객명·식별번호·계좌번호·수취인명·OCR 정정 기록은 ``EncryptedText``/``EncryptedJSON``
+으로 암호화해 저장한다(``database/encryption.py``). 이 컬럼으로는 SQL에서 비교·검색·
+정렬하지 않는다. 같은 식별번호·계좌번호 찾기는 ``*_hash`` 색인 컬럼을 쓴다.
 """
 
 from __future__ import annotations
@@ -19,15 +23,18 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Enum as SAEnum,
     ForeignKey,
     Numeric,
     String,
     Text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import (
+    Enum as SAEnum,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from database.connection import Base
+from database.encryption import EncryptedJSON, EncryptedText, blind_index
 
 
 def _utcnow() -> datetime:
@@ -76,10 +83,10 @@ class CustomerProfile(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_type: Mapped[CustomerType] = mapped_column(SAEnum(CustomerType))
     residence_status: Mapped[ResidenceStatus] = mapped_column(SAEnum(ResidenceStatus))
-    name_ko: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    name_eng: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    identification_no: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    account_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    name_ko: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    name_eng: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    identification_no: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    account_number: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     system_lookup: Mapped["SystemLookupData | None"] = relationship(
@@ -108,12 +115,16 @@ class RegisteredCustomerMaster(Base):
     __tablename__ = "registered_customer_master"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    identification_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
-    name_ko: Mapped[str] = mapped_column(String(100))
-    name_eng: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    identification_no: Mapped[str] = mapped_column(EncryptedText)
+    # 식별번호 HMAC 색인 - 암호문은 매번 달라 같은 고객 찾기·중복 검사는 이 값으로 한다.
+    # identification_no를 넣으면 자동으로 채워진다(아래 _sync_blind_index).
+    identification_no_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    name_ko: Mapped[str] = mapped_column(EncryptedText)
+    name_eng: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     # 당행(하나은행) 계좌번호 - "000-000000-00000"(3-6-5 자릿수) 형식. 보내는분
     # (송금인) 정보로 ②단계 거래정보 확정 화면 등에서 참고한다.
-    account_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    account_number: Mapped[str] = mapped_column(EncryptedText)
+    account_number_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
     customer_type: Mapped[CustomerType] = mapped_column(SAEnum(CustomerType))
     residence_status: Mapped[ResidenceStatus] = mapped_column(SAEnum(ResidenceStatus))
 
@@ -130,6 +141,11 @@ class RegisteredCustomerMaster(Base):
     designated_purpose: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_delinquent_borrower: Mapped[bool] = mapped_column(Boolean, default=False)
     registered_since: Mapped[date] = mapped_column(Date)
+
+    @validates("identification_no", "account_number")
+    def _sync_blind_index(self, key: str, value: str | None) -> str | None:
+        setattr(self, f"{key}_hash", blind_index(value))
+        return value
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +199,7 @@ class TransactionRequest(Base):
     recipient_type: Mapped[RecipientType | None] = mapped_column(
         SAEnum(RecipientType), nullable=True
     )
-    recipient_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    recipient_name: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     recipient_country: Mapped[str | None] = mapped_column(String(2), nullable=True)
     beneficiary_bank_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     swift_bic: Mapped[str | None] = mapped_column(String(11), nullable=True)
@@ -202,7 +218,7 @@ class TransactionRequest(Base):
     # {"고객명(한글)": {"ocr": "최기영", "confirmed": "최기영2"}, ...}. OCR을
     # 거치지 않고 처음부터 직접 입력한 경우(빈 서식)나 고친 필드가 없으면
     # null. 처리 로그(⑦)에서 OCR 정확도 참고용으로 보여준다.
-    ocr_corrections: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ocr_corrections: Mapped[dict | None] = mapped_column(EncryptedJSON, nullable=True)
 
     # 처리 완료 때 ④ 지급절차 판정에서 가져온다. 무증빙으로 처리한 송금만 이번 송금의
     # 미화 금액을 남기고(증빙이면 null), 같은 고객의 다음 신청서를 조회할 때 연간
