@@ -80,6 +80,8 @@ function requestStartOver(){
 
 async function init(){
   renderNav();go(1);
+  // 실행 환경 카드는 글씨를 키운 뒤 사이드바가 길어져, 화면이 충분히 높을 때만 펼쳐 둔다.
+  $("#modeCardWrap").open=window.innerHeight>=1000;
   try{const config=await api.config();$("#modeCard").innerHTML=config.badges.map(x=>`<p class="mode-row"><span>${esc(x.label)}</span><strong>${esc(x.value)}</strong></p>`).join("")+`<p class="mode-warning">⚠ Mock/데모 데이터가 포함되어 있습니다 — 실무 적용 전 검증 필요</p>`;$("#ocrModeInfo").textContent=`현재 OCR 모드: ${config.badges.find(x=>x.label==="OCR")?.value||"-"} · 외화송금신청서만 업로드하세요.`}catch{$("#modeCard").innerHTML="<p>백엔드 연결을 확인해주세요.</p>"}
   try{const rows=await api.countries();$("#countrySelect").insertAdjacentHTML("beforeend",rows.map(c=>`<option value="${esc(c.code)}">${esc(c.name)} (${esc(c.code)})</option>`).join(""))}catch{}
 }
@@ -191,6 +193,8 @@ async function loadReasons(){const rows=await api.reasons($("#reasonSearch").val
 async function loadPurposes(){const rows=await api.purposes($("#purposeSearch").value);$("#purposesBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc(x.major_name)}</td><td>${esc(x.middle_name)}</td><td>${esc(x.minor_seq)}</td></tr>`).join("")}
 let debounce;[["#logSearch",loadLogs],["#customerSearch",loadCustomers],["#customerTypeFilter",loadCustomers],["#reasonSearch",loadReasons],["#purposeSearch",loadPurposes]].forEach(([s,fn])=>$(s).addEventListener("input",()=>{clearTimeout(debounce);debounce=setTimeout(fn,250)}));
 $$('[data-go]').forEach(b=>b.onclick=()=>go(Number(b.dataset.go)));$("#mobileNav").onclick=()=>{const side=$("#sidebar");side.classList.toggle("open");$("#mobileNav").setAttribute("aria-expanded",String(side.classList.contains("open")))};
+// 모바일에서 메뉴를 열면 메뉴 버튼이 가려지므로, 메뉴 밖을 누르면 닫는다.
+document.addEventListener("click",e=>{const side=$("#sidebar");if(side.classList.contains("open")&&!side.contains(e.target)&&!e.target.closest("#mobileNav")){side.classList.remove("open");$("#mobileNav").setAttribute("aria-expanded","false")}});
 window.addEventListener("fixar:admin-message",event=>toast(event.detail));
 window.addEventListener("fixar:data-changed",event=>({logs:loadLogs,customers:loadCustomers,"reason-codes":loadReasons,"purpose-codes":loadPurposes}[event.detail]?.()));
 init();
