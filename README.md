@@ -371,6 +371,7 @@ pytest
 ```text
 render_api.py               # 배포판 FastAPI 서버 (services/rag/schemas/database 재사용)
 render.yaml                 # Render Blueprint (서비스·환경변수·DB)
+deploy/aws/                 # AWS 이전 가이드와 EC2 설치·갱신 스크립트
 requirements-render.txt     # 배포판 의존성
 netlify/                    # 배포판 화면 (빌드 도구 없는 HTML/CSS/JS)
   index.html, js/app.js     # ①~⑥ 업무 흐름, ⑦~⑩ 조회 화면
@@ -594,6 +595,10 @@ tests/                      # pytest
 ---
 
 ## 10. 배포 운영 메모
+
+> **AWS 이전 준비 중**: 콜드 스타트, 무료 DB 만료, 고정 IP 문제를 없애려고 API 서버와 DB를
+> AWS(EC2 + RDS)로 옮깁니다. 순서와 스크립트는 [`deploy/aws/README.md`](deploy/aws/README.md)에
+> 있습니다. 전환을 마칠 때까지는 아래 Render 구성이 운영 중입니다.
 
 ### 구성과 주소
 

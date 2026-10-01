@@ -1,0 +1,24 @@
+[Unit]
+Description=FIXAR API (FastAPI, render_api.py)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fixar
+Group=fixar
+WorkingDirectory=/opt/fixar/app
+EnvironmentFile=/etc/fixar/fixar.env
+# Caddy가 같은 서버에서 HTTPS를 받아 넘겨주므로 내부 주소에만 연다.
+ExecStart=/opt/fixar/venv/bin/uvicorn render_api:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+
+# 쓰기는 data/(법령 캐시, 벡터 색인, 업로드 임시 파일)와 라이브러리 캐시에만 허용한다.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/fixar/app/data /opt/fixar/.cache
+
+[Install]
+WantedBy=multi-user.target

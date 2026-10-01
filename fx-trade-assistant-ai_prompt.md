@@ -849,6 +849,7 @@ foreign-exchange-ai-for-regtech/
 ├── app.py                     # Streamlit 진입점 (로컬 프로토타입)
 ├── render_api.py              # 배포용 FastAPI 서버 (Render)
 ├── render.yaml                # Render Blueprint (서버·DB·환경변수)
+├── deploy/aws/                # AWS 이전 가이드, EC2 설치(setup.sh)·갱신(update.sh) 스크립트
 ├── requirements.txt           # 로컬 실행 의존성
 ├── requirements-render.txt    # 배포 서버 의존성
 ├── setup.ps1 / setup.sh       # 원클릭 셋업 (Windows / macOS·Linux)
@@ -1044,7 +1045,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 |---|---|---|
 | 2026-08-25~26 | 41.1~41.41 | 초기 구현, OCR 엔진 선정(PaddleOCR → Vision), FIXAR 명명, 화면 흐름, 고객 마스터, 지급절차 판정 |
 | 2026-08-31~09-07 | 41.42~41.62 | 팀 작업 병합, Netlify+Render 배포, Qwen Cloud OCR, 임베딩 클라우드 폴백, 법령 API |
-| 2026-09-29~10-01 | 41.63~41.85 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리, 처리 로그 한국 시간, 연간 누계 반영, 판정 새로고침 버튼 제거 |
+| 2026-09-29~10-01 | 41.63~41.86 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리, 처리 로그 한국 시간, 연간 누계 반영, 판정 새로고침 버튼 제거, AWS 이전 준비 |
 
 ## 41.1 개발 환경과 Windows 원클릭 셋업
 
@@ -1588,3 +1589,22 @@ BIC로 조회해야 "다음"이 켜지게 하고(조회 뒤 입력값을 바꾸�
 있었습니다. 판정은 이미 증빙/무증빙을 바꾸거나 환산액 칸을 벗어날 때 자동으로 다시 받고
 있어 버튼을 없앴습니다. USD 환산액 직접 입력은 입력을 0.6초 멈추거나 Enter를 누르면 바로
 다시 판정합니다. Streamlit은 입력이 바뀔 때마다 다시 그리므로 원래 버튼이 없습니다.
+
+## 41.86 AWS 이전 준비 (EC2 + RDS)
+
+컨설팅에서 Render 대신 AWS를 권해, API 서버와 DB를 옮길 준비를 했습니다. Render 무료 플랜의
+콜드 스타트(15분 뒤 잠듦), 무료 DB 30일 만료, 고정 IP 없음(법령 API에 IP 512개 등록)을 없애는
+것이 목적입니다.
+
+- 구성: EC2(Amazon Linux 2023, t3.micro, 탄력적 IP) + RDS PostgreSQL(db.t4g.micro, 저장 데이터
+  암호화, EC2에서만 접속). HTTPS는 Caddy가 Let's Encrypt 인증서를 자동 발급합니다.
+- 도메인이 없어 DuckDNS 주소를 씁니다. sslip.io는 Let's Encrypt 공용 발급 한도가 자주 차고,
+  CloudFront는 응답 대기 시간이 기본 60초라 최대 2분 걸리는 OCR에 맞지 않아 고르지 않았습니다.
+- 저장소가 비공개라 EC2는 읽기 전용 배포 키로 코드를 받습니다.
+- `deploy/aws/setup.sh`가 패키지·스왑·서비스 사용자·가상환경·환경변수(`/etc/fixar/fixar.env`,
+  640)·마스터 데이터·systemd 서비스·Caddy를 한 번에 설치하고, `update.sh`가 Render 자동 배포
+  대신 코드 받기 → 패키지 → 시딩 → 재시작을 합니다. 서비스는 `data/`에만 쓸 수 있습니다.
+- 오래 떠 있는 서버에서 쉬던 DB 연결이 끊기지 않도록 PostgreSQL 엔진에 `pool_pre_ping`과
+  30분 `pool_recycle`을 켰습니다.
+- 화면의 API 주소(`netlify/config.js`)와 CSP는 DuckDNS 주소가 정해진 뒤 바꿉니다.
+
