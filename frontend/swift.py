@@ -28,7 +28,7 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
         st.error(
             f"⚠️ SWIFT 정보를 조회할 수 없습니다.\n\n"
             f"등록되지 않은 SWIFT Code({result.swift_code})이거나 DB에 해당 데이터가 존재하지 않습니다.\n\n"
-            "은행원 확인이 필요합니다."
+            "등록된 SWIFT BIC로 다시 조회해야 다음 단계로 진행할 수 있습니다."
         )
         return False
 
@@ -119,8 +119,11 @@ def render() -> None:
         # 지금 입력된 BIC로 조회해야 다음으로 넘어갈 수 있다(조회 전이거나 조회 뒤
         # 입력값을 바꾸면 막음). 제재·안내사항이 있으면 확인 체크도 해야 한다.
         queried = st.session_state.swift_result is not None and not stale
+        # SWIFT 마스터에 없는 BIC는 수취은행을 확인할 수 없어 진행을 막는다
+        # (제재 은행은 마스터에 있어 조회된다).
+        not_found = queried and isinstance(st.session_state.swift_result, SwiftLookupNotFound)
         ack_confirmed = st.session_state.get(_swift_ack_key(), False)
-        next_disabled = not queried or (ack_required and not ack_confirmed)
+        next_disabled = not queried or not_found or (ack_required and not ack_confirmed)
         if st.session_state.swift_result is None:
             st.caption("SWIFT BIC를 조회한 뒤 다음 단계로 진행할 수 있습니다.")
         elif ack_required and not ack_confirmed and not stale:
