@@ -48,6 +48,9 @@ fi
 
 say "3/8 서비스 사용자(fixar)와 소스 받기"
 id fixar &>/dev/null || sudo useradd --system --home-dir "$BASE" --create-home --shell /sbin/nologin fixar
+# Amazon Linux는 홈 폴더를 750으로 만들어 ec2-user가 스크립트·견본 파일을 읽지 못한다.
+# 읽기만 열고, 배포 키가 든 .ssh는 아래에서 700으로 따로 잠근다.
+sudo chmod 755 "$BASE"
 sudo install -d -o fixar -g fixar -m 700 "$BASE/.ssh"
 sudo install -d -o fixar -g fixar -m 755 "$BASE/.cache"
 sudo install -o fixar -g fixar -m 600 "$DEPLOY_KEY" "$BASE/.ssh/id_ed25519"
