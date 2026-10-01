@@ -596,19 +596,21 @@ tests/                      # pytest
 
 ## 10. 배포 운영 메모
 
-> **AWS 이전 준비 중**: 콜드 스타트, 무료 DB 만료, 고정 IP 문제를 없애려고 API 서버와 DB를
-> AWS(EC2 + RDS)로 옮깁니다. 순서와 스크립트는 [`deploy/aws/README.md`](deploy/aws/README.md)에
-> 있습니다. 전환을 마칠 때까지는 아래 Render 구성이 운영 중입니다.
+> **AWS로 이전**: 콜드 스타트, 무료 DB 만료, 고정 IP 문제를 없애려고 API 서버와 DB를
+> AWS(EC2 + RDS, 서울 리전)로 옮겼습니다. 설치·갱신 방법은 [`deploy/aws/README.md`](deploy/aws/README.md)에
+> 있습니다. Render 구성은 되돌릴 때를 대비해 일시 중지 상태로 남겨 둡니다.
 
 ### 구성과 주소
 
 | 구성 | 주소 | 배포 |
 |---|---|---|
 | 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | 크레딧을 아끼려고 자동 빌드를 멈춰 두었습니다. 수정이 모이면 Netlify 대시보드에서 수동 배포합니다 |
-| API (Render `fixar-api`) | https://fixar-api-pg9a.onrender.com | master 머지 시 자동 빌드·배포 (`render.yaml`) |
-| DB (Render `fixar-db`) | Render 내부 | PostgreSQL 무료 플랜 |
+| API (AWS EC2 `fixar-api`) | https://fixar-api.duckdns.org | master 머지 후 서버에서 `bash /opt/fixar/app/deploy/aws/update.sh` |
+| DB (AWS RDS `fixar-db`) | EC2에서만 접속 | PostgreSQL, 저장 데이터 암호화 |
+| (예비) API·DB (Render) | https://fixar-api-pg9a.onrender.com | 일시 중지. 되돌릴 때만 다시 켭니다 |
 
 - 화면이 부르는 API 주소는 `netlify/config.js`에 있습니다.
+- AWS 서버의 환경변수는 `/etc/fixar/fixar.env`에 있습니다(아래 Render 표와 같은 변수).
 - Render 빌드는 `pip install -r requirements-render.txt && python -m database.seed`,
   상태 확인은 `/api/health`입니다.
 
