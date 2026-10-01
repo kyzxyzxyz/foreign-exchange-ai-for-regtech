@@ -12,7 +12,7 @@ from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from database.models import TransactionStatus
 from schemas.customer import CustomerProfile
-from schemas.swift import SwiftLookupResult
+from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
 from schemas.transaction import TransactionRequest
 from frontend import theme
 from frontend.regulation import PROCEDURE_DOCUMENT_NAMES
@@ -106,6 +106,8 @@ def render() -> None:
 
         sanction_flag = isinstance(swift_result, SwiftLookupResult) and swift_result.is_sanctioned
         swift_not_queried = swift_result is None
+        # 등록되지 않은 SWIFT BIC는 확인 체크로도 넘길 수 없다(⑤에서 다시 조회해야 함).
+        swift_not_found = isinstance(swift_result, SwiftLookupNotFound)
         # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류와
         # '(요구 시)' 조건부 서류는 빼고, 판정이 붙인 취득경위 입증서류는 항상 본다.
         reason_docs_required = st.session_state.get("payment_reason_docs_required", True)
@@ -120,7 +122,10 @@ def render() -> None:
         )
         reason_missing = reason_code is None
         procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
-        needs_ack = sanction_flag or swift_not_queried or docs_incomplete or reason_missing or bool(procedure_blocked)
+        needs_ack = (
+            sanction_flag or swift_not_queried or swift_not_found or docs_incomplete or reason_missing
+            or bool(procedure_blocked)
+        )
 
         ack = True
         if needs_ack:
@@ -129,6 +134,8 @@ def render() -> None:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
             if procedure_blocked:
                 unresolved.append(f"**지급절차 판정**: {procedure_blocked}")
+            if swift_not_found:
+                unresolved.append("**등록되지 않은 SWIFT BIC**입니다. ⑤에서 등록된 BIC로 다시 조회해야 처리를 완료할 수 있습니다.")
             if swift_not_queried:
                 unresolved.append("**SWIFT 조회**를 하지 않았습니다.")
             if reason_missing:
@@ -153,7 +160,7 @@ def render() -> None:
                 "✅ 처리 완료",
                 type="primary",
                 width="stretch",
-                disabled=no_confirmed_transaction or (needs_ack and not ack),
+                disabled=no_confirmed_transaction or swift_not_found or (needs_ack and not ack),
             )
         with c_reset:
             reset_clicked = st.button("🔄 새 거래 시작", width="stretch")
