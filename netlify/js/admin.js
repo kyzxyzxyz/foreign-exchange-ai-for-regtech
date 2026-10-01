@@ -54,10 +54,13 @@ async function openAdmin(type){
 async function loadList(){
   try{records=await api.adminList(currentType,token)}catch(error){if(/401|인증|만료/.test(error.message)){token="";sessionStorage.removeItem("fixarAdminToken");await authenticate();return}throw error}
   const cfg=TYPES[currentType];content.innerHTML=`<div class="admin-toolbar"><button class="btn primary" id="adminAdd">새 데이터 추가</button><button class="btn" id="adminLogout">관리자 로그아웃</button></div><div class="admin-records">${records.map((x,i)=>`<button class="admin-record" data-edit="${i}"><span>${esc(cfg.key(x))}</span><b>수정</b></button>`).join("")||'<p class="empty">저장된 데이터가 없습니다.</p>'}</div><div id="adminEditor"></div>`;
-  document.querySelector("#adminAdd").onclick=()=>showEditor(null);
+  document.querySelector("#adminAdd").onclick=()=>{markActive(null);showEditor(null)};
   document.querySelector("#adminLogout").onclick=()=>{token="";sessionStorage.removeItem("fixarAdminToken");dialog.close();notify("관리자 인증을 종료했습니다.")};
-  content.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>showEditor(records[Number(b.dataset.edit)]));
+  content.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{markActive(b);showEditor(records[Number(b.dataset.edit)])});
 }
+
+// 목록에서 지금 수정 중인 항목을 표시한다.
+function markActive(button){content.querySelectorAll(".admin-record.active").forEach(x=>x.classList.remove("active"));button?.classList.add("active")}
 
 function showEditor(item){
   const cfg=TYPES[currentType];const editor=document.querySelector("#adminEditor");editor.innerHTML=`<form id="adminEditForm" class="admin-edit-form"><h3>${item?"데이터 수정":"새 데이터 추가"}</h3><div class="admin-form-grid">${cfg.form(item||{})}</div><div class="actions"><button class="btn primary">서버에 저장</button><button type="button" class="btn" id="adminCancel">취소</button></div></form>`;editor.scrollIntoView({behavior:"smooth",block:"start"});
