@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -15,6 +16,8 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from config.settings import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -66,6 +69,8 @@ def init_db() -> None:
 
     Base.metadata.create_all(bind=engine)
     _ensure_new_columns()
+    _ensure_pii_columns()
+    encrypt_existing_rows()
 
 
 def _ensure_new_columns() -> None:
@@ -122,6 +127,118 @@ def _ensure_new_columns() -> None:
         if "account_number" not in existing_columns:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE registered_customer_master ADD COLUMN account_number VARCHAR(20)"))
+
+
+# 암호화해 저장하는 개인정보 컬럼(database/encryption.py). JSON 컬럼(ocr_corrections)은
+# 암호문을 JSON 문자열 값으로 넣으므로 형식을 바꾸지 않는다.
+PII_TEXT_COLUMNS = {
+    "customer_profile": ("name_ko", "name_eng", "identification_no", "account_number"),
+    "registered_customer_master": ("identification_no", "name_ko", "name_eng", "account_number"),
+    "transaction_request": ("recipient_name",),
+}
+PII_JSON_COLUMNS = {"transaction_request": ("ocr_corrections",)}
+BLIND_INDEX_COLUMNS = {"registered_customer_master": ("identification_no", "account_number")}
+
+
+def _ensure_pii_columns() -> None:
+    """암호화 전에 만든 DB를 암호문을 담을 수 있게 고친다.
+
+    - PostgreSQL의 VARCHAR(50) 같은 길이 제한은 암호문(약 70자 이상)이 넘으므로 TEXT로 바꾼다.
+      SQLite는 길이를 검사하지 않아 바꿀 필요가 없다.
+    - 고객 마스터에 식별번호·계좌번호 HMAC 색인 컬럼과 고유 인덱스를 추가한다.
+    """
+
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+
+    if engine.dialect.name == "postgresql":
+        for table, columns in PII_TEXT_COLUMNS.items():
+            if table not in table_names:
+                continue
+            types = {c["name"]: c["type"] for c in inspector.get_columns(table)}
+            for column in columns:
+                if getattr(types.get(column), "length", None) is not None:
+                    with engine.begin() as conn:
+                        conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE TEXT"))
+
+    for table, sources in BLIND_INDEX_COLUMNS.items():
+        if table not in table_names:
+            continue
+        existing_columns = {c["name"] for c in inspector.get_columns(table)}
+        for source in sources:
+            column = f"{source}_hash"
+            with engine.begin() as conn:
+                if column not in existing_columns:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} VARCHAR(64)"))
+                conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})"))
+
+
+def _is_encrypted_json(value: object) -> bool:
+    """JSON 컬럼 원본 값이 이미 암호문인지. SQLite는 JSON 텍스트, PostgreSQL은 파싱된 값을 준다."""
+
+    from database.encryption import PREFIX
+
+    return isinstance(value, str) and value.lstrip('"').startswith(PREFIX)
+
+
+def encrypt_existing_rows() -> int:
+    """암호화 전에 평문으로 저장된 개인정보를 암호문으로 바꾸고 HMAC 색인을 채운다.
+
+    시작할 때마다 돌지만, 바꿀 행이 없으면 원본 값만 훑고 끝난다. 바꾼 행 수를 돌려준다.
+    """
+
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from database import models
+    from database.encryption import is_encrypted
+
+    model_by_table = {m.__tablename__: m for m in (models.CustomerProfile, models.RegisteredCustomerMaster, models.TransactionRequest)}
+    table_names = set(inspect(engine).get_table_names())
+    pending: dict[str, dict[int, set[str]]] = {}
+
+    with engine.connect() as conn:
+        for table, columns in PII_TEXT_COLUMNS.items():
+            if table not in table_names:
+                continue
+            for column in columns:
+                for row_id, value in conn.execute(text(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL")):
+                    if value and not is_encrypted(value):
+                        pending.setdefault(table, {}).setdefault(row_id, set()).add(column)
+        for table, columns in PII_JSON_COLUMNS.items():
+            if table not in table_names:
+                continue
+            for column in columns:
+                for row_id, value in conn.execute(text(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL")):
+                    if value not in (None, "null") and not _is_encrypted_json(value):
+                        pending.setdefault(table, {}).setdefault(row_id, set()).add(column)
+        for table, sources in BLIND_INDEX_COLUMNS.items():
+            if table not in table_names:
+                continue
+            for source in sources:
+                for (row_id,) in conn.execute(
+                    text(f"SELECT id FROM {table} WHERE {source} IS NOT NULL AND {source}_hash IS NULL")
+                ):
+                    pending.setdefault(table, {}).setdefault(row_id, set()).add(source)
+
+    if not pending:
+        return 0
+
+    changed = 0
+    with get_session() as session:
+        for table, rows in pending.items():
+            model = model_by_table[table]
+            for row_id, columns in rows.items():
+                obj = session.get(model, row_id)
+                if obj is None:
+                    continue
+                for column in columns:
+                    if column in BLIND_INDEX_COLUMNS.get(table, ()):
+                        # 같은 값을 다시 넣으면 @validates가 색인을 채우고, 값은 암호문으로 저장된다.
+                        setattr(obj, column, getattr(obj, column))
+                    flag_modified(obj, column)
+                changed += 1
+    logger.info("개인정보 암호화: 평문으로 남아 있던 %d행을 암호문으로 바꿨습니다.", changed)
+    return changed
 
 
 @contextmanager
