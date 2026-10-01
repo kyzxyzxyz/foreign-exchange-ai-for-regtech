@@ -47,10 +47,11 @@ def _make_engine():
         db_path = database_url.replace("sqlite:///", "", 1)
         Path(db_path).resolve().parent.mkdir(parents=True, exist_ok=True)
         connect_args = {"check_same_thread": False}
-    else:
-        connect_args = {}
+        return create_engine(database_url, connect_args=connect_args, future=True)
 
-    return create_engine(database_url, connect_args=connect_args, future=True)
+    # PostgreSQL(Render·AWS RDS)은 서버가 오래 떠 있으면 쉬던 연결이 끊길 수 있어,
+    # 꺼내 쓸 때마다 살아 있는지 확인하고 30분이 지난 연결은 새로 맺는다.
+    return create_engine(database_url, future=True, pool_pre_ping=True, pool_recycle=1800)
 
 
 engine = _make_engine()
