@@ -350,7 +350,7 @@ python -m database.seed --reset    # 지우고 CSV에서 다시 적재
 
 | 데이터 | 파일 | 내용 |
 |---|---|---|
-| 사유코드 | `data/reason_codes.csv` | 약 100건. `data/generate_reason_codes.py`로 만든 시연용 데이터 |
+| 사유코드 | `data/reason_codes.csv` | 약 100건. `data/generate_reason_codes.py`로 만든 시연용 데이터. 영역 태그(예: `BRANCH` 해외지사, `TRAVEL` 해외체재)와 거래별 키워드를 사유코드마다 지정합니다. 이미 적재된 DB는 seed가 고치기 전 예시(`reason_codes_previous.csv`)와 같은 사유코드만 새 값으로 갱신합니다(관리자가 고친 사유코드는 유지). |
 | SWIFT/제재 | `data/swift_sanction_master.csv` | 31건 수기 큐레이션(정상 25, 제재 6: 러시아·이란·북한·쿠바) |
 | 등록 고객 | `data/registered_customers.csv` | 100건. `data/generate_registered_customers.py`로 생성 |
 | 지정목적코드 | `services/designated_purpose_codes.py` | 3자리 코드 100가지. 시연용으로 임의 정의 |
@@ -416,7 +416,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 221건 중 220건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 224건 중 223건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---

@@ -70,6 +70,61 @@ def seed_reason_codes(reset: bool = False) -> int:
         return count
 
 
+_REASON_FIELDS = ("name", "category", "description", "keywords", "required_documents", "regulation_tags")
+
+
+def _reason_row_values(row: dict[str, str]) -> dict[str, object]:
+    return {
+        "name": row["name"],
+        "category": row["category"],
+        "description": row["description"],
+        "keywords": _split_list(row["keywords"]),
+        "required_documents": _split_list(row["required_documents"]),
+        "regulation_tags": _split_list(row["regulation_tags"]),
+    }
+
+
+def _read_reason_csv(path: Path) -> dict[str, dict[str, object]]:
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as f:
+        return {row["code"]: _reason_row_values(row) for row in csv.DictReader(f)}
+
+
+def upgrade_reason_codes() -> int:
+    """이미 적재된 사유코드를 고친 예시 데이터로 맞춘다.
+
+    ``reason_codes_previous.csv``(고치기 전 예시 데이터)와 DB 값이 완전히 같은 사유코드만
+    ``reason_codes.csv`` 값으로 바꾼다. 관리자 화면에서 고친 사유코드는 이전 예시와 달라서
+    건드리지 않는다. 한 번 바뀐 뒤에는 이전 예시와 달라지므로 다시 실행해도 아무것도 하지 않는다.
+    """
+
+    data_dir = Path(get_settings().data_dir)
+    previous = _read_reason_csv(data_dir / "reason_codes_previous.csv")
+    current = _read_reason_csv(data_dir / "reason_codes.csv")
+    if not previous or not current:
+        return 0
+
+    updated = kept = 0
+    with get_session() as session:
+        for row in session.execute(select(ReasonCode)).scalars():
+            old, new = previous.get(row.code), current.get(row.code)
+            if old is None or new is None or old == new:
+                continue
+            values = {field: getattr(row, field) for field in _REASON_FIELDS}
+            if values == new:
+                continue
+            if values != old:
+                kept += 1  # 관리자가 고친 사유코드
+                continue
+            for field, value in new.items():
+                setattr(row, field, value)
+            updated += 1
+    if updated or kept:
+        logger.info("사유코드 예시 데이터 갱신: %d건 변경, 관리자가 고친 %d건 유지", updated, kept)
+    return updated
+
+
 def seed_swift_master(reset: bool = False, chunk_size: int = 5000) -> int:
     """SWIFT 마스터 CSV(수기 큐레이션 31건)를 적재한다.
 
@@ -182,6 +237,7 @@ def seed_registered_customers(reset: bool = False) -> int:
 def run(reset: bool = False) -> None:
     init_db()
     n_reason = seed_reason_codes(reset=reset)
+    upgrade_reason_codes()
     n_swift = seed_swift_master(reset=reset)
     n_customers = seed_registered_customers(reset=reset)
     logger.info(
