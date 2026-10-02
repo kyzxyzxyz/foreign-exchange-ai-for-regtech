@@ -1,8 +1,8 @@
 """RAG 검색 Pipeline 오케스트레이션 (섹션 15~17).
 
-국가법령정보센터 PDF(``RAG_MODE=pdf``) 또는 샘플 규정 데이터
-(``RAG_MODE=mock``)를 읽어 Chunking → Embedding → Vector DB 색인을 수행하고,
-질의에 대해 관련 법령/조문을 검색한다.
+국가법령정보 API(1순위) → ``data/regulations`` PDF(2순위) → 샘플 규정(3순위, Mock) 중
+쓸 수 있는 원문을 읽어 Chunking → Embedding → Vector DB 색인을 수행하고, 질의에 대해
+관련 법령/조문을 검색한다(``RAG_MODE``).
 
 RAG 결과는 은행원의 업무 참고 정보이며 법률적 최종 판단으로 표현하지 않는다.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +38,10 @@ from rag.sample_regulations import SAMPLE_FILE_NAME, SAMPLE_REGULATIONS
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+SOURCE_LABELS = {"api": "국가법령정보 API", "pdf": "PDF 원문", "sample": "샘플 규정(Mock)"}
+# API 대신 PDF·샘플로 색인했을 때 API로 다시 색인을 시도하기까지의 간격
+_API_RETRY_SECONDS = 3600
 
 
 # 필요서류 검색은 단순 의미 유사도만으로 정렬하면 "해외직접투자의 수단"처럼
@@ -426,7 +431,10 @@ class RagRetriever:
         self._version_path = Path(settings.chroma_persist_dir) / (
             f"rag_index_version_v7_{settings.rag_mode}_{self._embedder.backend_name}.txt"
         )
-        if self._collection.count() > 0 and self._stored_index_version() != self.INDEX_VERSION:
+        stale_fallback = self._collection.count() > 0 and self._should_retry_api()
+        if stale_fallback:
+            logger.info("API 대신 %s(으)로 만든 RAG 색인이라, 다음 검색 때 API로 다시 색인을 시도합니다.", self.source_label)
+        if self._collection.count() > 0 and (self._stored_index_version() != self.INDEX_VERSION or stale_fallback):
             # 인덱스는 비어 있을 때만 자동으로 만들어지므로, 버전이 다른 기존 인덱스는
             # 비워서 다음 검색 때 새로 색인되게 한다.
             logger.info("RAG 인덱스 버전이 바뀌어 다음 검색 때 다시 색인합니다: %s", self.INDEX_VERSION)
@@ -436,11 +444,41 @@ class RagRetriever:
             self._parents = {}
             self._forms = []
 
-    def _stored_index_version(self) -> str:
+    # 버전 파일: 1줄 색인 로직 버전, 2줄 실제 원문 출처(api/pdf/sample), 3줄 색인 시각(epoch).
+    def _stored_index_lines(self) -> list[str]:
         try:
-            return self._version_path.read_text(encoding="utf-8").strip()
+            return self._version_path.read_text(encoding="utf-8").strip().splitlines()
         except OSError:
-            return ""
+            return []
+
+    def _stored_index_version(self) -> str:
+        lines = self._stored_index_lines()
+        return lines[0].strip() if lines else ""
+
+    @property
+    def source(self) -> str:
+        """색인한 원문의 실제 출처: ``api``(국가법령정보 API) / ``pdf`` / ``sample``."""
+
+        lines = self._stored_index_lines()
+        if len(lines) > 1 and lines[1].strip():
+            return lines[1].strip()
+        return {"api": "api", "local": "pdf", "mock": "sample"}.get(self._settings.rag_mode, "")
+
+    @property
+    def source_label(self) -> str:
+        return SOURCE_LABELS.get(self.source, self.source or "-")
+
+    def _should_retry_api(self) -> bool:
+        """auto 모드에서 API가 안 돼 PDF·샘플로 만든 색인이면, 한 시간 뒤 API로 다시 시도한다."""
+
+        if self._settings.rag_mode != "auto" or not self._settings.law_api_key or self.source == "api":
+            return False
+        lines = self._stored_index_lines()
+        try:
+            built_at = float(lines[2]) if len(lines) > 2 else 0.0
+        except ValueError:
+            built_at = 0.0
+        return time.time() - built_at > _API_RETRY_SECONDS
 
     @property
     def form_resolver(self) -> FormResolver:
@@ -594,7 +632,7 @@ class RagRetriever:
         )
         self._save_parent_store()
         self._save_form_store()
-        self._version_path.write_text(self.INDEX_VERSION, encoding="utf-8")
+        self._version_path.write_text(f"{self.INDEX_VERSION}\n{self._built_source}\n{time.time():.0f}\n", encoding="utf-8")
         logger.info(
             "RAG 청크 %d건 / Parent %d건 인덱싱 완료 (embedding backend=%s)",
             len(chunk_rows),
@@ -604,20 +642,37 @@ class RagRetriever:
         return len(chunk_rows)
 
     def _build_source_chunks(self) -> list[dict]:
-        """PDF(있으면) 또는 샘플 규정 데이터를 SQL(RagDocument/RagChunk)에 저장하고,
-        Chroma 색인에 필요한 정보를 함께 반환한다."""
+        """원문을 SQL(RagDocument/RagChunk)에 저장하고 Chroma 색인에 필요한 정보를 돌려준다.
 
-        if self._settings.rag_mode == "api":
+        1순위 국가법령정보 API → 2순위 ``data/regulations`` PDF → 3순위 샘플 규정(Mock)
+        순서로 쓴다(``RAG_MODE``, ``services/fallback.py``와 같은 규칙). auto에서는 API 키가
+        없거나 API(와 마지막 정상 snapshot)를 읽지 못하면 다음 순위로 넘어간다.
+        """
+
+        mode = self._settings.rag_mode
+        if mode == "api":
+            self._built_source = "api"
             return self._store_api_chunks(load_target_regulations())
 
-        if self._settings.rag_mode == "pdf":
+        if mode == "auto":
+            if self._settings.law_api_key:
+                try:
+                    documents = load_target_regulations()
+                    self._built_source = "api"
+                    return self._store_api_chunks(documents)
+                except Exception as exc:  # noqa: BLE001 - API 실패는 PDF로 대체한다
+                    logger.warning("국가법령정보 API를 읽지 못해 PDF 원문으로 대체합니다: %s", exc)
+            else:
+                logger.info("LAW_API_KEY가 없어 PDF 원문으로 법령을 색인합니다.")
+
+        if mode in ("auto", "local"):
             pages = load_all_regulation_pdfs(self._settings.regulation_pdf_dir)
             if pages:
+                self._built_source = "pdf"
                 return self._store_pdf_chunks(pages)
-            logger.warning(
-                "RAG_MODE=pdf 이지만 data/regulations/ 에 PDF가 없어 샘플 규정으로 대체합니다."
-            )
+            logger.warning("data/regulations/ 에 PDF가 없어 샘플 규정(Mock)으로 대체합니다.")
 
+        self._built_source = "sample"
         return self._store_sample_chunks()
 
     def _store_api_chunks(self, documents) -> list[dict]:

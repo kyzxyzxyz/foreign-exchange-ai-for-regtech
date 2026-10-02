@@ -9,13 +9,22 @@
 
 | 구분 | 화면 | 서버 | DB |
 |---|---|---|---|
-| **배포판** | Netlify (`netlify/`, HTML/CSS/JS) | Render (`render_api.py`, FastAPI) | PostgreSQL |
-| **로컬 프로토타입** | Streamlit (`app.py`, `frontend/`) | 같은 프로세스 | SQLite |
+| **배포판** | Netlify (`netlify/`, HTML/CSS/JS) | AWS EC2 (`render_api.py`, FastAPI) | PostgreSQL (AWS RDS) |
+| **로컬** | 배포 화면 그대로(`run_local`) 또는 Streamlit(`app.py`, `frontend/`) | 같은 PC | SQLite |
 
-두 화면은 `services/`, `rag/`, `schemas/`, `database/`를 그대로 공유하므로 기능과
-업무 흐름이 같습니다. 배포판은 OCR에 Claude Vision, LLM에 Ollama Cloud, 임베딩에
-Cloudflare Workers AI, 법령 원문에 국가법령정보 공동활용 API, 환율에 한국은행
-ECOS를 씁니다.
+모든 화면이 `services/`, `rag/`, `schemas/`, `database/`를 그대로 공유하므로 기능과
+업무 흐름이 같습니다. AI 기능은 **1순위 API → 2순위 로컬 Ollama → 3순위 Mock** 순서로
+처리합니다. 키가 없거나 호출이 실패하면 자동으로 다음 순위로 넘어가고, 대체된 결과에는
+화면에 표시가 붙습니다(2절).
+
+| 기능 | 1순위 API | 2순위 로컬 Ollama | 3순위 Mock |
+|---|---|---|---|
+| 거래 문맥 분석(LLM) | Ollama Cloud `gpt-oss:120b-cloud` | `qwen2.5` | 키워드 규칙표 |
+| 신청서 OCR | Claude Vision `claude-opus-4-8` | `qwen2.5vl` | 파일명 예시 결과 |
+| 사유코드·법령 임베딩 | Cloudflare Workers AI `bge-m3` | `bge-m3` | 해시 임베딩 |
+| 법령 원문 | 국가법령정보 공동활용 API | `data/regulations` PDF | 샘플 규정 |
+
+미화 환산은 한국은행 ECOS를 씁니다(키가 없으면 은행원이 직접 입력).
 
 설계 명세와 개발 이력은 [`fx-trade-assistant-ai_prompt.md`](fx-trade-assistant-ai_prompt.md)를
 참고하세요. 모델 선정 근거와 실측 비교도 그 문서에 있습니다.
@@ -26,12 +35,12 @@ ECOS를 씁니다.
 
 ---
 
-## 1. 빠른 시작 (API Key / Ollama 없이도 동작)
+## 1. 빠른 시작 (API 키·Ollama 없이도 동작)
 
-기본값(`LLM_MODE=mock`, `OCR_MODE=mock`, `RAG_MODE=mock`)만으로 API 키나 Ollama
-없이 전체 업무 흐름(OCR → 분석 → 사유코드 → 법령 → SWIFT → 요약)을 처음부터
-끝까지 시연할 수 있습니다. Python 3.10 이상이 필요합니다(로컬 3.13, Render 3.11에서
-확인).
+키를 하나도 넣지 않고 Ollama도 없으면 모든 AI 기능이 3순위 Mock으로 동작해, 전체 업무
+흐름(OCR → 분석 → 사유코드 → 법령 → SWIFT → 요약)을 처음부터 끝까지 시연할 수 있습니다.
+`.env`에 키를 넣으면 1순위 API를, 로컬 Ollama를 설치하면 2순위 로컬 모델을 자동으로
+씁니다. Python 3.10 이상이 필요합니다(로컬 3.13, 서버 3.11에서 확인).
 
 ### 원클릭 셋업 (권장)
 
@@ -43,16 +52,22 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1   # Windows
 chmod +x setup.sh && ./setup.sh                        # macOS/Linux
 ```
 
-스크립트는 `fixar/` 가상환경 생성 → `requirements.txt` 설치 → `.env` 생성 →
-로컬 Ollama 설치 확인 → 임베딩 모델(`bge-m3`) 받기 → DB 초기화까지 한 번에
-처리합니다. `.env`가 `LLM_MODE=live`면 LLM 모델을, `OCR_MODE=vision`이면 Vision
-모델도 받습니다. 이미 설치된 것은 건너뛰므로 다시 실행해도 됩니다.
+1. `fixar/` 가상환경을 만들고 `requirements.txt`를 설치합니다.
+2. `.env`가 없으면 `.env.example`을 복사해 만듭니다.
+3. **로컬 대체(Ollama)를 설치할지 한 번 묻습니다.** "예"면 Ollama와 모델 3개
+   (`qwen2.5`, `qwen2.5vl`, `bge-m3`, 약 12GB)를 받습니다. 이미 설치돼 있으면 없는
+   모델만 받을지 묻습니다. "아니요"면 API가 안 될 때 Mock으로 처리합니다.
+4. DB를 만들고 마스터 데이터를 적재합니다.
 
-- Ollama 설치 건너뛰기: `.\setup.ps1 -SkipOllama` / `./setup.sh --skip-ollama`
-- 확인 질문 없이 진행: `.\setup.ps1 -Yes` / `./setup.sh --yes`
+이미 된 단계는 건너뛰므로 다시 실행해도 됩니다.
 
-Ollama는 pip 패키지가 아니라 시스템 프로그램이라 스크립트가 공식 설치 스크립트를
-따로 실행합니다. Ollama가 없어도 Mock 모드는 정상 동작합니다.
+- 로컬 대체 단계를 묻지 않고 건너뛰기: `.\setup.ps1 -SkipOllama` / `./setup.sh --skip-ollama`
+- 묻지 않고 모두 "예": `.\setup.ps1 -Yes` / `./setup.sh --yes`
+
+로컬 모델은 메모리 16GB 이상을 권장하며, GPU가 없으면 OCR 한 장에 1분 넘게 걸릴 수
+있습니다. Ollama는 pip 패키지가 아니라 시스템 프로그램이라 공식 설치 스크립트를 따로
+실행합니다. Windows에서 설치 직후 `ollama` 명령을 못 찾으면 PowerShell을 새로 열고
+setup을 다시 실행하세요.
 
 ### 실행
 
@@ -84,6 +99,8 @@ fixar/bin/streamlit run app.py             # macOS/Linux
 
 브라우저에서 `http://localhost:8501`로 접속합니다. 두 화면은 같은 로컬 DB(`data/fx_remittance.db`)를 씁니다.
 
+`.env`를 고친 뒤에는 실행 중인 화면을 껐다가 다시 실행해야 반영됩니다.
+
 ### 수동 설치
 
 ```bash
@@ -96,13 +113,16 @@ streamlit run app.py
 ```
 
 Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"처럼 가상환경의
-실행 파일을 직접 호출하세요.
+실행 파일을 직접 호출하세요. 로컬 대체를 쓰려면 [Ollama](https://ollama.com)를 설치하고
+`ollama pull qwen2.5`, `ollama pull qwen2.5vl`, `ollama pull bge-m3`를 실행합니다.
 
-### Mock OCR 시나리오
+### Mock OCR 예시 결과 (3순위)
 
-`OCR_MODE=mock`에서는 업로드 파일명에 들어 있는 키워드로 시나리오가 정해집니다.
+API와 로컬 Ollama를 모두 쓸 수 없을 때 OCR은 업로드 파일명의 키워드로 정한 예시 결과를
+돌려줍니다. 실제 신청서를 읽은 값이 아니므로 ②에 "실제 신청서를 읽은 값이 아니므로
+원본을 보고 모든 항목을 직접 확인·입력하세요" 경고가 붙습니다.
 
-| 파일명 키워드 | 시나리오 |
+| 파일명 키워드 | 예시 결과 |
 |---|---|
 | (키워드 없음) | 해외부동산 취득 (홍길동) |
 | `study` / `유학` | 해외유학비 (김유학) |
@@ -113,84 +133,92 @@ Windows PowerShell 실행 정책 때문에 `activate`가 막히면 위 "실행"�
 
 | 항목 | 이유 | 없을 때 |
 |---|---|---|
-| `.env` | API 키 등 민감정보 | `.env.example` 기본값(Mock)으로 정상 실행 |
+| `.env` | API 키 등 민감정보 | `.env.example` 기본값으로 실행(키가 없으면 Mock) |
 | `fixar/` | 가상환경 | 셋업 스크립트나 수동 설치로 생성 |
+| `data/.pii_key` | 로컬 개인정보 암호화 키 | 처음 실행할 때 자동 생성 |
 
 하나체(Hana2) 폰트는 `static/fonts/`와 `netlify/fonts/`에 포함되어 있습니다.
 개인·기업 모두 상업적 용도로 무료 사용할 수 있고, 수정·재판매 없이 그대로
 배포하는 것은 허용됩니다.
 
-로컬에서 실제 모델을 쓰려면 `.env`에서 모드를 바꾸고 해당 키를 채웁니다(2절).
-
 ---
 
-## 2. 실행 모드와 외부 API (.env)
+## 2. 처리 순서와 외부 API (.env)
 
-모든 설정은 `.env`(배포판은 Render 환경변수)로 바꾸며, 서로 독립적이라 섞어 쓸 수
-있습니다(예: OCR은 Mock, LLM은 실제 모델). 이 절의 표는 두 가지 값을 구분합니다.
+모든 설정은 `.env`(배포 서버는 `/etc/fixar/fixar.env`)로 바꿉니다. `.env.example`은
+1. 실행 모드 → 2. API 키 → 3. 저장소 → 4. 고급 설정 순서로 정리되어 있고, 보통은
+2번 키만 채우면 됩니다.
 
-- **기본값**: 코드와 `.env.example`에 들어 있는 값입니다. API 키 없이 바로 실행되도록
-  외부 API를 쓰지 않습니다.
-- **배포판**: Render 배포 서버에 실제로 설정된 값(`render.yaml`)입니다.
+### 처리 순서
 
-| 기능 | 설정 | 기본값 | 배포판 | 자세히 |
+AI 기능은 아래 순서로 처리합니다(`services/fallback.py`).
+
+| 기능 | 모드 변수 | 1순위 API | 2순위 로컬 Ollama | 3순위 Mock |
 |---|---|---|---|---|
-| LLM 거래 문맥 분석 | `LLM_MODE` | `mock` (규칙 기반) | `live` (Ollama Cloud `gpt-oss:120b-cloud`) | 2.1 |
-| 신청서 OCR | `OCR_MODE` | `mock` (파일명 시나리오) | `claude` (Claude Vision `claude-opus-4-8`) | 2.2 |
-| 사유코드·법령 임베딩 | `LLM_MODE`와 Cloudflare 키로 결정 | 해시 임베딩 | Cloudflare Workers AI `@cf/baai/bge-m3` | 2.3 |
-| 법령 원문 | `RAG_MODE` | `mock` (샘플 규정) | `api` (국가법령정보 공동활용 API) | 2.4 |
-| 미화 환산 | `BOK_ECOS_API_KEY` | 비움 (은행원이 USD 환산액 입력) | 설정 (한국은행 ECOS 자동 환산) | 2.5 |
+| 거래 문맥 분석 | `LLM_MODE` | Ollama Cloud `gpt-oss:120b-cloud` (`OLLAMA_API_KEY`) | `qwen2.5` | 키워드 규칙표 |
+| 신청서 OCR | `OCR_MODE` | Claude Vision `claude-opus-4-8` (`CLAUDE_OCR_API_KEY`) | `qwen2.5vl` | 파일명 예시 결과 |
+| 임베딩 | `EMBED_MODE` | Cloudflare `@cf/baai/bge-m3` (`CLOUDFLARE_EMBED_*`) | `bge-m3` | 해시 임베딩 |
+| 법령 원문 | `RAG_MODE` | 국가법령정보 API (`LAW_API_KEY`) | `data/regulations` PDF | 샘플 규정 |
+
+**다음 순위로 넘어가는 경우 (두 가지 모두)**
+
+1. **쓸 수 없을 때**: 키가 없거나, 로컬 Ollama가 설치되지 않았거나 모델을 받지 않았으면
+   그 순위를 건너뜁니다. 로컬 Ollama 설치 여부는 2분간 기억해 둡니다.
+2. **호출이 실패할 때**: 장애나 시간 초과로 실패하면 그 요청만 다음 순위로 다시 시도합니다.
+
+**모드 값**: 기본 `auto`는 위 순서대로 대체합니다. 비교·테스트할 때 `api` / `local` /
+`mock`으로 바꾸면 그 순위만 씁니다. 예전 값(`live`, `claude` → `auto`, `vision`, `pdf` →
+`local`)으로 된 `.env`도 그대로 읽습니다.
+
+**화면 표시**
+
+- 사이드바 "실행 환경 (AI 모델)": 기능마다 지금 쓸 수 있는 첫 순위와 대체 순위를 보여 줍니다.
+  예: `gpt-oss:120b-cloud (Ollama Cloud) · 대체: 로컬 qwen2.5 (Ollama) → Mock 규칙 기반`.
+- ② OCR: "인식: …"으로 실제로 읽은 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
+- ③ 분석: "분석: …"으로 실제 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
+- 임베딩이 해시로 대체되면 사유코드·법령 검색 결과에 정확도가 낮을 수 있다는 안내가 붙습니다.
+
+**배포 서버(EC2)**: 메모리가 1GB라 로컬 Ollama를 돌리지 않습니다. 그래서 API가 실패하면
+바로 Mock으로 대체되고(법령은 PDF), 화면에 표시가 붙습니다.
 
 > **주의**: `.env`에 `KEY=값  # 설명`처럼 값과 같은 줄에 주석을 달지 마세요.
 > `python-dotenv`가 주석까지 값으로 읽어서, 그 값이 HTTP 헤더에 들어가면
 > `UnicodeEncodeError`가 납니다. 설명은 값 윗줄에 따로 적으세요.
 
-### 2.1 LLM 거래 문맥 분석 (LLM_MODE)
+### 2.1 거래 문맥 분석 (LLM)
 
-| 설정 | 방식 | 쓰는 곳 |
+| 순위 | 방식 | 필요한 것 |
 |---|---|---|
-| `LLM_MODE=mock` | 송금 목적의 키워드를 규칙으로 매칭 | 기본값. 키 없이 시연 |
-| `LLM_MODE=live` + Ollama Cloud | `gpt-oss:120b-cloud` | **배포판**. 로컬에서도 키만 넣으면 사용 |
-| `LLM_MODE=live` + 로컬 Ollama | `llama3.1` 등 | 로컬 개발(키 없이 무료) |
+| 1 | Ollama Cloud `gpt-oss:120b-cloud` | `OLLAMA_API_KEY` ([ollama.com](https://ollama.com)) |
+| 2 | 로컬 Ollama `qwen2.5`(7B) | Ollama 설치 + `ollama pull qwen2.5` |
+| 3 | 키워드 규칙표 | 없음 |
 
-```dotenv
-LLM_MODE=live
-# Ollama Cloud (배포판과 같음). 키는 ollama.com에서 발급
-OLLAMA_BASE_URL=https://ollama.com
-OLLAMA_MODEL=gpt-oss:120b-cloud
-OLLAMA_API_KEY=발급받은_키
-# 로컬 Ollama로 무료로 쓰려면 위 세 줄 대신
-# OLLAMA_BASE_URL=http://localhost:11434
-# OLLAMA_MODEL=llama3.1
-# OLLAMA_API_KEY=
-```
+- 1순위는 실측에서 로컬 `llama3.1`(8B)보다 한국어 이해와 종합 성능이 확실히 앞섰습니다
+  (프롬프트 md 41.21). 2순위는 한국어가 `llama3.1`보다 나은 `qwen2.5`를 씁니다.
+- 3순위 규칙표는 송금 목적에 미리 정한 키워드(부동산·유학·수입·투자·차입·증여·로열티·급여
+  등 8종)가 있는지 위에서부터 보고, 처음 걸린 규칙의 거래 유형·행위·성격을 돌려줍니다.
+  의미를 이해하지는 못합니다(예: "부동산 투자 펀드"는 첫 규칙인 해외부동산으로 판정).
+- 1·2순위는 같은 프롬프트와 JSON 형식을 씁니다(`services/llm/ollama_service.py`).
 
-- LLM·Vision·임베딩은 접속 정보(`OLLAMA_*` / `OLLAMA_VISION_*` / `OLLAMA_EMBED_*`)가
-  서로 독립입니다. Ollama Cloud는 Vision·임베딩 모델을 제공하지 않아서 Vision과
-  임베딩의 접속 주소는 로컬 Ollama(`http://localhost:11434`)가 기본입니다.
-- `LLM_MODE=live`로 바꾸면 임베딩도 실제 모델을 시도합니다(2.3).
+### 2.2 신청서 OCR
 
-### 2.2 신청서 OCR (OCR_MODE)
-
-| 설정 | 방식 | 쓰는 곳 |
+| 순위 | 방식 | 필요한 것 |
 |---|---|---|
-| `OCR_MODE=mock` | 파일명 키워드로 고정 시나리오 반환(1절 "Mock OCR 시나리오") | 기본값. 설치 없이 시연 |
-| `OCR_MODE=vision` | 로컬 Ollama Vision `qwen2.5vl` | 로컬 개발. 배포 서버에서는 로컬 Ollama를 띄울 수 없어 동작하지 않음 |
-| `OCR_MODE=claude` | Anthropic Claude Vision `claude-opus-4-8` | **배포판** |
+| 1 | Anthropic Claude Vision `claude-opus-4-8` | `CLAUDE_OCR_API_KEY` |
+| 2 | 로컬 Ollama Vision `qwen2.5vl` | Ollama 설치 + `ollama pull qwen2.5vl` |
+| 3 | 파일명 예시 결과(1절) | 없음 |
 
-- 모든 모드가 JPG·PNG·PDF를 받습니다. PDF는 첫 페이지만 인식합니다.
+- JPG·PNG·PDF를 받습니다. PDF는 첫 페이지만 인식합니다.
 - 프롬프트·JSON 파싱·스키마 정규화는 `services/ocr/_common.py`를 공유하므로
-  모드에 따라 달라지는 것은 모델 호출부뿐입니다.
+  순위에 따라 달라지는 것은 모델 호출부뿐입니다.
 - 인식이 틀리거나 빈 필드는 ② OCR 결과 확인 화면에서 은행원이 고칩니다.
-- 실측에서는 로컬 `qwen2.5vl`이 가장 정확했습니다. 실제 운영에서는 고객
-  개인정보가 외부 API로 나가지 않도록 자체 호스팅 Vision 모델을 검토해야
-  합니다. 모델 선정 근거는 프롬프트 md 8절을 참고하세요.
+- 실측에서는 로컬 `qwen2.5vl`도 손글씨를 거의 정확히 읽었습니다. 첫 호출은 모델을
+  메모리에 올리느라 1분 넘게 걸릴 수 있어 시간 제한을 180초로 둡니다. 이미지 토큰이
+  컨텍스트를 넘어 `exceed_context_size_error`가 나면 `LOCAL_VISION_NUM_CTX`(기본 `8192`)를
+  올립니다. 실제 운영에서는 고객 개인정보가 외부 API로 나가지 않도록 자체 호스팅 Vision
+  모델을 검토해야 합니다. 모델 선정 근거는 프롬프트 md 8절을 참고하세요.
 
-**`vision` 설정**: `ollama pull qwen2.5vl` 후 `OCR_MODE=vision`으로 바꿉니다. 이미지
-토큰이 컨텍스트를 넘어 `exceed_context_size_error`가 나면 `OLLAMA_VISION_NUM_CTX`
-(기본 `8192`)를 올립니다.
-
-**`claude` 설정**: 키와 접속 주소만 바꾸면 코드 수정 없이 전환됩니다.
+**Claude 설정**: 키와 접속 주소만 바꾸면 코드 수정 없이 전환됩니다.
 
 | 설정 | 기본값 | 배포판 |
 |---|---|---|
@@ -202,61 +230,57 @@ OLLAMA_API_KEY=발급받은_키
 - `CLAUDE_OCR_AUTH_HEADER`는 키를 담아 보낼 헤더입니다. Anthropic과 GMS는
   `x-api-key`이고, `Authorization: Bearer <키>`만 받는 프록시라면 `bearer`로 바꿉니다.
 - 긴 변이 1800px 또는 3.5MB를 넘는 사진은 보내기 전에 JPEG로 축소합니다.
-- 구현: `services/ocr/claude_ocr.py`
+- 구현: `services/ocr/claude_ocr.py`(1순위), `services/ocr/vision_ocr.py`(2순위), `services/ocr/mock_ocr.py`(3순위)
 
 ### 2.3 사유코드·법령 임베딩
 
-별도 모드 변수 없이 `LLM_MODE`와 설정된 키에 따라 `services/embedding_client.py`가
-아래 순서로 연결에 성공한 첫 백엔드를 씁니다.
-
-| 순서 | 백엔드 | 조건 | 쓰는 곳 |
-|---|---|---|---|
-| 1 | 로컬 Ollama `bge-m3` | `LLM_MODE=live`, 로컬 Ollama에 `bge-m3`가 있음 | 로컬 개발 |
-| 2 | Cloudflare Workers AI `@cf/baai/bge-m3` | `LLM_MODE=live`, `CLOUDFLARE_EMBED_*` 설정 | **배포판** |
-| 3 | 해시 임베딩 | `LLM_MODE=mock`이거나 위가 모두 실패 | 기본값 |
-
-- 로컬 Ollama: `ollama pull bge-m3`. 원클릭 셋업이 자동으로 받습니다.
-- Cloudflare: `CLOUDFLARE_EMBED_ACCOUNT_ID`와 Workers AI 권한이 있는
-  `CLOUDFLARE_EMBED_API_TOKEN`을 넣습니다
-  ([API Tokens](https://dash.cloudflare.com/profile/api-tokens)). 로컬과 같은 모델이라
-  벡터 공간이 같습니다.
-- 해시 임베딩은 검색은 동작하지만 의미 검색만큼 정확하지 않습니다.
-- 백엔드마다 벡터 공간이 달라 ChromaDB 컬렉션을 따로 씁니다. 실제로 쓰이는
-  백엔드는 사이드바의 RAG 표시(`/api/config`)에 나옵니다.
-- 배포 서버에는 임베딩용 Ollama가 없어 1번이 항상 실패하고 2번으로 넘어갑니다. 이때
-  로그에 "Ollama 임베딩 연결 확인에 실패하여 Cloudflare Workers AI 임베딩을
-  시도합니다" 경고가 남는 것은 정상입니다.
-- 어느 백엔드에 연결됐는지는 5분간 기억해 두고 재사용합니다. 그 사이 실제 임베딩 호출이
-  실패하면 바로 다시 확인합니다. 그래서 위 경고도 5분에 한 번 정도 나옵니다.
-
-### 2.4 법령 원문 (RAG_MODE)
-
-| 설정 | 원문 | 쓰는 곳 |
+| 순위 | 백엔드 | 필요한 것 |
 |---|---|---|
-| `RAG_MODE=mock` | `rag/sample_regulations.py`의 샘플 규정. 실제 법령이 아니라서 ④ 관련 법령의 조문 제목 뒤에 "· 샘플 데이터"를 붙이고, 목록 아래에 시연용 예시라는 안내를 띄움 | 기본값. 키 없이 시연 |
-| `RAG_MODE=pdf` | `data/regulations/`의 국가법령정보센터 PDF | 로컬 개발(선택) |
-| `RAG_MODE=api` | 국가법령정보 공동활용 API의 최신 원문 | **배포판**, 권장 |
+| 1 | Cloudflare Workers AI `@cf/baai/bge-m3` | `CLOUDFLARE_EMBED_ACCOUNT_ID`, `CLOUDFLARE_EMBED_API_TOKEN` |
+| 2 | 로컬 Ollama `bge-m3` | Ollama 설치 + `ollama pull bge-m3` |
+| 3 | 해시 임베딩 | 없음 |
 
-**`api` 설정**
+- Cloudflare 토큰은 Workers AI 권한으로 발급합니다([API Tokens](https://dash.cloudflare.com/profile/api-tokens)).
+- 1·2순위는 같은 `bge-m3` 모델이라 벡터 공간이 같습니다. 그래서 Cloudflare 호출이
+  실패하면 같은 색인을 그대로 쓰면서 로컬 Ollama로 다시 시도합니다.
+- 해시 임베딩은 검색은 동작하지만 의미 검색만큼 정확하지 않습니다. 벡터 공간이 달라
+  ChromaDB 컬렉션을 따로 씁니다.
+- 어느 백엔드에 연결됐는지는 5분간 기억해 두고 재사용합니다. 그 사이 실제 임베딩 호출이
+  실패하면 바로 다시 확인합니다.
+- 구현: `services/embedding_client.py`
+
+### 2.4 법령 원문
+
+| 순위 | 원문 | 필요한 것 |
+|---|---|---|
+| 1 | 국가법령정보 공동활용 API의 최신 원문 | `LAW_API_KEY`(OC 값) + IP 등록 |
+| 2 | `data/regulations/`의 PDF(외국환거래법, 외국환거래규정 제2026-88호) | 저장소에 포함 |
+| 3 | `rag/sample_regulations.py`의 샘플 규정 | 없음 |
+
+- 원문은 검색할 때마다 읽지 않고 처음 검색할 때 색인합니다. API를 쓸 수 없어 PDF나
+  샘플로 색인했으면 한 시간 뒤 다음 검색 때 API로 다시 색인을 시도합니다.
+- 샘플 규정은 실제 법령이 아니라서 ④ 관련 법령의 조문 제목 뒤에 "· 샘플 데이터"를 붙입니다.
+- PDF에는 외국환거래법 시행령과 별지 서식 본문이 없어, 서식 첨부서류 추출은 API로
+  색인했을 때만 됩니다. PDF를 바꾸려면 [국가법령정보센터](https://www.law.go.kr)에서 받아
+  `data/regulations/`에 넣습니다([`data/regulations/README.md`](data/regulations/README.md)).
+
+**API 설정**
 
 ```dotenv
-RAG_MODE=api
 LAW_API_KEY=발급받은_OC_값
 ```
 
 > **IP 화이트리스트 등록이 필요합니다.** [open.law.go.kr](https://open.law.go.kr)
 > 마이페이지 > OPEN API 신청 > 신청 내역 > 수정의 "서버장비의 IP주소"에 등록한 IP의
 > 요청만 허용합니다. 등록되지 않은 IP로 호출하면 "사용자 정보 검증에 실패하였습니다"
-> 오류가 납니다. CIDR 표기(`/24`)는 지원하지 않아 IP를 하나씩 등록해야 합니다.
+> 오류가 나고 PDF로 대체됩니다. CIDR 표기(`/24`)는 지원하지 않아 IP를 하나씩 등록합니다.
 >
 > - **로컬**: 개발 PC의 공인 IP(`curl ifconfig.me`) 하나를 등록합니다.
-> - **Render**: 무료 플랜은 고정 IP가 없고 리전 공유 대역(서비스 화면 Connect >
->   Outbound IP Addresses, 예: `74.220.48.0/24`, `74.220.56.0/24`)에서 요청마다
->   다른 IP로 나갑니다. 대역의 IP 512개를 모두 등록해야 안정적으로 동작합니다.
+> - **배포 서버(AWS)**: EC2의 탄력적 IP 하나를 등록합니다.
 
 - 외국환거래법·시행령·외국환거래규정과 각 법령의 별표·별지 서식을 동기화합니다.
-  검색할 때마다 API를 부르지 않고 `data/law_api_cache/`의 스냅샷(24시간마다 갱신)을
-  색인해 검색합니다. API 장애 시에는 마지막 정상 스냅샷을 씁니다.
+  `data/law_api_cache/`의 스냅샷(24시간마다 갱신)을 색인해 검색하고, API 장애 시에는
+  마지막 정상 스냅샷을 씁니다.
 
   | 법령 | 조문 | 별표·서식 |
   |---|---|---|
@@ -275,10 +299,6 @@ LAW_API_KEY=발급받은_OC_값
 - 자세한 검색 설계는 [`rag/RAG_API_GENERALIZED_V6.md`](rag/RAG_API_GENERALIZED_V6.md)를
   참고하세요.
 
-**`pdf` 설정**: [국가법령정보센터](https://www.law.go.kr)에서 받은 외국환거래법령 PDF를
-`data/regulations/`에 넣고 `RAG_MODE=pdf`로 바꾸면 다음 색인 때 PDF를 읽어
-색인합니다([`data/regulations/README.md`](data/regulations/README.md) 참고).
-
 ### 2.5 미화 환산 (BOK_ECOS_API_KEY)
 
 무증빙 송금 한도(거주자 연간 누계 미화 100,000불·누계 초과 후 건당 5,000불, 비거주자·외국인거주자
@@ -287,7 +307,7 @@ LAW_API_KEY=발급받은_OC_값
 
 | 설정 | 방식 | 쓰는 곳 |
 |---|---|---|
-| `BOK_ECOS_API_KEY` 비움 | 자동 환산 없음. 은행원이 'USD 환산액 직접 입력' 칸에 입력 | 기본값 |
+| `BOK_ECOS_API_KEY` 비움 | 자동 환산 없음. 은행원이 'USD 환산액 직접 입력' 칸에 입력 | 키가 없을 때 |
 | `BOK_ECOS_API_KEY` 설정 | [한국은행 ECOS Open API](https://ecos.bok.or.kr/api) "주요국 통화의 대원화환율"(통계표 `731Y001`, 일별 매매기준율)로 자동 환산 | **배포판** |
 
 ```dotenv
@@ -331,7 +351,7 @@ python -m database.seed --reset    # 지우고 CSV에서 다시 적재
   기존지정목적은 당행 지정일 때만 채웁니다. 법인 사업자등록번호는 국세청 검증번호
   규칙대로 계산한 유효 번호입니다.
 - **SWIFT 조회**: 8자리 BIC로 조회하면 본점을 뜻하는 `XXX` 지점을 먼저 찾습니다.
-- **PostgreSQL 드라이버**: Render가 주는 `postgresql://` 주소는
+- **PostgreSQL 드라이버**: `postgresql://` 주소는
   `database/connection.py`가 `postgresql+psycopg2://`로 바꿔 씁니다(SQLAlchemy
   2.1의 기본 드라이버 변경 대응).
 
@@ -356,14 +376,17 @@ pytest
 ```
 
 `tests/conftest.py`가 DB 시딩을 보장하고, DB를 지우는 테스트는 임시 SQLite를
-씁니다. 외부 API를 부르는 테스트는 모두 가짜 응답을 씁니다.
+씁니다. 외부 API를 부르는 테스트는 모두 가짜 응답을 씁니다. 개발 PC의 `.env`에 키가 있어도
+결과가 같도록 테스트는 모든 모드를 Mock으로 고정하고, 대체 순서 자체는 `test_fallback.py`가
+설정을 바꿔 가며 확인합니다.
 
 | 파일 | 범위 |
 |---|---|
+| `test_fallback.py` | API → 로컬 Ollama → Mock 대체 순서(LLM·OCR·법령 원문), 예전 모드 값, 실행 환경 표시 |
 | `test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 은행원 수정 |
-| `test_vision_ocr.py` | PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
+| `test_vision_ocr.py` | 로컬 Vision OCR의 PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
 | `test_claude_ocr.py` | Claude OCR 키·주소·인증 헤더, 요청 형식, 이미지 축소, 오류 처리 |
-| `test_embedding_client.py` | 임베딩 3단계 폴백 선택 |
+| `test_embedding_client.py` | 임베딩 대체 순서(Cloudflare → 로컬 Ollama → 해시) |
 | `test_cloudflare_embed_client.py` | Cloudflare 임베딩 배치·오류 처리 |
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
 | `test_reason_code.py` | 사유코드 Vector Search, 필요서류 추출 |
@@ -381,7 +404,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 170건 중 169건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 191건 중 190건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -390,8 +413,8 @@ pytest
 
 ```text
 render_api.py               # 배포판 FastAPI 서버 (services/rag/schemas/database 재사용)
-render.yaml                 # Render Blueprint (서비스·환경변수·DB)
-deploy/aws/                 # AWS 이전 가이드와 EC2 설치·갱신 스크립트
+deploy/aws/                 # 배포 서버(AWS EC2 + RDS) 설치·갱신 스크립트와 가이드
+render.yaml                 # (예비) Render Blueprint
 requirements-render.txt     # 배포판 의존성
 netlify/                    # 배포판 화면 (빌드 도구 없는 HTML/CSS/JS)
   index.html, js/app.js     # ①~⑥ 업무 흐름, ⑦~⑩ 조회 화면
@@ -408,14 +431,17 @@ config/settings.py          # 환경변수 기반 전역 설정 (다른 모듈�
 database/                   # SQLAlchemy 모델·연결·시딩
 schemas/                    # Pydantic 데이터 구조
 services/
-  ocr/                      # OCR (mock / vision / claude)
-  llm/                      # LLM 거래 문맥 분석 (mock / Ollama)
+  fallback.py               # API → 로컬 Ollama → Mock 대체 규칙
+  local_ollama.py           # 로컬 Ollama 설치·모델 확인
+  runtime_status.py         # 화면의 "실행 환경" 표시(배포 화면·Streamlit 공통)
+  ocr/                      # OCR (Claude → 로컬 qwen2.5vl → Mock)
+  llm/                      # 거래 문맥 분석 (Ollama Cloud → 로컬 qwen2.5 → 규칙표)
   reason_code/              # 사유코드 Vector Search, 법령 원문 기반 필요서류 추출
   payment_procedure.py      # 지급절차 판정 (결정론적 규칙)
   fx_rate.py                # 한국은행 ECOS 미화 환산
   swift/                    # SWIFT/제재 조회
   system_lookup/            # 고객 시스템 조회 (Mock)
-  embedding_client.py       # 임베딩 폴백 (Ollama → Cloudflare → 해시)
+  embedding_client.py       # 임베딩 (Cloudflare → 로컬 bge-m3 → 해시)
   ollama_client.py, cloudflare_embed_client.py
   designated_purpose_codes.py
 rag/                        # 법령 API/PDF 로더, Chunker, Embedder, Retriever,
@@ -454,11 +480,11 @@ tests/                      # pytest
   수취은행을 확인할 수 없어 넘어갈 수 없습니다(제재 은행은 마스터에 있어 조회됩니다).
 - **⑥ 최종 처리 요약**: 사유코드 미확인, 제재 등재 은행, 지급절차 판정 '불가',
   필요서류 미체크, SWIFT 미조회·재조회 누락을 확인 항목으로 모아 보여주고, 확인 체크를 해야 '처리
-  완료'가 켜집니다. 사이드바로 ⑤를 건너뛴 경우도 여기서 잡습니다.
+  완료'가 켜집니다. 사이드바로 ⑤를 건너뛴 경우도 여기서 잡습니다. 등록되지 않은 SWIFT BIC는
+  확인 체크를 해도 처리 완료를 막습니다.
 - **진행 중 취소**: 서버 응답을 기다리는 동안 뜨는 로딩 창에 '취소' 버튼이 있습니다. 누르면
   진행 중인 요청을 끊고 로딩 창을 닫으며, 그 단계에 그대로 남아 다시 시도할 수 있습니다.
-  응답이 3분 넘게 없으면 자동으로 끊습니다(Render 서버 깨우기 약 1분, Claude OCR 최대 2분을
-  고려한 시간). 서버가 이미 처리를 시작한 요청은 서버 쪽에서 끝까지 실행될 수 있어, 거래정보
+  응답이 3분 넘게 없으면 자동으로 끊습니다(Claude OCR 최대 2분을 고려한 시간). 서버가 이미 처리를 시작한 요청은 서버 쪽에서 끝까지 실행될 수 있어, 거래정보
   저장 중에 취소하고 다시 저장하면 거래 기록이 하나 더 남을 수 있습니다. Streamlit은 화면 오른쪽
   위의 실행 표시에 있는 'Stop'으로 멈춥니다.
 - **처음으로 / 새 거래 시작**: 진행 중에는 제목 오른쪽에 '처음으로' 버튼이
@@ -522,11 +548,14 @@ tests/                      # pytest
   50~60%대가 보통입니다. "키워드 일치"는 사유코드 키워드가 검색 문장에 글자
   그대로 들어 있는지를 뜻합니다. 검색 문장은 LLM이 정리한 정규화 목적과 송금 목적
   원문을 합친 것입니다(Streamlit은 LLM이 뽑은 핵심 키워드도 덧붙입니다).
-- **Mock 표시**: 실제 데이터처럼 오해하지 않도록 Mock·샘플 데이터에 표시를 붙입니다.
+- **대체·Mock 표시**: 실제 결과처럼 오해하지 않도록 대체된 결과와 Mock·샘플 데이터에 표시를 붙입니다.
+  - ② OCR·③ 분석: 실제로 쓴 모델("인식: …", "분석: …")과, 1순위가 아니면 대체 안내. Mock이면
+    빨간 경고(OCR은 "실제 신청서를 읽은 값이 아니므로 원본을 보고 모든 항목을 직접 확인·입력하세요")
+  - 사유코드·법령 검색이 해시 임베딩으로 대체되면 정확도가 낮을 수 있다는 안내
   - ④ 고객 조회 정보: "Mock 데이터입니다(당행 등록 고객 마스터 100건 또는 식별정보 해시
     기반)" 안내. Mock 기준 연간 한도를 넘으면 "Mock 데이터 기준 연간 송금 한도를
     초과했습니다" 경고
-  - ④ 관련 법령(`RAG_MODE=mock`): 조문 제목 뒤에 "· 샘플 데이터", 목록 아래에 시연용
+  - ④ 관련 법령(샘플 규정으로 색인했을 때): 조문 제목 뒤에 "· 샘플 데이터", 목록 아래에 시연용
     예시라는 안내
   - ⑧ 고객 데이터: 시연용 Mock 데이터라는 안내
   - 배포 화면은 사이드바에 "Mock/데모 데이터가 포함되어 있습니다" 경고를 항상 보여주고,
@@ -550,7 +579,7 @@ tests/                      # pytest
 
 | 영역 | 조치 |
 |---|---|
-| API 키 | 모든 키는 Render 환경변수·`.env`로만 받고 코드·저장소에 넣지 않습니다(커밋 이력 전체 점검 완료). 한국은행 ECOS 키는 로그에서 가리고, 법령 API 키는 로그·캐시·벡터 metadata에 남기지 않습니다. |
+| API 키 | 모든 키는 서버 환경변수(`/etc/fixar/fixar.env`)·`.env`로만 받고 코드·저장소에 넣지 않습니다(커밋 이력 전체 점검 완료). 한국은행 ECOS 키는 로그에서 가리고, 법령 API 키는 로그·캐시·벡터 metadata에 남기지 않습니다. |
 | 스크립트 삽입(XSS) | 배포 화면은 사용자·OCR 값을 모두 HTML 이스케이프해서 넣습니다. Netlify에 CSP 헤더를 두어 스크립트는 자기 사이트 파일만, API 호출은 API 서버 주소로만 허용합니다. |
 | SQL 인젝션 | 모든 DB 조회를 SQLAlchemy ORM 매개변수 방식으로 합니다. |
 | 파일 업로드 | PDF·JPG·PNG만, 20MB 이하, 확장자와 파일 앞부분(매직 바이트)이 일치해야 받습니다. 파일명은 특수문자를 지우고, 배포 API는 OCR이 끝나면(실패해도) 서버에서 지웁니다. 로컬 Streamlit은 ② 원본 미리보기를 위해 `data/uploads/`에 보관합니다. |
@@ -571,7 +600,7 @@ tests/                      # pytest
 |---|---|---|
 | 업무 API 인증 | OCR·분석·거래 저장·처리 로그 API를 누구나 호출할 수 있습니다(관리자 수정만 인증). CORS는 브라우저만 제한하므로 호출 횟수 제한도 없습니다. | 은행 내부망 안에서만 서비스하고, 행내 SSO로 직원을 인증하며 역할별 권한과 접근 감사 로그를 둡니다. 게이트웨이에서 호출 횟수를 제한합니다. |
 | 개인정보 저장 | 앱에서 개인정보 컬럼을 암호화하지만, 키는 서버 환경변수 하나이고 키 교체 기능이 없습니다. | 키를 은행 KMS·HSM에서 관리하고 정기 교체하거나, 은행의 DB 암호화 솔루션으로 옮깁니다. 보관 기간·파기 정책을 적용합니다. |
-| 외부 AI 전송 | 신청서 이미지는 외부 Claude API(현재 SSAFY GMS 경유)로, 송금 목적 문장은 Ollama Cloud로 전송됩니다. | 은행 자체 AI 인프라(내부망에 설치한 OCR·LLM·임베딩 모델)를 씁니다. 모델 호출부는 환경변수로 교체할 수 있게 분리되어 있고, 로컬 Vision OCR(`OCR_MODE=vision`)과 로컬 Ollama LLM·임베딩으로 외부 전송 없이 돌리는 구성도 이미 지원합니다. |
+| 외부 AI 전송 | 신청서 이미지는 외부 Claude API(현재 SSAFY GMS 경유)로, 송금 목적 문장은 Ollama Cloud로 전송됩니다. | 은행 자체 AI 인프라(내부망에 설치한 OCR·LLM·임베딩 모델)를 씁니다. 모델 호출부는 환경변수로 교체할 수 있게 분리되어 있고, `LLM_MODE`·`OCR_MODE`·`EMBED_MODE`를 `local`로 두면 로컬 Ollama(qwen2.5·qwen2.5vl·bge-m3)만으로 외부 전송 없이 돌릴 수 있습니다. |
 
 내부망에 두는 것만으로 인증이 해결되지는 않습니다. 내부 직원이라도 담당 업무에
 맞는 권한만 갖고 조회 기록이 남아야 하므로, 행내 SSO·권한 관리와 함께 적용합니다.
@@ -583,10 +612,10 @@ tests/                      # pytest
 - **필요서류가 비어 있을 수 있습니다.** 규정이 "지급등의 사유와 금액을 입증하는
   서류"처럼 포괄적으로만 정한 경우 구체 서류명을 만들어내지 않고 부분 추출로
   표시합니다. 근거를 못 찾아도 예시 서류로 대체하지 않습니다.
-- **Mock 모드의 필요서류는 샘플 규정 기준입니다.** 샘플 규정은 해외부동산만
-  실제 조문처럼 서식명을 적어 두어 필요서류(부동산취득신고(수리)서)가 나오고,
-  나머지 거래는 비어 있거나 부분 추출로 나올 수 있습니다. 실제 필요서류는 API
-  모드에서 확인하세요.
+- **법령 API를 쓸 수 없으면 필요서류가 줄어듭니다.** PDF(2순위)에는 시행령과 별지 서식
+  본문이 없어 서식 첨부서류가 붙지 않고, 샘플 규정(3순위)은 해외부동산만 서식명을 적어 두어
+  나머지 거래는 비어 있거나 부분 추출로 나올 수 있습니다. 실제 필요서류는 API로 색인했을 때
+  확인하세요.
 - **OCR은 PDF 첫 페이지만 인식합니다.** 외화송금신청서는 1페이지에 필요한
   정보가 모두 있습니다. 여러 페이지면 화면에 경고를 표시합니다.
 - **OCR이 스키마 밖 값을 돌려주면** 그 필드만 비우고 경고를 남깁니다. 은행원이
@@ -607,8 +636,13 @@ tests/                      # pytest
   값으로 대신하고 당행 처리분만 더합니다. 같은 예시 신청서를 같은 고객으로 여러 번 처리하면
   누계가 늘어 판정이 달라집니다(예: 예시1은 두 번째부터 증빙으로 전환). DB를 새로 만들면
   처음 값으로 돌아갑니다.
-- **Mock 해시 임베딩은 의미 검색만큼 정확하지 않습니다.** 검색 품질은
-  `LLM_MODE=live`에서 확인하세요.
+- **해시 임베딩(3순위)은 의미 검색만큼 정확하지 않습니다.** 검색 품질은 Cloudflare 키를
+  넣거나 로컬 Ollama `bge-m3`를 받은 상태에서 확인하세요.
+- **Mock OCR·분석은 실제 결과가 아닙니다.** API와 로컬 Ollama를 모두 쓸 수 없을 때만 쓰는
+  최후 수단이며, OCR은 파일명으로 고른 예시 값을 채웁니다. 화면 경고를 따라 원본을 보고
+  직접 입력하세요.
+- **로컬 Ollama는 PC 사양을 탑니다.** 모델 3개에 약 12GB가 필요하고 메모리 16GB 이상을
+  권장합니다. GPU가 없으면 OCR 한 장에 1분 넘게 걸릴 수 있습니다.
 - **가상환경을 만든 뒤 프로젝트 폴더 이름을 바꾸면** `fixar/bin/streamlit`,
   `pytest` 같은 실행 파일이 깨집니다(첫 줄에 절대경로가 들어 있음). `fixar/`를
   지우고 셋업 스크립트를 다시 실행하세요.
@@ -621,9 +655,9 @@ tests/                      # pytest
 
 ## 10. 배포 운영 메모
 
-> **AWS로 이전**: 콜드 스타트, 무료 DB 만료, 고정 IP 문제를 없애려고 API 서버와 DB를
-> AWS(EC2 + RDS, 서울 리전)로 옮겼습니다. 설치·갱신 방법은 [`deploy/aws/README.md`](deploy/aws/README.md)에
-> 있습니다. Render 구성은 되돌릴 때를 대비해 일시 중지 상태로 남겨 둡니다.
+API 서버와 DB는 AWS(EC2 + RDS, 서울 리전)에서 운영합니다. Render 무료 플랜의 콜드 스타트,
+무료 DB 30일 만료, 고정 IP 없음 문제 때문에 옮겼습니다. 설치·갱신 방법은
+[`deploy/aws/README.md`](deploy/aws/README.md)에 있습니다.
 
 ### 구성과 주소
 
@@ -632,34 +666,31 @@ tests/                      # pytest
 | 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | 크레딧을 아끼려고 자동 빌드를 멈춰 두었습니다. 수정이 모이면 Netlify 대시보드에서 수동 배포합니다 |
 | API (AWS EC2 `fixar-api`) | https://fixar-api.duckdns.org | master 머지 후 서버에서 `bash /opt/fixar/app/deploy/aws/update.sh` |
 | DB (AWS RDS `fixar-db`) | EC2에서만 접속 | PostgreSQL, 저장 데이터 암호화 |
-| (예비) API·DB (Render) | https://fixar-api-pg9a.onrender.com | 일시 중지. 되돌릴 때만 다시 켭니다 |
+| (예비) API·DB (Render) | https://fixar-api-pg9a.onrender.com | 일시 중지. 되돌릴 때만 다시 켜고 `netlify/config.js`를 되돌립니다(`render.yaml`) |
 
-- 화면이 부르는 API 주소는 `netlify/config.js`에 있습니다.
-- AWS 서버의 환경변수는 `/etc/fixar/fixar.env`에 있습니다(아래 Render 표와 같은 변수).
-- Render 빌드는 `pip install -r requirements-render.txt && python -m database.seed`,
-  상태 확인은 `/api/health`입니다.
+- 화면이 부르는 API 주소는 `netlify/config.js`, 허용하는 API 주소는 `netlify/_headers`의
+  CSP `connect-src`에 있습니다.
+- HTTPS는 EC2의 Caddy가 Let's Encrypt 인증서를 자동으로 받고 갱신합니다. 상태 확인은 `/api/health`입니다.
 
-### Render 환경변수
+### 서버 환경변수
 
-키 값은 Render 대시보드(fixar-api > Environment)에만 넣습니다. 코드, `.env.example`,
-제출용 ZIP에는 넣지 않습니다. 목록은 `render.yaml`과 같습니다.
+키 값은 EC2의 `/etc/fixar/fixar.env`(root:fixar, 640)에만 넣습니다. 코드, `.env.example`,
+제출용 ZIP에는 넣지 않습니다. 고치려면 EC2 브라우저 터미널(EC2 Instance Connect)에서
+`sudo nano /etc/fixar/fixar.env` 후 `sudo systemctl restart fixar-api`를 실행합니다.
 
 | 변수 | 용도 |
 |---|---|
-| `LLM_MODE`, `OCR_MODE`, `RAG_MODE` | 실행 모드 (`live` / `claude` / `api`) |
-| `OLLAMA_API_KEY` | LLM 거래 문맥 분석 (Ollama Cloud) |
+| `LLM_MODE`, `OCR_MODE`, `EMBED_MODE`, `RAG_MODE` | 처리 순서. `auto`(API → 로컬 Ollama → Mock). 서버에는 로컬 Ollama가 없어 API가 실패하면 Mock(법령은 PDF)으로 대체 |
+| `OLLAMA_API_KEY` | 거래 문맥 분석 (Ollama Cloud) |
 | `CLAUDE_OCR_API_KEY`, `CLAUDE_OCR_BASE_URL`, `CLAUDE_OCR_AUTH_HEADER` | OCR (Claude) |
 | `CLOUDFLARE_EMBED_ACCOUNT_ID`, `CLOUDFLARE_EMBED_API_TOKEN` | 임베딩 (Cloudflare) |
 | `LAW_API_KEY` | 법령 원문 (국가법령정보 API) |
 | `BOK_ECOS_API_KEY` | ④ 미화 환산 (한국은행 ECOS) |
-| `DATABASE_URL` | PostgreSQL (Blueprint가 자동 연결) |
-| `FRONTEND_ORIGINS` | CORS 허용 주소 (Netlify 주소) |
-| `ADMIN_PASSWORD`, `ADMIN_TOKEN_SECRET` | 관리자 수정 화면 로그인 |
-| `PII_ENCRYPTION_KEY` | 개인정보 DB 암호화 키(자동 생성). 잃으면 암호화된 개인정보를 되살릴 수 없습니다 |
+| `DATABASE_URL` | RDS PostgreSQL (`sslmode=require`) |
+| `FRONTEND_ORIGINS` | CORS 허용 주소 (Netlify 주소, 여러 개면 쉼표로 구분) |
+| `ADMIN_PASSWORD`, `ADMIN_TOKEN_SECRET` | 관리자 수정 화면 로그인 (`ADMIN_TOKEN_SECRET`은 자동 생성) |
+| `PII_ENCRYPTION_KEY` | 개인정보 DB 암호화 키(자동 생성). 잃으면 암호화된 개인정보를 되살릴 수 없어 따로 보관합니다 |
 | `ENABLE_API_DOCS` | (선택) `true`면 `/docs` API 문서를 켭니다. 배포판에서는 넣지 않습니다 |
-| `PYTHON_VERSION` | 빌드용 Python (3.11.11) |
-
-값을 바꾸고 저장하면 Render가 다시 배포합니다.
 
 ### OCR 키 전환 (GMS → Anthropic)
 
@@ -667,57 +698,50 @@ tests/                      # pytest
 
 1. [Claude Console](https://platform.claude.com)에서 API 키를 발급하고 크레딧을
    충전합니다. Claude 구독(Pro/Max)과 API는 결제가 따로입니다.
-2. Render에서 `CLAUDE_OCR_API_KEY`를 새 키(`sk-ant-...`)로 바꾸고
-   `CLAUDE_OCR_BASE_URL`을 지웁니다. `CLAUDE_OCR_AUTH_HEADER`는 `x-api-key` 그대로 둡니다.
-3. 재배포가 끝나면 신청서 하나로 OCR이 되는지 확인합니다.
+2. EC2의 `/etc/fixar/fixar.env`에서 `CLAUDE_OCR_API_KEY`를 새 키(`sk-ant-...`)로 바꾸고
+   `CLAUDE_OCR_BASE_URL`을 비웁니다. `CLAUDE_OCR_AUTH_HEADER`는 `x-api-key` 그대로 둡니다.
+3. `sudo systemctl restart fixar-api` 후 신청서 하나로 ② "인식:"이 `claude-opus-4-8 (Claude)`인지 확인합니다.
 
 ### 외부 서비스 한도와 확인 방법
 
 | 서비스 | 확인 위치 | 한도·주의 |
 |---|---|---|
-| Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘어도 과금 없이 그날 호출만 거절되고 해시 임베딩으로 폴백(검색 정확도 저하) |
-| Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용 |
-| Netlify | app.netlify.com > 팀 > Usage | 무료 플랜은 월 300크레딧. 운영 배포 1회에 15크레딧, 전송량 1GB에 20크레딧(하나체 폰트 때문에 첫 방문 1명당 약 40MB) |
-| Render 웹 서비스 | Render 대시보드 | 무료 플랜은 15분 동안 요청이 없으면 잠들고, 첫 요청 때 깨어나느라 1분 안팎 걸림. 배포는 크레딧이 아니라 월 빌드 500분에서 차감(Workspace Settings > Billing) |
-| Render PostgreSQL | Render 대시보드 > fixar-db | 무료 DB는 만든 날부터 30일 뒤 만료되고, 14일 안에 유료로 올리지 않으면 데이터와 함께 삭제됨. 발표·심사 기간이 만료일 안에 드는지 확인 |
-| 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2.4절). 등록 IP가 어긋나면 법령 검색 실패 |
+| AWS | 결제 및 비용 관리 > 크레딧·청구서·예산 | 크레딧 $100(2027-10-01까지). EC2·탄력적 IP·RDS·저장 공간 합계 월 약 $35. 예산 $50 알림 |
+| Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘으면 그날 호출만 거절되고 해시 임베딩으로 대체(검색 정확도 저하) |
+| Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용. 실패하면 Mock으로 대체되고 ②에 빨간 경고 |
+| Netlify | app.netlify.com > 팀 > Usage | Personal 플랜 월 1,000크레딧. 운영 배포 1회에 15크레딧, 전송량 1GB에 20크레딧(하나체 폰트 때문에 첫 방문 1명당 약 40MB) |
+| 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2.4절). 등록 IP가 어긋나면 PDF 원문으로 대체 |
 
-- Cloudflare 사용량은 대부분 서버가 깨어난 뒤 법령 원문을 다시 색인할 때 나옵니다.
-  무료 서버는 디스크가 유지되지 않아 재시작마다 `data/law_api_cache/`,
-  `data/chroma/`를 새로 만듭니다.
-- 발표 전에는 사이트를 한 번 열어 서버를 미리 깨워 두세요.
+- Cloudflare 사용량은 대부분 법령 원문을 처음 색인할 때 나옵니다. EC2는 디스크가 유지되므로
+  `data/law_api_cache/`, `data/chroma/`를 재시작마다 새로 만들지 않습니다.
 
-### DB 새로 만들기 (만료 대비, 제출 전 초기화)
+### DB 새로 만들기 (제출 전 초기화)
 
-무료 DB가 만료되기 전이나, 테스트 중에 쌓인 거래 기록을 비우고 싶을 때 DB를 새로 만듭니다.
-사유코드·고객·SWIFT 마스터는 배포할 때 `python -m database.seed`가 CSV에서 다시 채우고,
-지정목적코드는 서버가 켜질 때 채웁니다. ⑦ 처리 로그의 거래 기록, 거래로 쌓인 연간 누계,
-관리자 화면에서 고친 마스터 데이터는 사라집니다.
+테스트 중에 쌓인 거래 기록을 비우고 싶을 때 RDS를 새로 만듭니다. 사유코드·고객·SWIFT 마스터는
+`update.sh`의 `python -m database.seed`가 CSV에서 다시 채우고, 지정목적코드는 서버가 켜질 때
+채웁니다. ⑦ 처리 로그의 거래 기록, 거래로 쌓인 연간 누계, 관리자 화면에서 고친 마스터 데이터는
+사라집니다. 순서는 [`deploy/aws/README.md`](deploy/aws/README.md)의 "비용 관리와 정리"를 따릅니다.
 
-1. Render 대시보드에서 기존 PostgreSQL `fixar-db`를 삭제합니다(Settings > Delete).
-2. Blueprints > 이 저장소의 Blueprint > Manual Sync를 누릅니다. `render.yaml`의 `fixar-db`가
-   새로 만들어지고 `fixar-api`의 `DATABASE_URL`에 연결됩니다.
-3. `fixar-api`를 다시 배포합니다(Manual Deploy).
+1. RDS에서 `fixar-db`를 삭제하고 같은 설정으로 다시 만듭니다(초기 데이터베이스 이름 `fixar`).
+2. `/etc/fixar/fixar.env`의 `DATABASE_URL` 엔드포인트를 새 값으로 바꿉니다.
+3. `bash /opt/fixar/app/deploy/aws/update.sh`를 실행합니다.
 4. 배포 사이트의 ⑧ 고객 데이터·⑨ 사유코드에 100건씩 보이고 ⑦ 처리 로그가 비어 있는지 확인합니다.
-
-2에서 DB가 생기지 않으면 PostgreSQL을 직접 만들고(웹 서비스와 같은 리전), `fixar-api` >
-Environment의 `DATABASE_URL`을 새 DB의 Internal Database URL로 바꾼 뒤 다시 배포합니다.
 
 ### 배포 후 확인
 
-1. Render 로그에서 법령 동기화 결과를 확인합니다.
+1. EC2에서 `sudo journalctl -u fixar-api -n 100`으로 법령 동기화 결과를 확인합니다.
    ```
    국가법령정보 API 동기화: 외국환거래법 조문=37 별표/서식=0
    국가법령정보 API 동기화: 외국환거래법 시행령 조문=66 별표/서식=5
    국가법령정보 API 동기화: 외국환거래규정 조문=208 별표/서식=52
    ```
-2. 사이드바 모드 표시가 LLM `gpt-oss:120b-cloud (Ollama)`, OCR `claude-opus-4-8
-   (Claude)`, RAG `@cf/baai/bge-m3 (Cloudflare) + ChromaDB (API)`, 환율 `한국은행 ECOS
-   매매기준율`인지 봅니다. RAG가 해시 임베딩으로 나오면 Cloudflare 키와 사용량을
-   확인합니다.
-3. 실제 신청서 한 장으로 ①~⑥을 끝까지 진행합니다. 해외부동산이면 ④ 필요서류에
-   부동산취득신고(수리)서와 서식 첨부서류(부동산매매계약서 등)가 나오는지, USD가
-   아닌 신청서라면 무증빙을 골라 환산 결과가 나오는지 봅니다.
+2. 사이드바 "실행 환경 (AI 모델)"이 LLM `gpt-oss:120b-cloud (Ollama Cloud) · 대체: Mock 규칙 기반`,
+   OCR `claude-opus-4-8 (Claude) · 대체: Mock 예시`, RAG `@cf/baai/bge-m3 (Cloudflare) + ChromaDB ·
+   국가법령정보 API`, 환율 `한국은행 ECOS 매매기준율`인지 봅니다. 첫 순위가 Mock이나 해시
+   임베딩이면 해당 키를 확인합니다.
+3. 실제 신청서 한 장으로 ①~⑥을 끝까지 진행합니다. ② "인식:"과 ③ "분석:"이 1순위 모델인지,
+   해외부동산이면 ④ 필요서류에 부동산취득신고(수리)서와 서식 첨부서류(부동산매매계약서 등)가
+   나오는지, USD가 아닌 신청서라면 무증빙을 골라 환산 결과가 나오는지 봅니다.
 4. 새 화면이 안 보이면 `Ctrl+Shift+R`로 강력 새로고침합니다. `netlify/_headers`가
    js/css를 `no-cache`로 두어 보통은 바로 반영됩니다.
 
@@ -725,10 +749,11 @@ Environment의 `DATABASE_URL`을 새 DB의 Internal Database URL로 바꾼 뒤 �
 
 | 증상 | 확인할 것 |
 |---|---|
-| ④ 법령·필요서류 검색이 계속 실패 | 국가법령정보 API IP 화이트리스트, `LAW_API_KEY` |
-| 필요서류에 서식 첨부서류가 안 붙음 | Render 로그의 `별표/서식=` 숫자, "서식 파일을 읽지 못했습니다" 경고 |
-| RAG 표시가 해시 임베딩 | Cloudflare 토큰·Account ID, 오늘 사용량 |
-| OCR 오류 | `CLAUDE_OCR_*` 값, GMS 토큰 잔량 또는 Anthropic 크레딧 |
+| ② "Mock(예시) 결과" 빨간 경고 | Claude OCR 실패. `CLAUDE_OCR_*` 값, GMS 토큰 잔량 또는 Anthropic 크레딧, `journalctl`의 "OCR … 실패" 로그 |
+| ③ "Mock 결과" 경고 | Ollama Cloud 실패. `OLLAMA_API_KEY`, `journalctl`의 "거래 문맥 분석 … 실패" 로그 |
+| 실행 환경의 RAG가 "PDF 원문"·"샘플 규정" | 국가법령정보 API IP 화이트리스트, `LAW_API_KEY`. API로 다시 색인은 한 시간 뒤 자동 시도 |
+| 필요서류에 서식 첨부서류가 안 붙음 | 법령을 API로 색인했는지, 로그의 `별표/서식=` 숫자, "서식 파일을 읽지 못했습니다" 경고 |
+| 실행 환경의 RAG가 해시 임베딩 | Cloudflare 토큰·Account ID, 오늘 사용량 |
 | ④ "미화 자동 환산 실패" | `BOK_ECOS_API_KEY`, 화면에 나온 ECOS 오류 코드 |
-| 화면은 뜨는데 모든 요청 실패 | `FRONTEND_ORIGINS`가 Netlify 주소와 같은지, Render 서버가 깨어났는지. Render 주소를 바꿨다면 `netlify/config.js`와 `netlify/_headers`의 CSP `connect-src`도 같이 바꿨는지 |
-| Render 빌드 실패 | Render 빌드 로그. DB가 만료됐으면 `DATABASE_URL` 연결 실패로 시딩 단계에서 멈춤 |
+| 화면은 뜨는데 모든 요청 실패 | `FRONTEND_ORIGINS`가 Netlify 주소와 같은지, `sudo systemctl status fixar-api`. API 주소를 바꿨다면 `netlify/config.js`와 `netlify/_headers`의 CSP `connect-src`도 같이 바꿨는지 |
+| `update.sh` 실패 | 출력의 `[중단]` 메시지, `sudo journalctl -u fixar-api -n 100` |
