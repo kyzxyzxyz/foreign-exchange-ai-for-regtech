@@ -58,6 +58,28 @@ class OllamaLLMService(LLMService):
         self._client = client or build_ollama_client(settings)
         self._model = model or settings.ollama_model
 
+    def chat_json(self, system: str, user: str) -> dict:
+        """JSON 객체 하나로 답하게 해서 dict로 돌려준다(필요서류 적용 판단 등)."""
+
+        try:
+            response = self._client.chat(
+                model=self._model,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                format="json",
+                options={"temperature": 0},
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise LLMServiceError(f"AI 호출 실패: {exc}") from exc
+        content = response["message"]["content"]
+        try:
+            parsed = json.loads(content)
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.error("AI 응답 파싱 실패: %s (응답 %d자)", exc, len(content or ""))
+            raise LLMServiceError(f"AI 응답을 해석하지 못했습니다: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMServiceError("AI 응답이 JSON 객체가 아닙니다.")
+        return parsed
+
     def analyze_transaction(self, data: TransactionAnalysisInput) -> TransactionAnalysis:
         try:
             response = self._client.chat(

@@ -49,6 +49,7 @@ from services.llm import get_llm_service
 from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
+from services.reason_code.applicability import judge_required_documents
 from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service
 from services.system_lookup.processed import ProcessedRemittances, processed_by_identification
@@ -358,7 +359,9 @@ def regulations(payload:RegulationPayload):
     # 필요서류는 반드시 위에서 검색한 matches를 근거로 추출해야 한다 - matches를
     # 안 넘기면 build_required_documents_result가 법령 원문을 아예 못 보고
     # 항상 빈 결과만 반환한다(사유코드 CSV 예시로 대체하지 않는 설계이므로).
-    return {"matches":matches,"required_documents":build_required_documents_result(rc,matches),"embedding_backend":retriever.embedding_backend}
+    # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다(services/reason_code/applicability.py).
+    required=judge_required_documents(build_required_documents_result(rc,matches),reason_code=rc,regulation_matches=matches,analysis=analysis)
+    return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend}
 
 @app.post("/api/payment-procedure")
 def procedure(payload:ProcedurePayload):
