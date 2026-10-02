@@ -29,6 +29,12 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _compact(text: str) -> str:
+    """키워드 일치 비교용: 공백을 모두 지운다."""
+
+    return re.sub(r"\s+", "", text)
+
+
 def _index_text(rc: ReasonCodeORM) -> str:
     return f"{rc.name} {rc.description} {' '.join(rc.keywords)}"
 
@@ -158,6 +164,8 @@ class ReasonCodeMapper:
         codes = result["ids"][0]
         distances = result["distances"][0]
 
+        # "해외 법인 설립"과 키워드 "법인설립"처럼 띄어쓰기만 다른 경우도 일치로 본다.
+        compact_query = _compact(query_text)
         candidates: list[ReasonCodeCandidate] = []
         with get_session() as session:
             for code, distance in zip(codes, distances):
@@ -170,7 +178,7 @@ class ReasonCodeMapper:
                     continue
                 # cosine space 이므로 distance = 1 - cosine_similarity
                 score = max(0.0, min(1.0, 1.0 - distance))
-                matched_keywords = [kw for kw in rc.keywords if kw in query_text]
+                matched_keywords = [kw for kw in rc.keywords if _compact(kw) and _compact(kw) in compact_query]
                 candidates.append(
                     ReasonCodeCandidate(
                         reason_code=_to_schema(rc),
