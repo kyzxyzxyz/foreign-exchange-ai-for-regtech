@@ -55,6 +55,7 @@ from services.system_lookup.processed import ProcessedRemittances, processed_by_
 from services.ocr import get_ocr_service
 from services.ocr.base import OCRError, OCRExtractionResult
 from utils.kst import format_kst
+from utils.masking import mask_account_number, mask_identification_no
 from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -408,23 +409,19 @@ def complete(transaction_id:int,payload:CompletePayload|None=None):
         tx.status=TransactionStatus.COMPLETED;tx.cumulative_usd=payload.cumulative_added_usd;tx.small_amount_exception=payload.small_amount_exception
     return {"ok":True}
 
-def _mask(value:str|None,keep:int=4):
-    if not value:return "-"
-    return value[:keep]+"*"*max(0,len(value)-keep)
-
 # 인증 없이 열리는 처리 로그에서는 고객 데이터 화면(/api/customers)과 같이
 # 식별번호·계좌번호를 가린다. 원문은 관리자 API(/api/admin/logs)에서만 보인다.
-_MASKED_CORRECTION_FIELDS={"식별번호","출금 계좌번호"}
+_MASKED_CORRECTION_FIELDS={"식별번호":mask_identification_no,"출금 계좌번호":mask_account_number}
 
-def _masked_correction(value:dict)->dict:
-    ocr,confirmed=_mask(value.get("ocr")),_mask(value.get("confirmed"))
+def _masked_correction(value:dict,mask)->dict:
+    ocr,confirmed=mask(value.get("ocr")),mask(value.get("confirmed"))
     # 가린 부분만 달라 두 값이 같아 보이면 수정 내역이 사라져 보이지 않게 표시한다.
     if ocr==confirmed:confirmed+=" (가려진 자리 수정)"
     return {"ocr":ocr,"confirmed":confirmed}
 
 def _public_corrections(corrections:dict|None):
     if not corrections:return corrections
-    return {k:(_masked_correction(v) if k in _MASKED_CORRECTION_FIELDS and isinstance(v,dict) else v) for k,v in corrections.items()}
+    return {k:(_masked_correction(v,_MASKED_CORRECTION_FIELDS[k]) if k in _MASKED_CORRECTION_FIELDS and isinstance(v,dict) else v) for k,v in corrections.items()}
 
 @app.get("/api/logs")
 def logs(q:str=""):
@@ -446,7 +443,7 @@ def customers(q:str="",customer_type:str=""):
         if term:rows=[r for r in rows if any(term in (v or "").lower() for v in (r.name_ko,r.name_eng,r.identification_no))]
         # 누계는 고객 마스터 값에 당행에서 올해 처리 완료한 무증빙 송금을 더해 보여준다(② 조회와 같은 기준).
         processed=processed_by_identification();zero=ProcessedRemittances()
-        return [{"id":r.id,"identification_no":_mask(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":_mask(r.account_number,keep=4),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd+processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"processed_cumulative_usd":str(processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
+        return [{"id":r.id,"identification_no":mask_identification_no(r.identification_no),"name_ko":r.name_ko,"name_eng":r.name_eng,"account_number":mask_account_number(r.account_number),"customer_type":_display(r.customer_type),"residence_status":_display(r.residence_status),"credit_rating":r.credit_rating,"annual_remittance_limit_usd":str(r.annual_remittance_limit_usd),"annual_accumulated_usd":str(r.annual_accumulated_usd+processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"processed_cumulative_usd":str(processed.get((r.identification_no or "").strip(),zero).cumulative_usd),"designated_bank_status":r.designated_bank_status,"designated_purpose":r.designated_purpose,"is_delinquent_borrower":r.is_delinquent_borrower} for r in rows]
 
 @app.get("/api/reason-codes")
 def reason_codes(q:str=""):
