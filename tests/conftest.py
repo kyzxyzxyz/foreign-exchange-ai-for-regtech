@@ -7,6 +7,13 @@
 from __future__ import annotations
 
 import contextlib
+import os
+
+# 테스트는 외부 API·로컬 Ollama 없이 항상 같은 결과가 나오도록 Mock(3순위)으로 고정한다.
+# 개발 PC의 .env에 실제 키나 auto 모드가 있어도 환경변수가 .env보다 우선한다.
+# 대체 순서(API → 로컬 → Mock) 자체는 test_fallback.py가 설정을 바꿔 가며 확인한다.
+for _mode in ("LLM_MODE", "OCR_MODE", "EMBED_MODE", "RAG_MODE"):
+    os.environ[_mode] = "mock"
 
 import pytest
 from sqlalchemy import create_engine
@@ -24,13 +31,16 @@ def _seeded_database():
 
 @pytest.fixture(autouse=True)
 def _fresh_embedding_probe():
-    """테스트마다 설정을 바꿔 끼우므로 기억해 둔 임베딩 연결 확인 결과를 비운다."""
+    """테스트마다 설정을 바꿔 끼우므로 기억해 둔 임베딩·로컬 Ollama 연결 확인 결과를 비운다."""
 
+    from services import local_ollama
     from services.embedding_client import reset_backend_cache
 
     reset_backend_cache()
+    local_ollama.reset_cache()
     yield
     reset_backend_cache()
+    local_ollama.reset_cache()
 
 
 def make_isolated_get_session(tmp_path):

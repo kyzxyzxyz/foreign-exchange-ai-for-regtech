@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import streamlit as st
 
-from config.settings import get_settings
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.customer import CustomerProfile
@@ -96,11 +95,8 @@ def render() -> None:
 
         st.divider()
 
-        settings = get_settings()
-        llm_label = f"Ollama({settings.ollama_model})" if settings.llm_mode == "live" else "Mock 규칙 기반"
-
         if st.button("분석 시작", type="primary"):
-            with st.spinner(f"{llm_label}으로 거래 목적을 분석하는 중입니다..."):
+            with st.spinner("AI가 거래 목적을 분석하는 중입니다..."):
                 _run_analysis()
 
         analysis = st.session_state.analysis
@@ -108,7 +104,9 @@ def render() -> None:
             st.info("AI 분석을 실행하면 거래 유형과 사유코드 후보를 확인할 수 있습니다.")
             return
 
-        st.markdown(f"##### 🤖 {llm_label} 분석 결과")
+        st.markdown(f"##### 🤖 {analysis.engine or 'AI'} 분석 결과")
+        if analysis.fallback_notice:
+            st.warning(analysis.fallback_notice.removeprefix("⚠️ "), icon="⚠️")
         a1, a2, a3, a4 = st.columns(4)
         a1.metric("거래 유형", analysis.transaction_category)
         a2.metric("거래 행위", analysis.transaction_action)
@@ -119,9 +117,9 @@ def render() -> None:
         st.caption("※ 이 분석 결과는 참고 정보이며 법률적 최종 판단이 아닙니다.")
 
         st.markdown("##### 📋 추천 사유코드 (은행원 확인 필요)")
-        if settings.llm_mode == "live" and st.session_state.get("reason_code_embedding_backend") == "hash":
+        if st.session_state.get("reason_code_embedding_backend") == "hash":
             st.caption(
-                "⚠️ 임베딩 서버(Ollama·Cloudflare)에 연결하지 못해 경량 해시 임베딩으로 "
+                "⚠️ 임베딩(Cloudflare·로컬 Ollama)을 쓸 수 없어 경량 해시 임베딩(Mock)으로 "
                 "검색했습니다 - 이 검색 결과의 정확도는 낮을 수 있습니다."
             )
         candidates = st.session_state.reason_code_candidates

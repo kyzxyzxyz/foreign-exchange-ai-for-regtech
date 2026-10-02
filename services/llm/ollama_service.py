@@ -1,4 +1,4 @@
-"""Ollama 기반 실제 LLM 거래 문맥 분석 구현 (섹션 10~11)."""
+"""Ollama 기반 실제 LLM 거래 문맥 분석 구현 (섹션 10~11). 1순위 Cloud, 2순위 로컬에서 함께 쓴다."""
 
 from __future__ import annotations
 
@@ -48,10 +48,15 @@ def _build_user_prompt(data: TransactionAnalysisInput) -> str:
 
 
 class OllamaLLMService(LLMService):
-    def __init__(self) -> None:
+    """Ollama Cloud(1순위) 또는 로컬 Ollama(2순위)의 LLM으로 분석한다.
+
+    인자를 주지 않으면 Ollama Cloud 설정(``OLLAMA_*``)을 쓴다.
+    """
+
+    def __init__(self, client=None, model: str | None = None) -> None:
         settings = get_settings()
-        self._client = build_ollama_client(settings)
-        self._model = settings.ollama_model
+        self._client = client or build_ollama_client(settings)
+        self._model = model or settings.ollama_model
 
     def analyze_transaction(self, data: TransactionAnalysisInput) -> TransactionAnalysis:
         try:
