@@ -63,6 +63,9 @@ class RequiredDocumentItem(BaseModel):
     source_article: str | None = None
     source_law_name: str | None = None
     form_reference: str | None = None
+    attachment_of: str | None = Field(
+        default=None, description="공식 서식의 첨부서류면 그 서식으로 내는 신고서 이름(신고서의 필요 여부를 따른다)"
+    )
     applicability: Literal["required", "conditional", "not_applicable"] | None = Field(
         default=None, description="AI 적용 판단 결과(판단하지 못했으면 None)"
     )
