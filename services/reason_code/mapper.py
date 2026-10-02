@@ -229,6 +229,7 @@ class _ExtractedDocument:
     source_article: str | None = None
     source_law_name: str | None = None
     attachment_of: str | None = None
+    item_type: str = "document"
 
 
 @dataclass(frozen=True)
@@ -500,6 +501,91 @@ def _is_conditional_document(name: str) -> bool:
     )
 
 
+# "○○하고자 하는 경우에는 △△에게 신고(보고)하여야 한다" - 서식 이름 없이 신고 의무만 정한 문장.
+_REPORT_DUTY_RE = re.compile(
+    r"(?P<clause>[^.。]{2,220}?)(?:하고자\s*하는|하려는)\s*경우(?P<mid>[^.。]{0,140}?)에는\s*"
+    r"(?P<to>[^.。]{2,60}?)에게\s*(?P<verb>신고|보고)\s*하\s*여\s*야\s*한\s*다"
+)
+_DUTY_CLAUSE_START_RE = re.compile(r"(?:[①-⑳]|다만\s*,?|제외하고|불구하고|\.)\s*")
+_DUTY_ACTOR_RE = re.compile(r"^(?P<actor>[^\s]{1,30}?)(?:이|가)\s+(?P<action>.+)$")
+_INSTITUTION_ACTOR_RE = re.compile(r"외국환은행|외국환업무취급기관|청산은행|위탁기관|수탁기관|한국은행|금융기관(?!이\s*아닌)")
+
+
+def _extract_report_duties(text: str, max_items: int = 3) -> list[str]:
+    """서식 이름 없이 신고·보고 의무만 정한 문장에서 "무엇을, 누구에게" 신고하는지 그대로 뽑는다.
+
+    예: "비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다"
+        → "해외지사 설치 신고 (지정거래외국환은행의 장에게)"
+    원문의 행위와 기관 이름만 쓰고 서식 이름을 지어내지 않는다. 은행·기관 자신의 의무는 뺀다.
+    """
+
+    flat = re.sub(r"\s+", " ", _normalize_text(text))
+    duties: list[str] = []
+    for match in _REPORT_DUTY_RE.finditer(flat):
+        clause = match.group("clause")
+        starts = list(_DUTY_CLAUSE_START_RE.finditer(clause))
+        if starts:
+            clause = clause[starts[-1].end():]
+        clause = re.sub(r"\([^)]*\)", "", clause).strip(" ,")
+        actor_match = _DUTY_ACTOR_RE.match(clause)
+        if not actor_match:
+            continue
+        actor, action = actor_match.group("actor"), actor_match.group("action")
+        if _INSTITUTION_ACTOR_RE.search(actor) and not actor.startswith("비금융기관"):
+            continue
+        action = re.sub(r"^.*?(?:규정|조)에\s*(?:의하여|따라)\s*", "", action)
+        action = re.sub(r"(?<=[가-힣])[을를](?=\s|$)", "", action)
+        action = re.sub(r"\s+", " ", action).strip(" ,")
+        recipient = re.sub(r"\s+", " ", match.group("to")).strip(" ,")
+        recipient = re.sub(r"^.*?(?:정한\s*바에|규정에)\s*(?:따라|의하여)\s*", "", recipient)
+        recipient = re.sub(r"^제\d+항의\s*", "", recipient)
+        if not action or len(action) > 40 or len(recipient) > 40:
+            continue
+        name = f"{action} {match.group('verb')} ({recipient}에게)"
+        if name not in duties:
+            duties.append(name)
+        if len(duties) >= max_items:
+            break
+    return duties
+
+
+def _generic_evidence_document(matches: list[RegulationMatch] | None) -> _ExtractedDocument | None:
+    for match in matches or []:
+        if match.source_role not in {"regulation_article", "sample"}:
+            continue
+        for name in _extract_descriptive_documents(_normalize_text(match.content)):
+            if _GENERIC_PAYMENT_EVIDENCE_RE.fullmatch(name):
+                return _ExtractedDocument(name=name, source_article=match.article, source_law_name=match.law_name)
+    return None
+
+
+def _report_duty_extraction(
+    match: RegulationMatch, text: str, reason_code: ReasonCode | None
+) -> _Extraction | None:
+    duties = _extract_report_duties(text)
+    if not duties:
+        return None
+    if reason_code is not None:
+        query_scope = infer_query_scope(
+            regulation_tags=reason_code.regulation_tags,
+            query_text=" ".join([reason_code.name, reason_code.description, *(reason_code.keywords or [])]),
+            focus_terms=[reason_code.name, *(reason_code.keywords or [])],
+        )
+        if not assess_scope(query_scope, classify_article_scope(text=text)).accepted:
+            return None
+    return _Extraction(
+        documents=[
+            _ExtractedDocument(
+                name=name, source_article=match.article, source_law_name=match.law_name, item_type="report_duty"
+            )
+            for name in duties
+        ],
+        article=match.article,
+        status="PARTIAL",
+        evidence_level="REPORT_DUTY",
+    )
+
+
 def _link_form_attachments(
     documents: list[_ExtractedDocument], attachment_reference: dict[str, str]
 ) -> list[_ExtractedDocument]:
@@ -575,6 +661,10 @@ def _extract_from_matches(
         scope, ambiguous = _find_party_submission_scope(text)
         saw_ambiguous = saw_ambiguous or ambiguous
         if not scope:
+            # 제출서류 문장은 없지만 "…에게 신고하여야 한다"만 정한 조문은 신고 의무를 항목으로 남긴다.
+            duty = _report_duty_extraction(match, text, reason_code)
+            if duty is not None:
+                candidates.append((2, -rank, duty))
             continue
 
         if reason_code is not None:
@@ -699,6 +789,11 @@ def build_required_documents_result(
     """
 
     extraction = _extract_from_matches(regulation_matches, reason_code=reason_code)
+    if extraction.evidence_level == "REPORT_DUTY":
+        # 신고 의무와 함께 지급 자체의 증빙(제4-2조제1항)도 필요하다. 검색된 제4-2조 원문에 있을 때만 붙인다.
+        generic = _generic_evidence_document(regulation_matches)
+        if generic is not None:
+            extraction = replace(extraction, documents=[*extraction.documents, generic])
     if extraction.documents:
         article_note = f" ({extraction.article})" if extraction.article else ""
         status_note = (
@@ -708,6 +803,10 @@ def build_required_documents_result(
                 "법령에서 해당 거래에 특화된 서류 설명을 확인했습니다."
                 if extraction.evidence_level == "SPECIFIC_DESCRIPTION"
                 else (
+                "법령이 서식 이름 없이 신고·보고 의무만 정하고 있어, 무엇을 누구에게 신고하는지를 원문대로 표시했습니다. "
+                "신고 방법과 신고서 양식은 지정거래외국환은행에 확인하세요."
+                if extraction.evidence_level == "REPORT_DUTY"
+                else
                 "법령에는 거래별 서류명이 아닌 공통 증빙 범위만 명시되어 있습니다. "
                 "구체 서류명을 임의 생성하지 않았으므로 거래 증빙의 종류를 원문과 함께 확인해야 합니다."
                 if extraction.evidence_level == "GENERIC"
@@ -725,6 +824,7 @@ def build_required_documents_result(
                     source_law_name=item.source_law_name,
                     form_reference=item.form_reference,
                     attachment_of=item.attachment_of,
+                    item_type=item.item_type,
                 )
                 # '(요구 시)' 조건부 서류는 선택 사항이라 필수 서류 뒤로 보낸다(sorted는 안정 정렬).
                 for item in sorted(extraction.documents, key=lambda doc: doc.is_conditional)
