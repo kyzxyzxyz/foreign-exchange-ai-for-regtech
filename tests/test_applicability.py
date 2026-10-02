@@ -350,3 +350,16 @@ def test_full_article_text_is_used_when_the_search_result_is_cut(judge):
 
     assert "주거용 주택을 취득하는 경우" in captured["user"]
     assert "근거: 제9-39조" in judged.items[0].applicability_note
+
+
+def test_generic_evidence_is_never_made_conditional(judge):
+    """무증빙 처리(제4-3조) 여부는 지급절차 판정이 정하므로, 일반 증빙서류를 조건부로 낮추지 않는다."""
+
+    result = build_required_documents_result(_TRIP, [_ARTICLE_4_2])
+    judge({"documents": [{"id": 0, "applicability": "conditional", "article": "제4-2조",
+                          "quote": "지급등을 하고자 하는 자는 외국환은행의 장에게", "reason": "제4-3조 한도 내면 무증빙"}]})
+
+    judged = _judge(result)
+
+    assert [(item.applicability, item.is_conditional) for item in judged.items] == [("required", False)]
+
