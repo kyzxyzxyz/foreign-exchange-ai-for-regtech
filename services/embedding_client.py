@@ -1,25 +1,21 @@
 """공용 Embedding 클라이언트.
 
-사유코드 검색(``services/reason_code/mapper.py``)과 RAG 임베딩
-(``rag/embedder.py``)이 동일한 임베딩 백엔드를 공유하도록 분리한
-모듈이다. ``LLM_MODE=live``일 때 다음 순서로 시도하고, 모두 실패하면
-경량 해시 기반 임베딩으로 자동 폴백하여 Mock 모드에서도 Vector Search
-파이프라인 자체는 동작하도록 한다.
+사유코드 검색(``services/reason_code/mapper.py``)과 RAG 임베딩(``rag/embedder.py``)이
+같은 백엔드를 쓴다. ``EMBED_MODE``(기본 auto)에 따라 아래 순서로 연결을 확인해 첫 번째로
+되는 것을 쓴다(``services/fallback.py``와 같은 규칙).
 
-    1. 로컬 Ollama(``OLLAMA_EMBED_*``) - 로컬 개발 환경 기본값(``bge-m3``)
-    2. Cloudflare Workers AI(``CLOUDFLARE_EMBED_*``) - 로컬 Ollama가 없는
-       배포 환경에서 로컬과 완전히 동일한 모델(``@cf/baai/bge-m3``)을 그대로
-       쓰기 위한 클라우드 백엔드(하루 10,000 뉴런 무료).
-    3. 경량 해시 임베딩 - 위 둘 다 실패(또는 미설정)하면 최후 폴백.
+    1. Cloudflare Workers AI(``@cf/baai/bge-m3``) - 키(``CLOUDFLARE_EMBED_*``)가 있을 때
+    2. 로컬 Ollama(``LOCAL_EMBED_MODEL``, 기본 ``bge-m3``) - 설치돼 있고 모델을 받았을 때
+    3. 경량 해시 임베딩(Mock) - 최후 수단. 검색 정확도가 낮다.
 
-주의: 세 백엔드는 벡터 차원/의미 체계가 다르므로, 같은 이름의 Vector DB
-컬렉션을 공유하지 않도록 백엔드별로 컬렉션 이름을 구분한다
-(``backend_name`` 참고).
+1·2는 같은 bge-m3 모델이라 벡터 공간이 같다. 그래서 Cloudflare 호출이 실패하면 같은
+색인을 그대로 쓰면서 로컬 Ollama로 다시 시도한다. 해시 임베딩은 벡터 차원과 의미 체계가
+달라, 같은 이름의 Vector DB 컬렉션을 공유하지 않도록 백엔드별로 컬렉션 이름을 나눈다
+(``backend_name``).
 
-배포 API는 요청마다 ``EmbeddingClient``를 새로 만든다. 그때마다 연결 확인
-호출을 보내면 응답이 느려지고 Cloudflare 무료 한도도 쓰므로, 어느 백엔드에
-연결됐는지는 ``_PROBE_TTL_SECONDS`` 동안 기억해 둔다. 실제 임베딩 호출이
-실패하면 기억한 값을 지워 다음 생성 때 다시 확인한다.
+배포 API는 요청마다 ``EmbeddingClient``를 새로 만든다. 그때마다 연결 확인 호출을 보내면
+응답이 느려지고 Cloudflare 무료 한도도 쓰므로, 어느 백엔드에 연결됐는지는
+``_PROBE_TTL_SECONDS`` 동안 기억해 둔다. 실제 호출이 실패하면 기억한 값을 지운다.
 """
 
 from __future__ import annotations
@@ -36,7 +32,7 @@ from services.cloudflare_embed_client import (
     CloudflareEmbedError,
     embed_texts as cloudflare_embed_texts,
 )
-from services.ollama_client import build_ollama_client
+from services import local_ollama
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -58,12 +54,18 @@ def reset_backend_cache() -> None:
 
 def _probe_key(settings) -> tuple:
     return (
-        settings.llm_mode,
-        settings.ollama_embed_base_url or settings.ollama_base_url,
-        settings.ollama_embed_model,
+        settings.embed_mode,
+        settings.local_ollama_base_url,
+        settings.local_embed_model,
         settings.cloudflare_embed_account_id,
         settings.cloudflare_embed_model,
     )
+
+
+def _has_cloudflare(settings) -> bool:
+    return bool(settings.cloudflare_embed_account_id and settings.cloudflare_embed_api_token)
+
+
 _TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣]+")
 
 
@@ -93,108 +95,94 @@ class EmbeddingClient:
     def __init__(self) -> None:
         settings = get_settings()
         self._settings = settings
-        self._client = None
-        self.backend_name = "hash"
-
-        if settings.llm_mode != "live":
-            return
-
-        client = build_ollama_client(
-            settings,
-            host=settings.ollama_embed_base_url,
-            api_key=settings.ollama_embed_api_key,
-        )
+        self._local_client = None
         self._probe_key = _probe_key(settings)
         with _probe_lock:
             cached = _probe_cache.get(self._probe_key)
         if cached is not None and time.monotonic() - cached[1] < _PROBE_TTL_SECONDS:
             self.backend_name = cached[0]
-            if self.backend_name == "ollama":
-                self._client = client
-            return
-
-        self.backend_name = self._probe(client)
-        with _probe_lock:
-            _probe_cache[self._probe_key] = (self.backend_name, time.monotonic())
+        else:
+            self.backend_name = self._probe()
+            with _probe_lock:
+                _probe_cache[self._probe_key] = (self.backend_name, time.monotonic())
 
     def _forget_probe(self) -> None:
-        key = getattr(self, "_probe_key", None)
-        if key is not None:
-            with _probe_lock:
-                _probe_cache.pop(key, None)
+        with _probe_lock:
+            _probe_cache.pop(self._probe_key, None)
 
-    def _probe(self, client) -> str:
-        """Ollama -> Cloudflare 순서로 연결을 확인하고 성공한 backend_name을 반환한다."""
+    def _wants(self, tier: str) -> bool:
+        return self._settings.embed_mode in ("auto", tier)
+
+    def _local(self):
+        if self._local_client is None:
+            self._local_client = local_ollama.client()
+        return self._local_client
+
+    def _cloudflare_embed(self, texts: list[str]) -> list[list[float]]:
+        s = self._settings
+        return cloudflare_embed_texts(
+            texts,
+            account_id=s.cloudflare_embed_account_id or "",
+            api_token=s.cloudflare_embed_api_token or "",
+            model=s.cloudflare_embed_model,
+            base_url=s.cloudflare_embed_base_url,
+            timeout=s.cloudflare_embed_timeout,
+        )
+
+    def _local_embed(self, texts: list[str]) -> list[list[float]]:
+        model = self._settings.local_embed_model
+        return [self._local().embeddings(model=model, prompt=t)["embedding"] for t in texts]
+
+    def _local_available(self) -> bool:
+        return self._wants("local") and local_ollama.has_model(self._settings.local_embed_model)
+
+    def _probe(self) -> str:
+        """Cloudflare → 로컬 Ollama 순서로 연결을 확인하고 성공한 backend_name을 반환한다.
+
+        컬렉션 이름(backend_name)이 색인 도중 바뀌어 벡터 차원이 섞이지 않도록 만들 때 한 번 정한다.
+        """
 
         settings = self._settings
-        try:
-            # 초기화 시점에 한 번 연결을 확인하여, 컬렉션 이름(backend_name)이
-            # 인덱싱 도중 바뀌어 벡터 차원이 섞이는 상황을 방지한다.
-            client.embeddings(model=settings.ollama_embed_model, prompt="ping")
-            self._client = client
-            return "ollama"
-        except Exception:
-            logger.warning(
-                "Ollama 임베딩 연결 확인에 실패하여 Cloudflare Workers AI 임베딩을 시도합니다.",
-                exc_info=True,
-            )
-
-        if settings.cloudflare_embed_account_id and settings.cloudflare_embed_api_token:
+        if self._wants("api"):
+            if _has_cloudflare(settings):
+                try:
+                    self._cloudflare_embed(["ping"])
+                    return "cloudflare"
+                except CloudflareEmbedError:
+                    logger.warning("Cloudflare 임베딩 연결 확인에 실패해 로컬 Ollama 임베딩을 시도합니다.", exc_info=True)
+            else:
+                logger.info("Cloudflare 임베딩 키가 없어 로컬 Ollama 임베딩을 시도합니다.")
+        if self._local_available():
             try:
-                cloudflare_embed_texts(
-                    ["ping"],
-                    account_id=settings.cloudflare_embed_account_id,
-                    api_token=settings.cloudflare_embed_api_token,
-                    model=settings.cloudflare_embed_model,
-                    base_url=settings.cloudflare_embed_base_url,
-                    timeout=settings.cloudflare_embed_timeout,
-                )
-                return "cloudflare"
-            except CloudflareEmbedError:
-                logger.warning(
-                    "Cloudflare Workers AI 임베딩 연결 확인에 실패하여 경량 해시 임베딩으로 대체합니다.",
-                    exc_info=True,
-                )
-        else:
-            logger.warning(
-                "Cloudflare Workers AI 자격증명이 없어 경량 해시 임베딩으로 대체합니다."
-            )
+                self._local_embed(["ping"])
+                return "ollama"
+            except Exception:
+                logger.warning("로컬 Ollama 임베딩 연결 확인에 실패했습니다.", exc_info=True)
+        if self._wants("mock"):
+            logger.warning("API·로컬 Ollama 임베딩을 쓸 수 없어 경량 해시 임베딩(Mock)으로 대체합니다.")
         return "hash"
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        if self.backend_name == "ollama" and self._client is not None:
-            try:
-                return [
-                    self._client.embeddings(model=self._settings.ollama_embed_model, prompt=t)[
-                        "embedding"
-                    ]
-                    for t in texts
-                ]
-            except Exception:
-                logger.warning(
-                    "Ollama 임베딩 호출에 실패하여 경량 해시 임베딩으로 대체합니다.",
-                    exc_info=True,
-                )
-                self._client = None
-                self.backend_name = "hash"
-                self._forget_probe()
-
+        texts = list(texts)
         if self.backend_name == "cloudflare":
             try:
-                return cloudflare_embed_texts(
-                    list(texts),
-                    account_id=self._settings.cloudflare_embed_account_id or "",
-                    api_token=self._settings.cloudflare_embed_api_token or "",
-                    model=self._settings.cloudflare_embed_model,
-                    base_url=self._settings.cloudflare_embed_base_url,
-                    timeout=self._settings.cloudflare_embed_timeout,
-                )
+                return self._cloudflare_embed(texts)
             except CloudflareEmbedError:
-                logger.warning(
-                    "Cloudflare Workers AI 임베딩 호출에 실패하여 경량 해시 임베딩으로 대체합니다.",
-                    exc_info=True,
-                )
-                self.backend_name = "hash"
+                logger.warning("Cloudflare 임베딩 호출에 실패해 같은 bge-m3인 로컬 Ollama로 다시 시도합니다.", exc_info=True)
                 self._forget_probe()
+                if self._local_available():
+                    try:
+                        return self._local_embed(texts)
+                    except Exception:
+                        logger.warning("로컬 Ollama 임베딩 호출도 실패했습니다.", exc_info=True)
+                self.backend_name = "hash"
+
+        if self.backend_name == "ollama":
+            try:
+                return self._local_embed(texts)
+            except Exception:
+                logger.warning("로컬 Ollama 임베딩 호출에 실패해 경량 해시 임베딩으로 대체합니다.", exc_info=True)
+                self._forget_probe()
+                self.backend_name = "hash"
 
         return [_hash_embed(t) for t in texts]

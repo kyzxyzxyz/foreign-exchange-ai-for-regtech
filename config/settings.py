@@ -13,6 +13,12 @@ from typing import Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+ModeName = Literal["auto", "api", "local", "mock"]
+
+# 예전 모드 값 → 새 모드. live·claude는 1순위 API를 쓰던 설정이라 auto(API 우선, 실패 시 대체)로,
+# vision·pdf는 로컬 Vision·PDF 원문을 쓰던 설정이라 local로 읽는다.
+_LEGACY_MODES = {"live": "auto", "claude": "auto", "vision": "local", "pdf": "local"}
+
 # 프로젝트 루트 (이 파일 기준 상위 디렉토리)
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -31,45 +37,50 @@ class Settings(BaseSettings):
     )
 
     # ---- 실행 모드 ----
-    llm_mode: Literal["mock", "live"] = "mock"
-    ocr_mode: Literal["mock", "vision", "claude"] = "mock"
-    rag_mode: Literal["mock", "pdf", "api"] = "mock"
+    # 기능마다 1순위 API → 2순위 로컬 Ollama → 3순위 Mock(최후 수단) 순서로 쓴다.
+    #   auto: 키가 없거나 로컬 Ollama가 없으면 건너뛰고, 호출이 실패하면 그 요청만 다음 순위로 다시 시도
+    #   api / local / mock: 그 순위만 쓴다(테스트·비교용)
+    #   LLM   api: Ollama Cloud      local: 로컬 Ollama LLM     mock: 키워드 규칙표
+    #   OCR   api: Claude Vision     local: 로컬 Ollama Vision  mock: 파일명 예시 결과
+    #   EMBED api: Cloudflare bge-m3 local: 로컬 Ollama bge-m3  mock: 해시 임베딩
+    #   RAG   api: 국가법령정보 API   local: data/regulations PDF mock: 샘플 규정 텍스트
+    llm_mode: ModeName = "auto"
+    ocr_mode: ModeName = "auto"
+    embed_mode: ModeName = "auto"
+    rag_mode: ModeName = "auto"
 
-    # ---- Ollama (LLM 분석 전용) ----
-    # 로컬 Ollama(http://localhost:11434, 인증 불필요) 또는
-    # Ollama Cloud(https://ollama.com, OLLAMA_API_KEY 필요) 둘 다 지원한다.
-    # 기본값은 Ollama Cloud의 gpt-oss:120b-cloud다 - 실측 비교 결과
-    # llama3.1(8B, 로컬)보다 종합 지능/코딩/한국어 이해 전부 확실히 앞서서
-    # (섹션 41.21 참고) LLM_MODE=live일 때의 기본 모델로 채택했다. 다만
-    # Ollama Cloud 계정/API Key가 필요하다 - 키가 없으면 아래 OLLAMA_MODEL을
-    # `llama3.1`로, OLLAMA_BASE_URL을 `http://localhost:11434`로 바꾸고
-    # `ollama pull llama3.1`로 로컬에서 무료로 쓸 수 있다.
+    @field_validator("llm_mode", "ocr_mode", "embed_mode", "rag_mode", mode="before")
+    @classmethod
+    def _legacy_mode(cls, value: object) -> object:
+        # 예전 값(live/claude/vision/pdf)으로 만든 .env·서버 환경변수도 그대로 읽는다.
+        if isinstance(value, str):
+            normalized = value.strip().lower() or "auto"
+            return _LEGACY_MODES.get(normalized, normalized)
+        return value
+
+    # ---- Ollama Cloud (LLM 1순위) ----
+    # gpt-oss:120b-cloud는 로컬 llama3.1(8B)보다 한국어 이해와 종합 성능이 확실히 앞서
+    # 1순위로 쓴다(섹션 41.21). OLLAMA_API_KEY가 있어야 한다.
     ollama_base_url: str = "https://ollama.com"
     ollama_model: str = "gpt-oss:120b-cloud"
-    # Vision OCR 콜드 스타트(모델이 메모리에서 내려간 뒤 첫 호출)가 이미지
-    # 인코딩만으로 약 50초, 전체는 70~90초까지 걸릴 수 있어(섹션 41.20) 60초
-    # 미만이면 타임아웃이 실제로 발생한다. 120초로 여유를 둔다.
     ollama_timeout: int = 120
-    # Ollama Cloud 등 인증이 필요한 엔드포인트용 API Key. 설정되면 LLM 분석
-    # 호출에 "Authorization: Bearer <key>" 헤더로 자동 첨부된다. 로컬
-    # Ollama는 비워두면 된다.
     ollama_api_key: str | None = None
 
-    # ---- Ollama Vision (OCR_MODE=vision 전용) ----
-    # LLM과 별도의 엔드포인트를 쓸 수 있다(비워두면 위 ollama_base_url/
-    # ollama_api_key를 그대로 씀). Ollama Cloud는 qwen2.5vl 같은 Vision
-    # 모델을 제공하지 않으므로, 위 LLM 기본값이 Cloud로 바뀐 것과 별개로
-    # Vision은 항상 로컬 Ollama를 쓰는 것으로 분리했다(.env.example 참고).
-    ollama_vision_model: str = "qwen2.5vl"
-    ollama_vision_base_url: str | None = None
-    ollama_vision_api_key: str | None = None
-    # Ollama가 명시적으로 지정하지 않으면 모델/서버 기본값(흔히 4096)을 쓰는데,
-    # 이미지 인코딩 토큰만으로도 이를 쉽게 초과해 "exceed_context_size_error"가
-    # 난다(신청서 이미지 + 프롬프트 기준 약 4400 토큰 필요). 여유를 두고
-    # 8192로 키운다. 필요하면 .env에서 조정한다.
-    ollama_vision_num_ctx: int = 8192
+    # ---- 로컬 Ollama (2순위: LLM·Vision OCR·임베딩) ----
+    # 이 PC에 설치한 Ollama(인증 없음). setup 스크립트가 아래 모델을 받는다.
+    # 설치되지 않았거나 모델이 없으면 자동으로 건너뛴다.
+    local_ollama_base_url: str = "http://localhost:11434"
+    # 한국어가 llama3.1보다 나아 qwen2.5(7B)를 쓴다.
+    local_llm_model: str = "qwen2.5"
+    local_vision_model: str = "qwen2.5vl"
+    local_embed_model: str = "bge-m3"
+    # Vision 첫 호출(모델을 메모리에 올리는 시간 포함)이 70~90초까지 걸릴 수 있어 넉넉히 둔다(섹션 41.20).
+    local_ollama_timeout: int = 180
+    # 이미지 인코딩 토큰이 모델 기본 컨텍스트(흔히 4096)를 넘겨
+    # "exceed_context_size_error"가 나지 않도록 늘린다(신청서 한 장에 약 4400 토큰).
+    local_vision_num_ctx: int = 8192
 
-    # ---- Claude Vision (OCR_MODE=claude 전용) ----
+    # ---- Claude Vision (OCR 1순위) ----
     # Anthropic Messages API로 이미지를 보내 구조화된 JSON을 추출한다. 키와
     # 접속 주소를 모두 환경변수로만 받으므로, 테스트 기간에는 SSAFY GMS 같은
     # 프록시 키로 쓰다가 제출 시에는 코드 수정 없이 본인의 Anthropic API 키로
@@ -94,26 +105,10 @@ class Settings(BaseSettings):
             return value.strip().lower() or "x-api-key"
         return value
 
-    # ---- Ollama Embedding (사유코드/RAG 검색) ----
-    # LLM과 별도의 엔드포인트를 쓸 수 있다 - 예: LLM은 Ollama Cloud의 대형
-    # 모델, 임베딩은 로컬 Ollama의 경량 모델(bge-m3) 조합. 비워두면
-    # 위의 ollama_base_url/ollama_api_key를 그대로 사용한다. Vision과
-    # 마찬가지로 Ollama Cloud는 임베딩 모델을 제공하지 않으므로 로컬로
-    # 분리한다. 다국어(한국어 포함) 검색 품질이 좋아 bge-m3를 기본값으로
-    # 쓴다(.env.example/README 권장값과 일치 - OLLAMA_EMBED_MODEL을 명시
-    # 안 하는 배포 환경에서도 이 기본값이 그대로 적용된다).
-    ollama_embed_model: str = "bge-m3"
-    ollama_embed_base_url: str | None = None
-    ollama_embed_api_key: str | None = None
-
-    # ---- Cloudflare Workers AI Embedding (LLM_MODE=live인데 로컬 Ollama가 없는
-    # 배포 환경에서 "진짜 bge-m3"를 쓰기 위한 폴백) ----
-    # 로컬 Ollama(위 OLLAMA_EMBED_*)에 연결하지 못하면(배포 환경 등) 이 클라우드
-    # 임베딩을 시도한다. Cloudflare Workers AI가 로컬과 완전히 동일한 모델
-    # (``@cf/baai/bge-m3``)을 그대로 호스팅하므로, 배포 환경에서도 로컬과 동일한 벡터
-    # 공간을 쓸 수 있다. 하루 10,000 뉴런까지 무료(가입에 신용카드 불필요) -
-    # https://dash.cloudflare.com/profile/api-tokens 에서 "Workers AI" 권한이
-    # 있는 API Token을, 대시보드 우측 사이드바에서 Account ID를 확인한다.
+    # ---- Cloudflare Workers AI 임베딩 (임베딩 1순위) ----
+    # 로컬 Ollama와 같은 bge-m3 모델(``@cf/baai/bge-m3``)이라 벡터 공간이 같다. 하루
+    # 10,000 뉴런까지 무료. https://dash.cloudflare.com/profile/api-tokens 에서
+    # "Workers AI" 권한 토큰을, 대시보드 사이드바에서 Account ID를 확인한다.
     cloudflare_embed_account_id: str | None = None
     cloudflare_embed_api_token: str | None = None
     cloudflare_embed_model: str = "@cf/baai/bge-m3"

@@ -1,35 +1,15 @@
-"""Ollama Vision 모델 기반 실제 OCR 구현.
+"""로컬 Ollama Vision 모델 기반 OCR (OCR 2순위).
 
-별도의 상용 OCR API 대신, LLM과 동일하게 Ollama의 이미지 인식 모델
-(``OLLAMA_VISION_MODEL``)을 사용하여 외화송금신청서 이미지/PDF를 구조화된
-JSON으로 추출한다.
+Claude Vision(1순위)을 쓸 수 없을 때 이 PC의 Ollama Vision 모델(``LOCAL_VISION_MODEL``,
+기본 ``qwen2.5vl``)로 신청서 이미지/PDF를 읽는다.
 
-권장 모델: ``qwen2.5vl``. 실제 한글 손글씨 서식(빈칸에 직접 작성한 예시)으로
-``llava``와 비교 검증한 결과, ``llava``는 이미지를 제대로 읽지 못하고 위
-프롬프트의 필드 설명 문구를 그대로 베껴 쓰는 문제가 있었다(예:
-``name_ko`` 값이 실제 이름이 아니라 "고객 한글명" 그대로). ``qwen2.5vl``은
-같은 이미지에서 이름/주민번호/계좌번호/SWIFT까지 거의 전부 정확히
-추출했고, PaddleOCR(``OCR_MODE=paddle``, 같은 이미지 기준 수 분 소요)보다
-훨씬 빠르다(10~30초 내외). 자세한 비교 결과는 프롬프트 파일 섹션 41.17
-참고.
+``qwen2.5vl``은 실제 한글 손글씨 서식에서 이름·주민번호·계좌번호·SWIFT까지 거의
+정확히 읽었고, ``llava``는 프롬프트의 필드 설명을 그대로 베끼는 문제가 있어 고르지
+않았다(섹션 41.17). 첫 호출은 모델을 메모리에 올리느라 1분 넘게 걸릴 수 있다.
 
-로컬 Ollama(또는 Ollama가 설치된 서버)가 반드시 필요해 Streamlit
-Cloud/Render처럼 별도 GPU/Ollama 프로세스를 띄울 수 없는 배포 환경에서는
-동작하지 않는다 - 그런 환경에서는 ``OCR_MODE=claude``(API 키만 필요한
-``services/ocr/claude_ocr.py``)를 대신 쓴다.
-
-프롬프트/JSON 파싱/스키마 정규화 로직은 ``claude_ocr.py``와 공유하며
-``services/ocr/_common.py``에 있다(중복 구현 방지).
-
-제약:
-    - 이미지 파일(JPG/PNG) 또는 PDF를 지원한다. PDF는 ``pypdfium2``로 첫
-      페이지만 이미지로 변환한 뒤 Vision 모델에 넘긴다(poppler 등 시스템
-      패키지 불필요 - PDFium 바이너리를 함께 배포함). 여러 페이지가 있으면
-      1페이지 외 내용은 인식에 반영되지 않으므로 경고를 덧붙인다(외화송금
-      신청서는 1페이지에 필요한 정보가 모두 있고 2페이지는 무관한 내용이라
-      - 섹션 9 참고 - 실사용에는 문제가 없다).
-    - Vision 모델의 인식 결과는 참고용이며, 은행원이 원본과 반드시 대조
-      해야 한다(섹션 3의 OCR 처리 원칙과 동일).
+PDF는 ``pypdfium2``로 첫 페이지만 이미지로 바꿔 넘긴다. 프롬프트·JSON 파싱·스키마
+정규화는 ``claude_ocr.py``와 함께 ``services/ocr/_common.py``를 쓴다. 인식 결과는
+참고용이며 은행원이 원본과 대조해야 한다.
 """
 
 from __future__ import annotations
@@ -47,31 +27,27 @@ from services.ocr._common import (
     rasterize_first_page as _rasterize_first_page,
 )
 from services.ocr.base import OCRExtractionResult, OCRError, OCRService
-from services.ollama_client import build_ollama_client
+from services import local_ollama
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
 class VisionOCRService(OCRService):
-    """Ollama Vision 모델을 이용한 실제 OCR 구현."""
+    """로컬 Ollama Vision 모델을 이용한 OCR."""
 
     def __init__(self) -> None:
         settings = get_settings()
-        self._client = build_ollama_client(
-            settings,
-            host=settings.ollama_vision_base_url,
-            api_key=settings.ollama_vision_api_key,
-        )
-        self._model = settings.ollama_vision_model
-        self._num_ctx = settings.ollama_vision_num_ctx
+        self._client = local_ollama.client()
+        self._model = settings.local_vision_model
+        self._num_ctx = settings.local_vision_num_ctx
 
     def extract(self, file_path: str | Path) -> OCRExtractionResult:
         path = Path(file_path)
         if path.suffix.lower() not in _SUPPORTED_SUFFIXES:
             raise OCRError(
                 f"Vision OCR은 이미지 파일(JPG/PNG) 또는 PDF만 지원합니다: {path.suffix}. "
-                "다른 형식이면 Mock 모드를 사용하거나 지원되는 형식으로 변환해 업로드하세요."
+                "지원되는 형식으로 변환해 업로드하세요."
             )
 
         image_path = path
@@ -103,7 +79,7 @@ class VisionOCRService(OCRService):
                 )
             except Exception as exc:  # noqa: BLE001 - Ollama 클라이언트 예외를 통일된 오류로 변환
                 logger.exception("Vision OCR 호출 실패")
-                raise OCRError(f"Ollama Vision 모델 호출에 실패했습니다: {exc}") from exc
+                raise OCRError(f"로컬 Ollama Vision 모델 호출에 실패했습니다: {exc}") from exc
         finally:
             if temp_image_path is not None:
                 temp_image_path.unlink(missing_ok=True)

@@ -7,20 +7,16 @@
       1. 가상환경(fixar/) 생성 (없으면)
       2. requirements.txt 설치 (Python 패키지: Streamlit 등)
       3. .env 생성 (없으면 .env.example 복사)
-      4. 로컬 Ollama 설치 확인 - 없으면 설치 여부를 물어보고, 동의 시 공식
-         설치 스크립트 실행 (Ollama는 Python 패키지가 아니라 시스템
-         프로그램이라 requirements.txt로는 설치할 수 없다)
-      5. 임베딩 모델(.env의 OLLAMA_EMBED_MODEL, 기본 bge-m3) pull
-         - .env에서 LLM_MODE=live면 OLLAMA_MODEL도, OCR_MODE=vision이면
-           OLLAMA_VISION_MODEL도 같이 pull한다(기본값 mock/mock이면
-           건너뜀 - 무거운 모델을 불필요하게 받지 않기 위함).
-      6. DB 초기화 + Mock 데이터(사유코드 100건/SWIFT 마스터) 시딩
+      4. 로컬 대체(Ollama) - API가 안 될 때 이 PC에서 대신 처리하는 2순위.
+         설치할지 한 번 물어보고, 동의하면 Ollama와 모델 3개(qwen2.5, qwen2.5vl,
+         bge-m3, 약 12GB)를 받는다. 이미 설치돼 있으면 없는 모델만 물어본다.
+      5. DB 초기화 + 마스터 데이터(사유코드 100건/SWIFT/등록 고객) 시딩
 
 .PARAMETER SkipOllama
-    Ollama 설치/모델 pull 단계를 건너뛴다 (Python 쪽만 셋업).
+    로컬 대체(Ollama) 단계를 묻지 않고 건너뛴다.
 
 .PARAMETER Yes
-    확인 프롬프트 없이 진행한다 (Ollama 설치 여부도 자동으로 "예"로 처리).
+    묻지 않고 모두 "예"로 진행한다(Ollama·모델 설치 포함).
 
 .EXAMPLE
     .\setup.ps1
@@ -86,81 +82,95 @@ if (-not (Test-Path $envPath)) {
 }
 
 # ---------------------------------------------------------------------------
-# 4. 로컬 Ollama 설치 확인 (임베딩용 - 사유코드/RAG 검색)
+# 4. 로컬 대체(Ollama) - API가 안 될 때 이 PC에서 대신 처리하는 2순위
+#    (1순위 API -> 2순위 로컬 Ollama -> 3순위 Mock). 설치하지 않아도 앱은 동작한다.
 # ---------------------------------------------------------------------------
+function Get-EnvValue($key, $default) {
+    if (Test-Path $envPath) {
+        $line = Select-String -Path $envPath -Pattern "^$key=" -ErrorAction SilentlyContinue
+        if ($line) {
+            $value = ($line.Line -split '=', 2)[1].Trim()
+            if ($value) { return $value }
+        }
+    }
+    return $default
+}
+
+function Update-PathFromRegistry {
+    # 설치 직후에는 현재 창의 PATH에 ollama가 아직 없을 수 있어 다시 읽는다.
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+}
+
+function Start-OllamaServer {
+    try {
+        Invoke-RestMethod -Uri "http://localhost:11434/api/version" -TimeoutSec 3 | Out-Null
+    } catch {
+        Write-Host "로컬 Ollama 서버가 응답하지 않아 백그라운드로 띄웁니다 (ollama serve)..."
+        Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
+        Start-Sleep -Seconds 3
+    }
+}
+
+function Get-MissingModels($models) {
+    $installed = (ollama list 2>$null) -join "`n"
+    return @($models | Where-Object { $installed -notmatch "(?m)^$([regex]::Escape($_))(:|\s)" })
+}
+
+function Install-Models($models) {
+    foreach ($model in $models) {
+        Write-Step "로컬 모델 받기: $model"
+        ollama pull $model
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "모델 받기 실패: $model (네트워크/디스크 용량을 확인하세요). 이 기능은 API 또는 Mock으로 처리합니다." -ForegroundColor Yellow
+        }
+    }
+}
+
 if (-not $SkipOllama) {
-    Write-Step "로컬 Ollama 확인 (임베딩 - 사유코드/RAG 검색에 사용)"
+    Write-Step "로컬 대체(Ollama) 확인"
+    $localModels = @(
+        (Get-EnvValue "LOCAL_LLM_MODEL" "qwen2.5"),
+        (Get-EnvValue "LOCAL_VISION_MODEL" "qwen2.5vl"),
+        (Get-EnvValue "LOCAL_EMBED_MODEL" "bge-m3")
+    )
     $ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue
 
     if ($ollamaCmd) {
-        Write-Host "이미 설치되어 있습니다: $($ollamaCmd.Source)"
+        Write-Host "Ollama가 설치되어 있습니다: $($ollamaCmd.Source)"
+        Start-OllamaServer
+        $missing = Get-MissingModels $localModels
+        if ($missing.Count -eq 0) {
+            Write-Host "로컬 모델이 모두 준비되어 있습니다: $($localModels -join ', ')"
+        } elseif (Confirm-Action "없는 로컬 모델 $($missing.Count)개($($missing -join ', '))를 받을까요?") {
+            Install-Models $missing
+        } else {
+            Write-Host "로컬 모델 받기를 건너뜁니다. 없는 모델의 기능은 API가 안 될 때 Mock(최후 수단)으로 처리합니다." -ForegroundColor Yellow
+        }
     } else {
-        Write-Host "Ollama가 설치되어 있지 않습니다."
-        Write-Host "(Ollama는 Python 패키지가 아니라 백그라운드 서비스가 딸린 시스템 프로그램이라,"
-        Write-Host " requirements.txt/pip로는 설치할 수 없어 별도로 공식 설치 스크립트를 실행합니다.)"
-        if (Confirm-Action "지금 Ollama를 설치할까요? (공식 설치 스크립트 실행, 시스템 변경 발생)") {
+        Write-Host "Ollama가 설치되어 있지 않습니다. API가 안 될 때 이 PC에서 대신 처리하려면 필요합니다."
+        Write-Host "(Ollama는 pip 패키지가 아니라 시스템 프로그램이라 공식 설치 프로그램을 따로 실행합니다.)"
+        if (Confirm-Action "로컬 대체(Ollama)를 설치할까요? Ollama와 모델 3개($($localModels -join ', '), 약 12GB)를 받습니다.") {
             Write-Host "Ollama 공식 설치 스크립트를 실행합니다..."
             Invoke-Expression (Invoke-RestMethod -Uri "https://ollama.com/install.ps1")
-            $ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue
+            Update-PathFromRegistry
+            if (Get-Command ollama -ErrorAction SilentlyContinue) {
+                Start-OllamaServer
+                Install-Models $localModels
+            } else {
+                Write-Host "설치 후 ollama 명령을 찾지 못했습니다. PowerShell을 새로 열고 setup.ps1을 다시 실행하세요." -ForegroundColor Yellow
+            }
         } else {
-            Write-Host "Ollama 설치를 건너뜁니다. 임베딩은 자동으로 경량 해시 기반 폴백을 사용합니다 (검색 품질만 낮아짐, 앱은 정상 동작)." -ForegroundColor Yellow
-        }
-    }
-
-    # ---------------------------------------------------------------------------
-    # 5. 임베딩 모델 pull (.env의 OLLAMA_EMBED_MODEL, 기본 bge-m3)
-    # ---------------------------------------------------------------------------
-    if (Get-Command ollama -ErrorAction SilentlyContinue) {
-        $embedModel = "bge-m3"
-        if (Test-Path $envPath) {
-            $line = Select-String -Path $envPath -Pattern '^OLLAMA_EMBED_MODEL=' -ErrorAction SilentlyContinue
-            if ($line) { $embedModel = ($line.Line -split '=', 2)[1].Trim() }
-        }
-        if ($embedModel) {
-            Write-Step "임베딩 모델 pull: $embedModel (이미 받았으면 바로 넘어감)"
-            ollama pull $embedModel
-        }
-
-        # -----------------------------------------------------------------
-        # 5-1. LLM_MODE=live / OCR_MODE=vision이면 해당 모델도 pull
-        #      (기본값 mock/mock이면 무거운 모델을 받지 않고 건너뜀)
-        # -----------------------------------------------------------------
-        function Get-EnvValue($key, $default) {
-            if (Test-Path $envPath) {
-                $line = Select-String -Path $envPath -Pattern "^$key=" -ErrorAction SilentlyContinue
-                if ($line) { return ($line.Line -split '=', 2)[1].Trim() }
-            }
-            return $default
-        }
-        if ((Get-EnvValue "LLM_MODE" "mock") -eq "live") {
-            $llmModel = Get-EnvValue "OLLAMA_MODEL" "gpt-oss:120b-cloud"
-            Write-Step "LLM_MODE=live 감지 - LLM 모델 pull: $llmModel"
-            # -cloud 모델은 매니페스트만 받아 수 초 내로 끝나지만(가중치는
-            # Ollama 서버에서 실행), Ollama Cloud 계정/API Key가 없으면
-            # 인증 오류가 날 수 있다. 그래도 셋업 전체가 중단되지 않도록
-            # 실패는 경고만 남기고 계속 진행한다.
-            ollama pull $llmModel
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "LLM 모델 pull 실패: $llmModel (Ollama Cloud 계정/OLLAMA_API_KEY를 확인하세요. .env를 llama3.1 + 로컬로 바꾸면 무료로 쓸 수 있습니다 - .env.example 주석 참고)" -ForegroundColor Yellow
-            }
-        }
-        if ((Get-EnvValue "OCR_MODE" "mock") -eq "vision") {
-            $visionModel = Get-EnvValue "OLLAMA_VISION_MODEL" "qwen2.5vl"
-            Write-Step "OCR_MODE=vision 감지 - Vision 모델 pull: $visionModel"
-            ollama pull $visionModel
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "Vision 모델 pull 실패: $visionModel (네트워크/디스크 용량을 확인하세요)" -ForegroundColor Yellow
-            }
+            Write-Host "로컬 대체 설치를 건너뜁니다. API가 안 될 때는 Mock(최후 수단)으로 처리합니다. 나중에 setup을 다시 실행하면 다시 물어봅니다." -ForegroundColor Yellow
         }
     }
 } else {
-    Write-Host "`n(-SkipOllama 지정됨 - Ollama 설치/모델 pull 단계 건너뜀)" -ForegroundColor Yellow
+    Write-Host "`n(-SkipOllama 지정됨 - 로컬 대체(Ollama) 단계를 건너뜁니다)" -ForegroundColor Yellow
 }
 
 # ---------------------------------------------------------------------------
-# 6. DB 초기화 + Mock 데이터 시딩
+# 5. DB 초기화 + 마스터 데이터 시딩
 # ---------------------------------------------------------------------------
-Write-Step "DB 초기화 + Mock 데이터 시딩 (사유코드 100건 + SWIFT 마스터)"
+Write-Step "DB 초기화 + 마스터 데이터 시딩 (사유코드 100건 + SWIFT + 등록 고객)"
 & $venvPython -m database.seed
 
 # ---------------------------------------------------------------------------

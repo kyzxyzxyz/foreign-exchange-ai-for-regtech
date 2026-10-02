@@ -1,12 +1,7 @@
-"""Ollama Client 생성 헬퍼.
+"""Ollama Cloud 클라이언트 생성 헬퍼 (LLM 1순위).
 
-로컬 Ollama(``http://localhost:11434``, 인증 불필요)와 Ollama Cloud
-(``https://ollama.com``, API Key 필요) 양쪽을 동일한 코드로 지원하기 위해
-클라이언트 생성 로직을 한 곳에 모은다. LLM 분석/Vision OCR은 기본
-Ollama 접속 정보(``OLLAMA_BASE_URL``/``OLLAMA_API_KEY``)를, 임베딩은 별도
-접속 정보(``OLLAMA_EMBED_BASE_URL``/``OLLAMA_EMBED_API_KEY``)를 쓸 수 있다
-- 예: LLM은 Ollama Cloud의 대형 모델, 임베딩은 로컬 Ollama의 경량 모델처럼
-서로 다른 엔드포인트를 조합하는 구성을 지원하기 위함이다.
+``OLLAMA_BASE_URL``/``OLLAMA_API_KEY``로 Ollama Cloud에 접속한다. 로컬 Ollama(2순위)는
+``services/local_ollama.py``가 따로 만든다.
 """
 
 from __future__ import annotations
