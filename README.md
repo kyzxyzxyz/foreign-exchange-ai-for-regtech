@@ -390,7 +390,7 @@ pytest
 | `test_embedding_client.py` | 임베딩 대체 순서(Cloudflare → 로컬 Ollama → 해시) |
 | `test_cloudflare_embed_client.py` | Cloudflare 임베딩 배치·오류 처리 |
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
-| `test_reason_code.py` | 사유코드 Vector Search, 필요서류 추출 |
+| `test_reason_code.py` | 사유코드 Vector Search, 일치 키워드(띄어쓰기 무시), 필요서류 추출 |
 | `test_law_api.py` | 법령 API 응답 파싱, 별지 서식 HWP 본문·첨부서류 추출 |
 | `test_rag.py` | Chunking, PDF 로더, 조문 검색 |
 | `test_regulation_display.py` | 법령 원문 표시 형식 |
@@ -406,7 +406,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 202건 중 201건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 203건 중 202건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
