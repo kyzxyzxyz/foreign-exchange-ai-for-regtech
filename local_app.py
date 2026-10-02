@@ -30,6 +30,19 @@ for _type, _ext in (("application/javascript", ".js"), ("text/css", ".css"), ("f
 LOCAL_CONFIG_JS = 'window.FIXAR_API_BASE = "";\n'
 
 
+class _NoCacheStaticFiles(StaticFiles):
+    """화면 파일을 쓸 때마다 바뀌었는지 확인하게 한다(배포 사이트의 ``netlify/_headers``와 같음).
+
+    캐시 지시가 없으면 브라우저가 예전 ``app.js``를 확인 없이 계속 써서, ``git pull`` 뒤에도
+    화면이 바뀌지 않는다. 바뀌지 않은 파일은 304로 빠르게 응답한다.
+    """
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def mount_frontend(app: FastAPI, frontend_dir: Path = FRONTEND_DIR) -> FastAPI:
     """API 경로 뒤에 화면 파일을 붙인다. ``/api/...``는 먼저 등록된 API가 받는다."""
 
@@ -41,7 +54,7 @@ def mount_frontend(app: FastAPI, frontend_dir: Path = FRONTEND_DIR) -> FastAPI:
         # 배포용 config.js는 AWS 주소를 가리키므로, 로컬에서는 같은 주소의 API를 쓰게 한다.
         return Response(LOCAL_CONFIG_JS, media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
-    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
+    app.mount("/", _NoCacheStaticFiles(directory=frontend_dir, html=True), name="frontend")
     return app
 
 
