@@ -31,6 +31,14 @@ def test_serves_deployed_frontend_files():
     assert client.get("/css/style.css").headers["content-type"].startswith("text/css")
 
 
+def test_frontend_files_are_revalidated():
+    """git pull 뒤에도 예전 app.js를 쓰지 않도록 화면 파일은 매번 바뀌었는지 확인하게 한다."""
+
+    client = _client()
+    for path in ("/", "/js/app.js", "/css/style.css"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+
+
 def test_config_points_to_same_origin_api():
     client = _client()
     config = client.get("/config.js")
