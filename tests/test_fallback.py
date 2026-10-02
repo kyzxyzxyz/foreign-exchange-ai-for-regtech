@@ -177,11 +177,11 @@ def test_ocr_claude_failure_falls_back_to_local_vision(use, monkeypatch):
 # --- 실행 환경 표시 -------------------------------------------------------------------
 
 
-def test_badges_show_first_usable_tier_and_fallbacks(use):
+def test_badges_show_only_the_tier_in_use(use):
     use(local_models={"qwen2.5", "qwen2.5vl"}, ollama_api_key="key")
     badges = dict(runtime_status.mode_badges())
-    assert badges["LLM"] == "gpt-oss:120b-cloud (Ollama Cloud) · 대체: 로컬 qwen2.5 (Ollama) → Mock 규칙 기반"
-    assert badges["OCR"] == "로컬 qwen2.5vl (Ollama) · 대체: Mock 예시"
+    assert badges["LLM"] == "gpt-oss:120b-cloud (Ollama Cloud)"
+    assert badges["OCR"] == "로컬 qwen2.5vl (Ollama)"
 
 
 def test_badges_mock_only(use):

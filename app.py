@@ -62,7 +62,7 @@ _STEP_RENDERERS = {
 def _mode_badges() -> list[tuple[str, str]]:
     """사이드바 실행 환경 표시(배포 화면 /api/config와 같은 내용).
 
-    기능마다 지금 쓸 수 있는 순위와 대체 순위(API → 로컬 Ollama → Mock)를 보여 준다.
+    기능마다 지금 쓰고 있는 순위(API → 로컬 Ollama → Mock 중 하나)만 보여 준다.
     로컬 Ollama·임베딩 연결을 확인하므로 리런마다 다시 하지 않도록 30초 기억한다.
     """
     return mode_badges()
