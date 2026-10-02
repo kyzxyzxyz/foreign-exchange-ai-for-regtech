@@ -330,8 +330,9 @@ def judge_required_documents(
     for index, item in enumerate(judged_items):
         if index in decisions:
             value, note = decisions[index]
-            # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼지 않는다.
-            if _is_generic(item.name) and value == "not_applicable":
+            # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼거나 조건부로 낮추지 않는다.
+            # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
+            if _is_generic(item.name) and value in {"not_applicable", "conditional", "unverified"}:
                 value, note = "required", None
             by_name[item.name] = (value, note)
 
