@@ -586,7 +586,7 @@ tests/                      # pytest
 | 파일 업로드 | PDF·JPG·PNG만, 20MB 이하, 확장자와 파일 앞부분(매직 바이트)이 일치해야 받습니다. 파일명은 특수문자를 지우고, 배포 API는 OCR이 끝나면(실패해도) 서버에서 지웁니다. 로컬 Streamlit은 ② 원본 미리보기를 위해 `data/uploads/`에 보관합니다. |
 | 관리자 기능 | `ADMIN_PASSWORD`로 로그인하면 HMAC 서명 토큰(1시간 만료)을 발급합니다. 암호·서명은 시간차 공격이 안 되는 방식으로 비교합니다. |
 | 개인정보 저장 | 고객명·식별번호·계좌번호·수취인명·OCR 수정 내역을 DB에 AES-256-GCM으로 암호화해 저장합니다(`database/encryption.py`). 키(`PII_ENCRYPTION_KEY`)는 서버 환경변수에만 두고, 같은 고객 찾기는 HMAC 색인으로 합니다. 로그에는 식별번호 뒤 2자리만 남깁니다. |
-| 개인정보 표시 | 인증 없이 열리는 조회 화면(⑦ 처리 로그의 OCR 수정 내역, ⑧ 고객 데이터)은 식별번호·계좌번호를 마스킹합니다. 원문은 관리자 수정 화면에서만 보입니다. |
+| 개인정보 표시 | ② OCR 결과 확인의 식별번호·계좌번호는 처음에 가려서(`980317-1******`, `123-***-**90`) 보여 주고, 눈 버튼을 눌러야 전체를 보고 고칠 수 있습니다. 인증 없이 열리는 조회 화면(⑦ 처리 로그의 OCR 수정 내역, ⑧ 고객 데이터)도 식별번호·계좌번호를 마스킹합니다. 원문은 관리자 수정 화면에서만 보입니다. |
 | API 문서 | FastAPI 자동 문서(`/docs`, `/redoc`, `/openapi.json`)는 기본으로 끕니다. 로컬에서 볼 때만 `ENABLE_API_DOCS=true`로 켭니다. |
 | 전송 구간 | Netlify·API 서버(AWS, Caddy) 모두 HTTPS이고, Netlify는 HSTS, `X-Frame-Options: DENY`, `nosniff` 헤더를 보냅니다. CORS는 `FRONTEND_ORIGINS`의 Netlify 주소만 허용합니다. |
 | 의존성 | `pip-audit` 점검 결과 chromadb에 알려진 취약점 5건이 있으나, 모두 Chroma를 별도 서버로 띄워 HTTP API를 열 때 해당합니다. 이 프로젝트는 파일에 저장하는 내장 방식(`PersistentClient`)이라 해당하지 않습니다. |
