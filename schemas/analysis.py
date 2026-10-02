@@ -63,6 +63,12 @@ class RequiredDocumentItem(BaseModel):
     source_article: str | None = None
     source_law_name: str | None = None
     form_reference: str | None = None
+    applicability: Literal["required", "conditional", "not_applicable"] | None = Field(
+        default=None, description="AI 적용 판단 결과(판단하지 못했으면 None)"
+    )
+    applicability_note: str | None = Field(
+        default=None, description="조건부면 조건, 해당 없음이면 사유(법령 원문 기준)"
+    )
 
 
 class RequiredDocumentsResult(BaseModel):
@@ -74,3 +80,8 @@ class RequiredDocumentsResult(BaseModel):
     source_note: str | None = Field(
         default=None, description="근거가 된 법령/조문 등 참고 출처 설명"
     )
+    excluded_items: list[RequiredDocumentItem] = Field(
+        default_factory=list, description="원문에서 찾았지만 AI가 이 거래에는 해당하지 않는다고 판단한 서류"
+    )
+    judged_by: str | None = Field(default=None, description="적용 판단에 쓴 모델(판단하지 못했으면 None)")
+    judge_notice: str | None = Field(default=None, description="적용 판단을 못 했거나 대체했을 때 안내")
