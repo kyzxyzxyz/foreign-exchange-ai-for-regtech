@@ -1662,3 +1662,5 @@ PC(1440px)·모바일(390px) 화면을 다시 점검했습니다.
 - Windows가 `.js`를 `text/plain`으로 내보내 모듈 스크립트가 막히는 경우가 있어 형식을 직접 지정합니다.
 - `requirements.txt`에 FastAPI·uvicorn·python-multipart와 테스트용 httpx를 넣었습니다.
 - Streamlit 화면은 그대로 두며, 두 화면은 같은 로컬 DB를 씁니다. 배포 서버(EC2)는 바뀌지 않습니다.
+- `.env.example`을 실행 모드 → API 키 → 저장소 → 고급 설정 순으로 다시 정리하고 `ADMIN_PASSWORD`를
+  추가했습니다(로컬 실행에서도 관리자 수정 화면을 쓸 수 있게). 값은 그대로라 읽히는 설정은 같습니다.
