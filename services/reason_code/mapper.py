@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import chromadb
@@ -228,6 +228,7 @@ class _ExtractedDocument:
     form_reference: str | None = None
     source_article: str | None = None
     source_law_name: str | None = None
+    attachment_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -433,7 +434,15 @@ def _load_form_resolver() -> FormResolver:
 
 def _form_reference_for_name(scope: str, name: str) -> str | None:
     position = scope.find(name)
-    vicinity = scope[max(0, position - 100) : position + len(name) + 30] if position >= 0 else scope
+    if position >= 0:
+        # "별지 제7-2호 서식의 금전의 대차계약신고서[증권발행의 경우에는 별지 제7-5호 …]"처럼 이름 뒤에
+        # 다른 서식이 이어질 수 있어, 이름 바로 앞의 서식 번호를 먼저 본다.
+        before = list(_FORM_REFERENCE_RE.finditer(scope[max(0, position - 100) : position]))
+        if before:
+            return before[-1].group(1)
+        vicinity = scope[position : position + len(name) + 30]
+    else:
+        vicinity = scope
     matches = list(_FORM_REFERENCE_RE.finditer(vicinity))
     return matches[-1].group(1) if matches else None
 
@@ -489,6 +498,29 @@ def _is_conditional_document(name: str) -> bool:
         ("기타" in compact or "추가" in compact)
         and ("필요하다고" in compact or "요구" in compact or "인정하는서류" in compact)
     )
+
+
+def _link_form_attachments(
+    documents: list[_ExtractedDocument], attachment_reference: dict[str, str]
+) -> list[_ExtractedDocument]:
+    """서식 첨부서류에 그 서식으로 내는 신고서 이름을 적어 둔다(첨부서류는 신고서를 따른다)."""
+
+    attachments = set(attachment_reference)
+    linked: list[_ExtractedDocument] = []
+    for document in documents:
+        reference = attachment_reference.get(document.name)
+        if reference is None:
+            linked.append(document)
+            continue
+        parent = next(
+            (
+                other.name for other in documents
+                if other.name not in attachments and other.form_reference == reference
+            ),
+            reference,
+        )
+        linked.append(replace(document, attachment_of=parent, form_reference=reference))
+    return linked
 
 
 def _dedupe_extracted(
@@ -568,6 +600,7 @@ def _extract_from_matches(
         )
 
         form_documents: list[str] = []
+        attachment_reference: dict[str, str] = {}
         has_anchor = bool(re.search(r"다음\s*각\s*호의\s*서류", scope))
         # 조문 자체에 완전한 번호 목록이 있으면 그 목록이 우선이다. 신고서의
         # 뒷부분까지 다시 읽어 사후보고 서식을 초기 신고서류로 섞지 않는다.
@@ -576,6 +609,8 @@ def _extract_from_matches(
                 reference = reference_match.group(1)
                 for form in form_resolver.resolve(reference, law_name=match.law_name):
                     form_documents.extend(form.attachment_documents)
+                    for attachment in form.attachment_documents:
+                        attachment_reference.setdefault(attachment, reference)
         if form_documents:
             documents = _dedupe_extracted(
                 [item.name for item in documents] + form_documents,
@@ -584,6 +619,7 @@ def _extract_from_matches(
                 match.article,
                 match.law_name,
             )
+            documents = _link_form_attachments(documents, attachment_reference)
         if not documents:
             continue
 
@@ -688,6 +724,7 @@ def build_required_documents_result(
                     source_article=item.source_article or extraction.article,
                     source_law_name=item.source_law_name,
                     form_reference=item.form_reference,
+                    attachment_of=item.attachment_of,
                 )
                 # '(요구 시)' 조건부 서류는 선택 사항이라 필수 서류 뒤로 보낸다(sorted는 안정 정렬).
                 for item in sorted(extraction.documents, key=lambda doc: doc.is_conditional)

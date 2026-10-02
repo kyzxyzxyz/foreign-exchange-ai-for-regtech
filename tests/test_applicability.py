@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 import config.settings as config_settings
-from schemas.analysis import RegulationMatch
+from schemas.analysis import RegulationMatch, RequiredDocumentItem, RequiredDocumentsResult
 from schemas.reason_code import ReasonCode
 from services import fallback
 from services.reason_code import applicability
@@ -226,3 +226,96 @@ def test_quoting_only_the_document_name_does_not_justify_loosening(judge):
     assert not kept.is_conditional
     assert "원문에서 확인하지 못해" in kept.applicability_note
 
+
+
+# --- 서식 첨부서류 ------------------------------------------------------------------
+
+_ARTICLE_9_39 = RegulationMatch(
+    law_name="외국환거래규정",
+    article="제9-39조",
+    file_name="외국환거래규정.pdf",
+    content=(
+        "제9-39조(신고절차) ② 거주자가 외국에 있는 부동산 또는 이에 관한 권리를 취득하고자 하는 경우에는 "
+        "별지 제9-12호 서식의 부동산취득신고(수리)서를 지정거래외국환은행의 장에게 제출하여 신고수리를 받아야 한다."
+    ),
+    score=0.8,
+)
+
+
+def _real_estate(name: str) -> tuple[ReasonCode, list[RequiredDocumentItem]]:
+    reason_code = ReasonCode(
+        code="FX-0050", name=name, category="자본거래", description=f"{name} 관련 외환거래",
+        keywords=["해외부동산"], required_documents=["CSV 테스트 서류"], regulation_tags=["REAL_ESTATE"],
+    )
+    form = "별지 제9-12호 서식"
+    items = [
+        RequiredDocumentItem(name="부동산취득신고(수리)서", source_article="제9-39조", form_reference=form),
+        RequiredDocumentItem(name="부동산매매계약서", source_article="제9-39조", form_reference=form,
+                             attachment_of="부동산취득신고(수리)서"),
+        RequiredDocumentItem(name="부동산감정서", source_article="제9-39조", form_reference=form,
+                             attachment_of="부동산취득신고(수리)서"),
+    ]
+    return reason_code, items
+
+
+def _judge_real_estate(name, answer, judge):
+    llm = judge(answer)
+    reason_code, items = _real_estate(name)
+    result = RequiredDocumentsResult(items=items, extraction_status="COMPLETE")
+    judged = applicability.judge_required_documents(
+        result, reason_code=reason_code, regulation_matches=[_ARTICLE_9_39, _ARTICLE_4_2], analysis=None
+    )
+    return judged, llm
+
+
+def test_form_attachments_follow_the_declaration_and_are_not_judged_alone(judge):
+    """서식 첨부서류는 AI가 서식 본문을 보지 못하므로 따로 묻지 않고, 그 서식의 신고서를 따른다."""
+
+    captured = {}
+
+    class _Spy:
+        def chat_json(self, system, user):
+            captured["user"] = user
+            return {"documents": [{"id": 0, "applicability": "required", "article": "제9-39조",
+                                   "quote": "부동산취득신고(수리)서를 지정거래외국환은행의 장에게 제출", "reason": "취득"}]}
+
+    applicability.reset_cache()
+    judge(None)  # 설정만 맞추고 서비스는 아래에서 바꾼다
+    applicability._judge_tiers = lambda: [fallback.Tier("api", "가짜 LLM", lambda: True, lambda: _Spy())]
+    reason_code, items = _real_estate("해외부동산 취득(주택)")
+    judged = applicability.judge_required_documents(
+        RequiredDocumentsResult(items=items, extraction_status="COMPLETE"),
+        reason_code=reason_code, regulation_matches=[_ARTICLE_9_39], analysis=None,
+    )
+
+    assert '"id": 1' not in captured["user"]  # 첨부서류는 후보 번호로 묻지 않는다
+    assert "부동산매매계약서" in captured["user"]  # 신고서의 첨부서류라는 정보는 함께 준다
+    assert [item.name for item in judged.items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
+    assert all(item.applicability == "required" for item in judged.items)
+    assert "서식(별지 제9-12호 서식) 첨부서류" in judged.items[1].applicability_note
+
+
+def test_form_attachments_are_excluded_with_their_declaration(judge):
+    judged, _ = _judge_real_estate(
+        "해외부동산 처분대금 회수",
+        {"documents": [{"id": 0, "applicability": "not_applicable", "article": "제9-39조",
+                        "quote": "부동산 또는 이에 관한 권리를 취득하고자 하는 경우", "reason": "처분대금 회수는 취득이 아님"}]},
+        judge,
+    )
+
+    assert [item.name for item in judged.excluded_items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
+    assert "함께 뺐습니다" in judged.excluded_items[1].applicability_note
+    assert [item.name for item in judged.items] == ["지급등의 사유와 금액을 입증하는 서류"]
+
+
+def test_quote_with_small_differences_is_still_verified(judge):
+    """따옴표·괄호·가운뎃점 표기나 한두 글자 차이는 같은 구절로 본다."""
+
+    judged, _ = _judge_real_estate(
+        "해외부동산 처분대금 회수",
+        {"documents": [{"id": 0, "applicability": "not_applicable", "article": "제9-39조",
+                        "quote": "부동산 또는 이에 관한 권리를 ‘취득’하려는 경우", "reason": "취득이 아님"}]},
+        judge,
+    )
+
+    assert judged.excluded_items and judged.excluded_items[0].name == "부동산취득신고(수리)서"

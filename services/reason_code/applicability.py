@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from collections import OrderedDict
+from difflib import SequenceMatcher
 from typing import Any
 
 from config.settings import get_settings
@@ -93,12 +95,12 @@ def _judge_tiers() -> list[fallback.Tier]:
 
 
 def _article_texts(matches: list[RegulationMatch]) -> dict[str, str]:
-    """조문 번호 → 공백을 뺀 원문(인용 구절 확인용)."""
+    """조문 번호 → 원문(인용 구절 확인용)."""
 
     texts: dict[str, str] = {}
     for match in matches:
         if match.article and match.source_role in {"regulation_article", "sample"}:
-            texts[match.article] = texts.get(match.article, "") + _compact(match.content)
+            texts[match.article] = texts.get(match.article, "") + match.content
     return texts
 
 
@@ -124,6 +126,7 @@ def _build_user_prompt(
     analysis: dict[str, Any] | None,
     items: list[RequiredDocumentItem],
     matches: list[RegulationMatch],
+    attachments: list[RequiredDocumentItem] = (),
 ) -> str:
     analysis = analysis or {}
     transaction = {
@@ -135,10 +138,13 @@ def _build_user_prompt(
         "거래 성격": analysis.get("transaction_nature"),
         "정규화 목적": analysis.get("normalized_purpose"),
     }
-    candidates = [
-        {"id": i, "name": item.name, "source": f"{item.source_law_name or ''} {item.source_article or ''}".strip()}
-        for i, item in enumerate(items)
-    ]
+    candidates = []
+    for i, item in enumerate(items):
+        candidate = {"id": i, "name": item.name, "source": f"{item.source_law_name or ''} {item.source_article or ''}".strip()}
+        attached = [a.name for a in attachments if a.attachment_of == item.name]
+        if attached:
+            candidate["서식 첨부서류(이 서류를 낼 때 함께 냄)"] = attached
+        candidates.append(candidate)
     return (
         "거래 정보:\n" + json.dumps({k: v for k, v in transaction.items() if v}, ensure_ascii=False)
         + "\n\n필요서류 후보:\n" + json.dumps(candidates, ensure_ascii=False)
@@ -152,6 +158,24 @@ def _cache_key(user_prompt: str, model_labels: list[str]) -> str:
 
 def _compact(text: str) -> str:
     return "".join(str(text or "").split())
+
+
+def _letters(text: str) -> str:
+    """한글·영문·숫자만 남긴다(따옴표·괄호·가운뎃점 표기 차이를 무시하고 구절을 비교)."""
+
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", str(text or ""))
+
+
+def _quote_in(quote: str, text: str) -> bool:
+    """인용 구절이 원문에 있는지. 몇 글자 다르게 옮겨도 대부분(80%)이 이어서 같으면 인정한다."""
+
+    q, t = _letters(quote), _letters(text)
+    if len(q) < 6:
+        return False
+    if q in t:
+        return True
+    longest = SequenceMatcher(None, q, t, autojunk=False).find_longest_match(0, len(q), 0, len(t)).size
+    return longest >= max(10, int(len(q) * 0.8))
 
 
 def _quotes_only_the_name(quote: str, name: str) -> bool:
@@ -174,7 +198,7 @@ def _verified_note(row: dict, articles: dict[str, str]) -> tuple[str | None, boo
     if len(_compact(quote)) >= 6:
         claimed = str(row.get("article") or "").strip()
         order = ([claimed] if claimed in articles else []) + [a for a in articles if a != claimed]
-        found = next((a for a in order if _compact(quote) in articles[a]), None)
+        found = next((a for a in order if _quote_in(quote, articles[a])), None)
     if found:
         note = f"{reason} (근거: {found} “{quote}”)" if reason else f"근거: {found} “{quote}”"
         return note, True
@@ -247,7 +271,12 @@ def judge_required_documents(
     if mode == "mock" or not fallback.select_tiers(mode, tiers):
         return result.model_copy(update={"judge_notice": _NOT_JUDGED_NOTICE})
 
-    user_prompt = _build_user_prompt(reason_code, analysis, items, matches)
+    # 서식 첨부서류는 AI가 서식 본문을 보지 못해 따로 판단하지 않고, 그 서식으로 내는 신고서를 따른다.
+    judged_items = [item for item in items if not item.attachment_of]
+    attachments = [item for item in items if item.attachment_of]
+    if not judged_items:
+        return result
+    user_prompt = _build_user_prompt(reason_code, analysis, judged_items, matches, attachments)
     articles = _article_texts(matches)
     key = _cache_key(user_prompt, [t.label for t in fallback.select_tiers(mode, tiers)])
     with _cache_lock:
@@ -261,7 +290,7 @@ def judge_required_documents(
             decisions, attempt = fallback.run(
                 mode,
                 tiers,
-                lambda svc: _parse(svc.chat_json(_SYSTEM_PROMPT, user_prompt), [item.name for item in items], articles),
+                lambda svc: _parse(svc.chat_json(_SYSTEM_PROMPT, user_prompt), [item.name for item in judged_items], articles),
                 what="필요서류 적용 판단",
             )
         except fallback.AllTiersFailed as exc:
@@ -277,20 +306,39 @@ def judge_required_documents(
     else:
         decisions, judged_by = cached
 
+    by_name: dict[str, tuple[str, str | None]] = {}
+    for index, item in enumerate(judged_items):
+        if index in decisions:
+            value, note = decisions[index]
+            # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼지 않는다.
+            if _is_generic(item.name) and value == "not_applicable":
+                value, note = "required", None
+            by_name[item.name] = (value, note)
+
     kept: list[RequiredDocumentItem] = []
     excluded: list[RequiredDocumentItem] = []
-    for index, item in enumerate(items):
-        if index not in decisions:
+    for item in items:
+        if item.attachment_of:
+            parent = by_name.get(item.attachment_of)
+            if parent is None or parent[0] == "unverified":
+                kept.append(item)
+                continue
+            value = parent[0]
+            note = (
+                f"{item.attachment_of}이(가) 이 거래에 해당하지 않아 그 서식의 첨부서류도 함께 뺐습니다."
+                if value == "not_applicable"
+                else f"{item.attachment_of}의 서식({item.form_reference or '별지 서식'}) 첨부서류입니다."
+                + (f" 조건: {parent[1]}" if value == "conditional" and parent[1] else "")
+            )
+        elif item.name not in by_name:
             # AI가 판단하지 않고 빠뜨린 후보는 그대로 둔다(판단 결과 없음).
             kept.append(item)
             continue
-        value, note = decisions[index]
-        if value == "unverified":
-            kept.append(item.model_copy(update={"applicability_note": note}))
-            continue
-        # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼지 않는다.
-        if _is_generic(item.name) and value == "not_applicable":
-            value, note = "required", None
+        else:
+            value, note = by_name[item.name]
+            if value == "unverified":
+                kept.append(item.model_copy(update={"applicability_note": note}))
+                continue
         updated = item.model_copy(
             update={
                 "applicability": value,
