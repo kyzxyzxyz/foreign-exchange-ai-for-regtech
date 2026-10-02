@@ -44,6 +44,16 @@ def test_multiple_candidates_are_distinct():
         assert 0.0 <= c.score <= 1.0
 
 
+def test_keyword_match_ignores_spacing():
+    """일치 키워드: "해외 법인 설립"처럼 띄어 써도 키워드 "법인설립"과 일치로 본다."""
+
+    mapper = ReasonCodeMapper()
+    candidates = mapper.search("해외 법인 설립 해외 법인 설립", top_k=100)  # 순위와 상관없이 전체에서 확인
+
+    fdi = next(c for c in candidates if c.reason_code.code == "FX-0054")
+    assert "법인설립" in fdi.matched_keywords
+
+
 def test_no_match_when_reason_code_table_is_empty(monkeypatch, tmp_path):
     """매칭 결과 없음: 사유코드가 하나도 없으면 검색 결과도 빈 리스트다."""
 
