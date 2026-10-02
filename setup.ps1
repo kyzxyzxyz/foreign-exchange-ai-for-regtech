@@ -166,4 +166,5 @@ Write-Step "DB 초기화 + Mock 데이터 시딩 (사유코드 100건 + SWIFT �
 # ---------------------------------------------------------------------------
 Write-Step "셋업 완료"
 Write-Host "다음 명령으로 앱을 실행하세요:" -ForegroundColor Green
-Write-Host "  .\fixar\Scripts\streamlit.exe run app.py`n"
+Write-Host "  배포 화면과 같은 화면: powershell -ExecutionPolicy Bypass -File .\run_local.ps1  (http://127.0.0.1:8000)"
+Write-Host "  Streamlit 화면:        .\fixar\Scripts\streamlit.exe run app.py  (http://localhost:8501)`n"

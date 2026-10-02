@@ -177,5 +177,6 @@ step "DB 초기화 + Mock 데이터 시딩 (사유코드 100건 + SWIFT 마스�
 # ---------------------------------------------------------------------------
 step "셋업 완료"
 echo -e "${GREEN}다음 명령으로 앱을 실행하세요:${NC}"
-echo "  fixar/bin/streamlit run app.py"
+echo "  배포 화면과 같은 화면: ./run_local.sh  (http://127.0.0.1:8000)"
+echo "  Streamlit 화면:        fixar/bin/streamlit run app.py  (http://localhost:8501)"
 echo ""
