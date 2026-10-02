@@ -19,6 +19,7 @@ from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
 from rag.retriever import RagRetriever, build_required_document_query
 from services.fx_rate import convert_to_usd
 from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
+from services.reason_code.applicability import judge_required_documents
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
@@ -362,14 +363,24 @@ def render() -> None:
                 if st.session_state.required_documents is None:
                     # UI는 그대로 유지하되, 체크박스 데이터는 우선 RAG로 검색된
                     # 관련 법령 원문에서만 추출한다. 예시 정답 목록은 사용하지 않는다.
-                    st.session_state.required_documents = build_required_documents_result(
-                        reason_code,
+                    # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다.
+                    st.session_state.required_documents = judge_required_documents(
+                        build_required_documents_result(
+                            reason_code,
+                            regulation_matches=st.session_state.regulation_matches,
+                        ),
+                        reason_code=reason_code,
                         regulation_matches=st.session_state.regulation_matches,
+                        analysis=analysis.model_dump() if analysis else None,
                     )
                     st.session_state.required_documents_for_code = rag_cache_key
 
                 required = st.session_state.required_documents
                 st.caption(required.source_note or "")
+                if required.judge_notice:
+                    st.warning(required.judge_notice)
+                elif required.judged_by:
+                    st.caption(f"적용 판단: {required.judged_by}")
 
                 # 체크박스 상태는 key로 세션에 남는다. 거래·사유코드·검색 조건이 바뀌면
                 # 이전 체크가 그대로 보이지 않도록 key에 그 조합을 넣는다.
@@ -394,7 +405,10 @@ def render() -> None:
                 )
                 for item in display_items:
                     checked = st.checkbox(
-                        item.name, value=item.checked, key=f"doc_{doc_key_prefix}_{item.name}"
+                        item.name,
+                        value=item.checked,
+                        key=f"doc_{doc_key_prefix}_{item.name}",
+                        help=item.applicability_note,
                     )
                     updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
@@ -409,6 +423,10 @@ def render() -> None:
                 )
                 if updated_items and not all_checked:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
+                if required.excluded_items:
+                    with st.expander(f"이 거래에 해당하지 않는 서류 {len(required.excluded_items)}건 (AI 판단)"):
+                        for item in required.excluded_items:
+                            st.markdown(f"- {item.name} — {item.applicability_note or '사유 없음'}")
 
         with col_law:
             st.markdown("##### 📚 관련 법령")
