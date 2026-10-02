@@ -406,7 +406,7 @@ def render() -> None:
                 )
                 for item in display_items:
                     checked = st.checkbox(
-                        item.name,
+                        ("[신고 의무] " if item.item_type == "report_duty" else "") + item.name,
                         value=item.checked,
                         key=f"doc_{doc_key_prefix}_{item.name}",
                         help=item.applicability_note,

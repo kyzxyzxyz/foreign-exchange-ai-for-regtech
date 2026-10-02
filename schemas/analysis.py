@@ -63,6 +63,9 @@ class RequiredDocumentItem(BaseModel):
     source_article: str | None = None
     source_law_name: str | None = None
     form_reference: str | None = None
+    item_type: Literal["document", "report_duty"] = Field(
+        default="document", description="document: 제출서류 / report_duty: 서식 이름 없이 법령이 정한 신고·보고 의무"
+    )
     attachment_of: str | None = Field(
         default=None, description="공식 서식의 첨부서류면 그 서식으로 내는 신고서 이름(신고서의 필요 여부를 따른다)"
     )
