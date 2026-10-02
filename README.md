@@ -56,6 +56,24 @@ Ollama는 pip 패키지가 아니라 시스템 프로그램이라 스크립트�
 
 ### 실행
 
+로컬 화면은 두 가지입니다. 업무 흐름과 판정은 같고 화면 모양만 다릅니다.
+
+**배포 화면과 같은 화면 (권장)**: 배포 사이트(Netlify)의 화면 파일(`netlify/`)과 API(`render_api.py`)를
+한 주소로 띄웁니다(`local_app.py`). 배포 사이트와 모양이 똑같고, 실행 모드와 키는 로컬 `.env`를 따릅니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_local.ps1   # Windows
+```
+
+```bash
+./run_local.sh                                              # macOS/Linux
+```
+
+브라우저가 `http://127.0.0.1:8000`으로 열립니다. 끝내려면 창에서 Ctrl+C를 누릅니다.
+포트를 바꾸려면 `-Port 8001` / `PORT=8001 ./run_local.sh`를 씁니다.
+
+**Streamlit 화면**:
+
 ```powershell
 .\fixar\Scripts\streamlit.exe run app.py   # Windows
 ```
@@ -64,7 +82,7 @@ Ollama는 pip 패키지가 아니라 시스템 프로그램이라 스크립트�
 fixar/bin/streamlit run app.py             # macOS/Linux
 ```
 
-브라우저에서 `http://localhost:8501`로 접속합니다.
+브라우저에서 `http://localhost:8501`로 접속합니다. 두 화면은 같은 로컬 DB(`data/fx_remittance.db`)를 씁니다.
 
 ### 수동 설치
 
@@ -359,10 +377,11 @@ pytest
 | `test_kst.py` | 처리 로그 한국 시간 표시, 금액 소수점 |
 | `test_cumulative.py` | 처리 완료한 무증빙 송금의 연간 누계 반영, 5천불 예외 횟수 |
 | `test_pii_encryption.py` | 개인정보 컬럼 암호화, 식별번호 색인 조회, 기존 평문 DB 전환 |
+| `test_local_app.py` | 로컬 실행 시 배포 화면 파일·API 주소 |
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 167건 중 166건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 170건 중 169건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -377,8 +396,9 @@ requirements-render.txt     # 배포판 의존성
 netlify/                    # 배포판 화면 (빌드 도구 없는 HTML/CSS/JS)
   index.html, js/app.js     # ①~⑥ 업무 흐름, ⑦~⑩ 조회 화면
   js/admin.js               # 관리자 수정 화면
-  config.js                 # Render API 주소
+  config.js                 # 배포 API 주소(AWS)
   _headers                  # 보안 헤더, js/css 캐시 정책(no-cache)
+local_app.py                # 로컬에서 배포 화면 + API를 한 주소로 실행 (run_local.ps1 / run_local.sh)
 app.py                      # 로컬 Streamlit 진입점
 frontend/                   # Streamlit 화면 (upload, ocr_result, transaction_analysis,
                             #   regulation, swift, summary, 조회 화면 4종, theme)
