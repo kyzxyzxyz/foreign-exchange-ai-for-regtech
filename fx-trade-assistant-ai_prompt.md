@@ -846,6 +846,7 @@ Mock 모드(LLM·OCR·RAG)를 제공해 외부 서비스 없이도 전체 화면
 
 ```text
 foreign-exchange-ai-for-regtech/
+├── local_app.py               # 로컬에서 배포 화면 + API 실행 (run_local.ps1 / run_local.sh)
 ├── app.py                     # Streamlit 진입점 (로컬 프로토타입)
 ├── render_api.py              # 배포용 FastAPI 서버 (Render)
 ├── render.yaml                # Render Blueprint (서버·DB·환경변수)
@@ -961,9 +962,9 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | 미화 환산 | `test_fx_rate.py` |
 | SWIFT | `test_swift.py` |
 | 개인정보 암호화 | `test_pii_encryption.py` |
-| 기타 | `test_validation.py`, `test_kst.py`, `test_cumulative.py`, `test_database_url.py`, `test_integration_flow.py` |
+| 기타 | `test_validation.py`, `test_kst.py`, `test_cumulative.py`, `test_database_url.py`, `test_local_app.py`, `test_integration_flow.py` |
 
-**현재 상태**: 167건 중 166건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
+**현재 상태**: 170건 중 169건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
 설치된 환경에서만 실행됩니다.
 
 - 해외부동산 필요서류 테스트(`test_end_to_end_real_estate_scenario`,
@@ -1046,7 +1047,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 |---|---|---|
 | 2026-08-25~26 | 41.1~41.41 | 초기 구현, OCR 엔진 선정(PaddleOCR → Vision), FIXAR 명명, 화면 흐름, 고객 마스터, 지급절차 판정 |
 | 2026-08-31~09-07 | 41.42~41.62 | 팀 작업 병합, Netlify+Render 배포, Qwen Cloud OCR, 임베딩 클라우드 폴백, 법령 API |
-| 2026-09-29~10-01 | 41.63~41.88 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리, 처리 로그 한국 시간, 연간 누계 반영, 판정 새로고침 버튼 제거, AWS 이전, 개인정보 DB 암호화, 글씨 확대·미등록 SWIFT 차단 |
+| 2026-09-29~10-02 | 41.63~41.89 | Claude OCR 교체, 배포 화면 사용성·확인 게이트, 미화 환산, 법령 서식(HWP)·원문 정리, Qwen Cloud 제거, 전체·보안 점검, 지급절차 2026년 개정·창구 기준, 요청 취소, 저장소 용량 정리, 처리 로그 한국 시간, 연간 누계 반영, 판정 새로고침 버튼 제거, AWS 이전, 개인정보 DB 암호화, 글씨 확대·미등록 SWIFT 차단, 로컬에서 배포 화면 실행 |
 
 ## 41.1 개발 환경과 Windows 원클릭 셋업
 
@@ -1646,3 +1647,18 @@ PC(1440px)·모바일(390px) 화면을 다시 점검했습니다.
 - 등록되지 않은 SWIFT BIC는 ⑤에서 다음으로 넘어갈 수 없고 ⑥ 처리 완료도 막습니다. 제재 은행은
   마스터에 있어 조회되므로 미등록이 곧 제재 회피가 되지 않지만, 수취은행을 확인할 수 없기
   때문입니다. 예시 11건의 BIC는 모두 마스터에 있습니다(예시3·11은 결제은행 칸에 적힘).
+
+## 41.89 로컬에서 배포 화면 실행
+
+로컬 Streamlit 화면과 배포 화면(Netlify)의 모양이 달라, 로컬에서도 배포 화면 자체를 띄울 수 있게
+했습니다. Streamlit 디자인을 CSS로 맞추는 방법은 업로드·선택 상자 같은 고유 위젯 때문에 똑같아지지
+않고 화면을 두 벌 관리해야 해서 고르지 않았습니다.
+
+- `local_app.py`: `render_api.app`에 `netlify/` 화면 파일을 붙여 한 주소로 내보냅니다. `/config.js`는
+  API 주소를 비워 같은 주소의 API를 부르게 하므로 CORS 설정이 필요 없습니다. 배포 API의 루트(`/`)
+  상태 JSON은 로컬에서만 빼고 화면을 엽니다. `.env`를 환경변수로 먼저 읽습니다(관리자 암호 등).
+- `run_local.ps1` / `run_local.sh`: `fixar` 가상환경으로 `uvicorn local_app:create_app --factory`를
+  띄우고 브라우저를 엽니다(기본 8000 포트).
+- Windows가 `.js`를 `text/plain`으로 내보내 모듈 스크립트가 막히는 경우가 있어 형식을 직접 지정합니다.
+- `requirements.txt`에 FastAPI·uvicorn·python-multipart와 테스트용 httpx를 넣었습니다.
+- Streamlit 화면은 그대로 두며, 두 화면은 같은 로컬 DB를 씁니다. 배포 서버(EC2)는 바뀌지 않습니다.
