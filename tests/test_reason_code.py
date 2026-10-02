@@ -6,6 +6,7 @@ Embedding 유사도 기반 Top-K 검색이 그럴듯한 후보를 반환하는�
 
 from __future__ import annotations
 
+import config.settings as config_settings
 from services.reason_code import mapper as mapper_module
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services import embedding_client as embedding_client_module
@@ -430,3 +431,84 @@ def test_form_attachments_are_linked_to_their_declaration():
 
     assert linked[0].attachment_of is None
     assert linked[1].attachment_of == "부동산취득신고(수리)서"
+
+
+def test_seed_upgrades_only_reason_codes_still_equal_to_previous_example(monkeypatch, tmp_path):
+    """고친 예시 데이터는 이전 예시와 같은 사유코드에만 반영하고, 관리자가 고친 사유코드는 그대로 둔다."""
+
+    import csv as csv_module
+
+    import database.seed as seed_module
+    from database.models import ReasonCode as ReasonCodeORM
+    from sqlalchemy import select
+    from tests.conftest import make_isolated_get_session
+
+    header = ["code", "name", "category", "description", "keywords", "required_documents", "regulation_tags", "is_active"]
+    previous = [
+        ["FX-0058", "해외지점 설치비", "자본거래", "설명", "해외지점|해외직접투자", "서류", "FDI|CAPITAL_TRANSACTION", "true"],
+        ["FX-0057", "해외지사 운영자금", "자본거래", "설명", "해외지사|해외직접투자", "서류", "FDI|CAPITAL_TRANSACTION", "true"],
+    ]
+    current = [
+        ["FX-0058", "해외지점 설치비", "자본거래", "설명", "해외지점|해외지사", "서류", "BRANCH|CAPITAL_TRANSACTION", "true"],
+        ["FX-0057", "해외지사 운영자금", "자본거래", "설명", "해외지사|운영자금", "서류", "BRANCH|CAPITAL_TRANSACTION", "true"],
+    ]
+    for name, rows in (("reason_codes_previous.csv", previous), ("reason_codes.csv", current)):
+        with (tmp_path / name).open("w", newline="", encoding="utf-8") as f:
+            writer = csv_module.writer(f)
+            writer.writerow(header)
+            writer.writerows(rows)
+
+    settings = config_settings.Settings(_env_file=None, data_dir=str(tmp_path))
+    monkeypatch.setattr(seed_module, "get_settings", lambda: settings)
+    get_session = make_isolated_get_session(tmp_path)
+    monkeypatch.setattr(seed_module, "get_session", get_session)
+    with get_session() as session:
+        session.add(ReasonCodeORM(code="FX-0058", name="해외지점 설치비", category="자본거래", description="설명",
+                                  keywords=["해외지점", "해외직접투자"], required_documents=["서류"],
+                                  regulation_tags=["FDI", "CAPITAL_TRANSACTION"], is_active=True))
+        # 관리자가 키워드를 고친 사유코드
+        session.add(ReasonCodeORM(code="FX-0057", name="해외지사 운영자금", category="자본거래", description="설명",
+                                  keywords=["관리자가 고친 키워드"], required_documents=["서류"],
+                                  regulation_tags=["FDI", "CAPITAL_TRANSACTION"], is_active=True))
+
+    assert seed_module.upgrade_reason_codes() == 1
+    assert seed_module.upgrade_reason_codes() == 0  # 다시 실행해도 그대로
+
+    with get_session() as session:
+        rows = {row.code: row for row in session.execute(select(ReasonCodeORM)).scalars()}
+        assert rows["FX-0058"].regulation_tags == ["BRANCH", "CAPITAL_TRANSACTION"]
+        assert rows["FX-0057"].keywords == ["관리자가 고친 키워드"]
+        assert rows["FX-0057"].regulation_tags == ["FDI", "CAPITAL_TRANSACTION"]
+
+
+def test_branch_articles_are_not_mistaken_for_direct_investment():
+    """해외지사(제9-18조)는 해외직접투자(제9-5조)와 다른 영역이다. 해외지사 사유코드는 제9-18조를 받는다."""
+
+    from rag.legal_scope import assess_scope, classify_article_scope, infer_query_scope
+
+    branch_query = infer_query_scope(
+        regulation_tags=["BRANCH", "CAPITAL_TRANSACTION"], query_text="해외지점 설치비", focus_terms=["해외지점 설치비"]
+    )
+    article_9_18 = classify_article_scope(
+        text="제9-18조(설치신고 등) ① 비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다."
+    )
+    article_9_5 = classify_article_scope(
+        text="제9-5조(해외직접투자의 신고 등) ① 거주자가 해외직접투자를 하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다."
+    )
+
+    assert article_9_18.primary_domain == "BRANCH"
+    assert assess_scope(branch_query, article_9_18).accepted
+    assert not assess_scope(branch_query, article_9_5).accepted
+
+
+def test_article_for_both_stayers_and_students_belongs_to_both_domains():
+    """제4-5조제2항(해외체재자 및 해외유학생)은 해외출장(여행·체재)과 유학 사유코드 모두에 해당한다."""
+
+    from rag.legal_scope import classify_article_scope
+
+    paragraph = classify_article_scope(
+        text="② 해외체재자 및 해외유학생이 해외여행경비를 지급하고자 하는 경우에는 해외체재 또는 해외유학을 "
+             "입증할 수 있는 서류를 제출하여야 한다. 다만, 해외유학생은 이후에도 매연도별로 재학증명서 등 "
+             "재학사실을 입증할 수 있는 서류를 제출하여야 한다."
+    )
+    assert {"TRAVEL", "STUDY_ABROAD"} <= paragraph.domains
