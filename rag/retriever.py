@@ -1143,6 +1143,20 @@ class RagRetriever:
                 results.append(form)
         return results
 
+    def article_text(self, law_name: str, article: str | None) -> str | None:
+        """색인에 저장한 조문 전문(Parent). 검색 결과(content)는 조문 일부일 수 있어 판단용으로 쓴다."""
+
+        if not article:
+            return None
+        texts = [
+            str(parent.get("content") or "")
+            for parent in self._parents.values()
+            if parent.get("law_name") == law_name
+            and parent.get("article") == article
+            and parent.get("source_role", "regulation_article") in {"regulation_article", "sample"}
+        ]
+        return max(texts, key=len) if texts else None
+
     def search(
         self,
         query_text: str,
