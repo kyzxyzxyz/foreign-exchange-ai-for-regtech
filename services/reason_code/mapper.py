@@ -243,9 +243,37 @@ _GENERIC_PAYMENT_EVIDENCE_RE = re.compile(
 )
 
 
+# 줄 맨 앞에 오면 새 문단·항목이 시작되는 표시(조문 제목, 항·호·목 번호, 개정 이력 등).
+_BLOCK_START_RE = re.compile(
+    r"^(?:제\d+(?:-\d+)*조|제\d+(?:장|절|관)|[①-⑳]|\d+(?:-\d+)*\s*[.)]|[가-하]\s*[.)]|부\s*칙|별표|[\[【※])"
+)
+_JOIN_WITHOUT_SPACE_RE = re.compile(r"[가-힣0-9]")
+
+
+def _unwrap_lines(value: str) -> str:
+    """PDF 원문의 줄바꿈을 이어 붙인다.
+
+    국가법령정보센터 PDF는 ``입증하는 서`` / ``류(이하 …``처럼 단어 중간에서도 줄을 바꾼다.
+    그대로 두면 서류 이름("…입증하는 서류")을 찾지 못하므로, 새 항목·조문으로 시작하지 않는
+    줄은 앞 줄에 붙인다. 한글·숫자끼리는 붙여 쓰고(단어 중간일 수 있음) 나머지는 띄운다.
+    """
+
+    out: list[str] = []
+    for line in value.split("\n"):
+        line = line.strip()
+        if out and out[-1] and line and not _BLOCK_START_RE.match(line):
+            prev = out[-1]
+            glue = "" if _JOIN_WITHOUT_SPACE_RE.match(prev[-1]) and _JOIN_WITHOUT_SPACE_RE.match(line[0]) else " "
+            out[-1] = prev + glue + line
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _normalize_text(value: str) -> str:
     value = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
-    return re.sub(r"[ \t]+", " ", value).strip()
+    value = re.sub(r"[ \t]+", " ", value).strip()
+    return _unwrap_lines(value)
 
 
 def _looks_like_party_submission(text: str) -> bool:
@@ -338,6 +366,8 @@ def _clean_document_name(value: str) -> str | None:
         pos = text.find(marker)
         if pos > 0:
             text = text[:pos].rstrip(" ,.;")
+    # PDF 줄바꿈을 이어 붙이면서 띄어쓰기가 사라진 "…입증하는서류"를 "…입증하는 서류"로 되돌린다.
+    text = re.sub(r"(?<=[는은한할을])서류(?=$|\s|\()", " 서류", text)
     return text or None
 
 

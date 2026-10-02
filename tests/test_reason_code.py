@@ -374,3 +374,36 @@ def test_conditional_documents_are_listed_last():
     assert flags[-1] is True
     assert flags == sorted(flags)
     assert result.items[0].name.startswith("사업계획서")
+
+
+def test_pdf_line_break_inside_document_name_is_joined():
+    """PDF 원문은 '입증하는 서' / '류(이하 …'처럼 단어 중간에서 줄을 바꾼다. 이어 붙여 서류를 찾는다."""
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+
+    reason_code = ReasonCode(
+        code="FX-0030",
+        name="해외카드대금 정산",
+        category="경상거래",
+        description="해외카드대금 정산 관련 외환거래 (경상거래)",
+        keywords=["해외카드대금", "정산"],
+        required_documents=["CSV 테스트 서류"],
+        regulation_tags=["TRAVEL", "CURRENT_TRANSACTION"],
+    )
+    match = RegulationMatch(
+        law_name="외국환거래규정",
+        article="제4-2조",
+        file_name="외국환거래규정.pdf",
+        content=(
+            "제4-2조(지급등의 절차)\n"
+            "① 지급등을 하고자 하는 자는 외국환은행의 장에게 지급등의 사유와 금액을 입증하는 서\n"
+            "류(이하 이 장에서　\"지급등의 증빙서류\"라 한다)를 제출하여야 한다.\n"
+            "② 지급등을 하고자 하는 자는 당해 지급등을 하기에 앞서 신고등을 먼저 하여야 한다."
+        ),
+        score=0.64,
+    )
+
+    result = build_required_documents_result(reason_code, [match])
+
+    assert [item.name for item in result.items] == ["지급등의 사유와 금액을 입증하는 서류"]
