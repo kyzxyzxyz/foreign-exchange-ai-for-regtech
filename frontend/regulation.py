@@ -13,7 +13,6 @@ import re
 
 import streamlit as st
 
-from config.settings import get_settings
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
@@ -315,13 +314,13 @@ def render() -> None:
 
                     proc_matches = st.session_state.payment_procedure_citations
                     if not proc_matches:
-                        rag_mode = get_settings().rag_mode
-                        if rag_mode == "mock":
+                        rag_source = _get_rag_retriever().source
+                        if rag_source == "sample":
                             message = (
-                                "샘플 규정 텍스트에는 이 조문들이 포함되어 있지 않습니다. "
-                                "RAG_MODE=pdf 또는 api로 실행하면 확인할 수 있습니다."
+                                "샘플 규정(Mock)에는 이 조문들이 포함되어 있지 않습니다. "
+                                "법령 API나 PDF 원문으로 색인하면 확인할 수 있습니다."
                             )
-                        elif rag_mode == "api":
+                        elif rag_source == "api":
                             message = (
                                 "API 원문 색인에서 해당 조문을 찾지 못했습니다. API 동기화 및 "
                                 "조문 단위 색인 로그를 확인해주세요."
@@ -416,12 +415,9 @@ def render() -> None:
             if reason_code is None:
                 st.caption("사유코드를 확인하면 관련 법령 검색 결과가 여기에 표시됩니다.")
             else:
-                if (
-                    get_settings().llm_mode == "live"
-                    and st.session_state.get("regulation_embedding_backend") == "hash"
-                ):
+                if st.session_state.get("regulation_embedding_backend") == "hash":
                     st.caption(
-                        "⚠️ 임베딩 서버(Ollama·Cloudflare)에 연결하지 못해 경량 해시 임베딩으로 "
+                        "⚠️ 임베딩(Cloudflare·로컬 Ollama)을 쓸 수 없어 경량 해시 임베딩(Mock)으로 "
                         "검색했습니다 - 이 검색 결과의 정확도는 낮을 수 있습니다."
                     )
                 # 상단 expander는 송금 처리 판정 조문을 별도로 보여준다. 이 영역에는

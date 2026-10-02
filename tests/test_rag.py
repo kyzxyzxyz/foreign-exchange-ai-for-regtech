@@ -105,7 +105,7 @@ def test_document_loader_finds_pdf_files(tmp_path):
 def test_regulation_and_article_search_with_sample_flag(monkeypatch, tmp_path):
     """관련 법령 검색 + 관련 조문 검색: 샘플 모드에서 법령명/조문/출처가 채워진다.
 
-    .env의 RAG_MODE(mock/pdf)와 무관하게 항상 mock(샘플 규정)을 쓰도록
+    .env의 RAG_MODE와 무관하게 항상 mock(샘플 규정)을 쓰도록
     명시적으로 고정한다 - 실제 PDF가 등록된 환경에서도 이 테스트는 결정론적
     이어야 한다.
     """
@@ -134,7 +134,7 @@ def test_search_returns_matched_child_content_not_parent(monkeypatch, tmp_path):
 
     fake_settings = config_settings.Settings(
         chroma_persist_dir=str(tmp_path / "rag_chroma_child_return"),
-        rag_mode="pdf",
+        rag_mode="local",
         regulation_pdf_dir=str(tmp_path / "regs"),
     )
     monkeypatch.setattr(retriever_module, "get_settings", lambda: fake_settings)
@@ -186,7 +186,7 @@ def test_pdf_mode_preserves_page_and_file_citation(monkeypatch, tmp_path):
 
     fake_settings = config_settings.Settings(
         chroma_persist_dir=str(tmp_path / "rag_chroma_pdf"),
-        rag_mode="pdf",
+        rag_mode="local",
         regulation_pdf_dir=str(tmp_path / "regs"),
     )
     monkeypatch.setattr(retriever_module, "get_settings", lambda: fake_settings)
@@ -216,7 +216,7 @@ def test_pdf_mode_preserves_page_and_file_citation(monkeypatch, tmp_path):
 def test_known_payment_article_uses_exact_lookup(monkeypatch, tmp_path):
     fake_settings = config_settings.Settings(
         chroma_persist_dir=str(tmp_path / "rag_chroma_exact_article"),
-        rag_mode="pdf",
+        rag_mode="local",
         regulation_pdf_dir=str(tmp_path / "regs"),
     )
     monkeypatch.setattr(retriever_module, "get_settings", lambda: fake_settings)

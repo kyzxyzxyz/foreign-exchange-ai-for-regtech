@@ -152,6 +152,14 @@ master에 머지한 뒤 EC2 Instance Connect로 접속해 실행합니다(Render
 bash /opt/fixar/app/deploy/aws/update.sh
 ```
 
+**처리 순서(API → 로컬 Ollama → Mock)로 바뀌기 전에 설치한 서버**는 실행 모드를 `auto`로 바꿉니다.
+예전 값(`LLM_MODE=live`, `OCR_MODE=claude`)도 `auto`로 읽지만, `RAG_MODE=api`는 "API만 사용"이라
+API가 안 될 때 PDF로 대체하지 않습니다.
+
+```bash
+sudo sed -i -E 's/^(LLM|OCR|RAG)_MODE=.*/\1_MODE=auto/' /etc/fixar/fixar.env && sudo systemctl restart fixar-api
+```
+
 ## 운영 명령
 
 | 할 일 | 명령 |

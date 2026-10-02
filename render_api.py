@@ -44,9 +44,9 @@ from schemas.customer import CustomerProfile
 from schemas.reason_code import ReasonCode
 from schemas.transaction import TransactionRequest
 from services.designated_purpose_codes import all_purpose_code_entries
-from services.embedding_client import EmbeddingClient
 from services.fx_rate import convert_to_usd
 from services.llm import get_llm_service
+from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services.swift.service import SwiftService
@@ -232,22 +232,8 @@ def health(): return {"status":"ok"}
 
 @app.get("/api/config")
 def config():
-    s=get_settings()
-    llm=s.ollama_model+" (Ollama)" if s.llm_mode=="live" else "Mock"
-    ocr={"vision":s.ollama_vision_model+" (Ollama)","claude":s.claude_ocr_model+" (Claude)"}.get(s.ocr_mode,"Mock")
-    # 임베딩은 llm_mode=="live"라고 무조건 ollama_embed_model이 쓰이는 게 아니다 -
-    # services/embedding_client.py가 Ollama -> Cloudflare Workers AI -> 해시 순으로 실제 연결에 성공한 백엔드로 폴백하므로, 배지도
-    # 실제로 연결해본 backend_name을 그대로 반영한다(설정만 보고 표시하면
-    # Ollama Cloud처럼 설정상 live여도 실제로는 해시로 폴백된 경우까지 실제
-    # 모델명으로 잘못 표시된다).
-    if s.llm_mode!="live":
-        embed="해시 임베딩 + ChromaDB"
-    else:
-        backend=EmbeddingClient()
-        embed_label={"ollama":("Ollama",s.ollama_embed_model),"cloudflare":("Cloudflare",s.cloudflare_embed_model)}.get(backend.backend_name)
-        embed=f"{embed_label[1]} ({embed_label[0]}) + ChromaDB" if embed_label else "해시 임베딩 + ChromaDB"
-    fx="한국은행 ECOS 매매기준율" if s.bok_ecos_api_key else "미설정 (USD 환산액 직접 입력)"
-    return {"badges":[{"label":"LLM","value":llm},{"label":"OCR","value":ocr},{"label":"RAG","value":f"{embed} ({s.rag_mode.upper()})"},{"label":"환율","value":fx}]}
+    # 기능마다 지금 쓸 수 있는 순위와 대체 순위(API → 로컬 Ollama → Mock). Streamlit 사이드바와 같은 내용이다.
+    return {"badges":[{"label":label,"value":value} for label,value in mode_badges()]}
 
 @app.get("/api/countries")
 def countries(): return [{"code":k,"name":v} for k,v in COUNTRIES.items()]

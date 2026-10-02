@@ -4,8 +4,8 @@
 데이터 구조로 변환하는 책임만 가진다. 증빙서류는 이 서비스의 대상이 아니다
 (섹션 2.2).
 
-실제 OCR/Vision API 연동(``vision_ocr.py``)과 Mock 구현(``mock_ocr.py``)이
-동일한 인터페이스를 따르도록 하여 설정만으로 교체 가능하게 한다.
+Claude Vision(``claude_ocr.py``), 로컬 Ollama Vision(``vision_ocr.py``), Mock(``mock_ocr.py``)이
+같은 인터페이스를 따르고, ``services/ocr/__init__.py``가 순서대로 대체한다.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ class OCRExtractionResult(BaseModel):
         default_factory=list, description="OCR 과정에서 발견된 누락/모호 항목 안내"
     )
     source_file_name: str | None = None
+    engine: str | None = Field(default=None, description="실제로 읽은 OCR(예: claude-opus-4-8 (Claude))")
 
 
 class OCRError(Exception):

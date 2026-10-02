@@ -224,9 +224,11 @@ def render() -> None:
 
         if ocr_result is None:
             st.info("아직 업로드/인식된 신청서가 없습니다. 아래 서식은 비어있는 상태이니 직접 입력해도 되고, ①단계에서 먼저 업로드해도 됩니다.")
-        elif ocr_result.warnings:
+        else:
+            if ocr_result.engine:
+                st.caption(f"인식: {ocr_result.engine}")
             for w in ocr_result.warnings:
-                st.warning(w, icon="⚠️")
+                st.warning(w.removeprefix("⚠️ "), icon="⚠️")
 
         # 업로드/OCR을 거치지 않고 이 단계로 바로 온 경우, 두 스키마 모두
         # 필수값이 없어 인자 없이 만들면 전부 빈 값인 기본 객체가 된다.

@@ -8,6 +8,7 @@ import streamlit as st
 
 from config.settings import get_settings
 from services.ocr import get_ocr_service
+from services.runtime_status import mode_badges
 from services.ocr.base import OCRError
 from frontend import theme
 from utils.logging import get_logger
@@ -31,14 +32,9 @@ def render() -> None:
     with card:
         theme.section_title("①", "신청서 업로드", "외화송금신청서 이미지/PDF를 업로드하면 OCR로 거래정보를 추출합니다.")
 
-        settings = get_settings()
-        mode_label = {
-            "mock": "Mock OCR",
-            "vision": f"Vision OCR - {settings.ollama_vision_model} (Ollama)",
-            "claude": f"Vision OCR - {settings.claude_ocr_model} (Claude)",
-        }.get(settings.ocr_mode, settings.ocr_mode)
+        ocr_label = dict(mode_badges()).get("OCR", "-")
         st.info(
-            f"현재 OCR 모드: **{mode_label}**  \n"
+            f"현재 OCR: **{ocr_label}**  \n"
             "외화송금신청서만 업로드하세요. 증빙서류는 이 화면에서 처리하지 않습니다.",
             icon=":material/info:",
         )

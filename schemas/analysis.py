@@ -34,6 +34,9 @@ class TransactionAnalysis(BaseModel):
     normalized_purpose: str = Field(description="정규화된 거래 목적 (예: 해외부동산 취득)")
     country: str | None = Field(default=None, description="관련 국가 (ISO 코드 또는 국가명)")
     important_facts: list[str] = Field(default_factory=list, description="핵심 키워드/사실")
+    # 아래 두 값은 LLM이 아니라 services/llm이 채운다(1순위 API → 로컬 Ollama → Mock).
+    engine: str | None = Field(default=None, description="실제로 분석한 모델(예: qwen2.5 (로컬 Ollama))")
+    fallback_notice: str | None = Field(default=None, description="1순위가 아닌 순위로 대체됐을 때의 안내")
 
 
 class RegulationMatch(BaseModel):
