@@ -319,3 +319,34 @@ def test_quote_with_small_differences_is_still_verified(judge):
     )
 
     assert judged.excluded_items and judged.excluded_items[0].name == "부동산취득신고(수리)서"
+
+
+def test_full_article_text_is_used_when_the_search_result_is_cut(judge):
+    """검색 결과가 조문 일부여도(제2항 제1호까지만) 조문 전문으로 판단하고 근거를 확인한다."""
+
+    cut = RegulationMatch(
+        law_name="외국환거래규정", article="제9-39조", file_name="외국환거래규정.pdf", score=0.8,
+        content="제9-39조(신고수리절차)\n② 별지 제9-12호 서식의 부동산취득신고(수리)서를 작성하여 신고하여 수리를 받아야 한다.\n"
+                "1. 거주자가 주거 이외의 목적으로 외국에 있는 부동산을 취득하는 경우",
+    )
+    full = cut.content + "\n2. 거주자 본인 또는 거주자의 배우자가 해외에서 체재할 목적으로 주거용 주택을 취득하는 경우"
+    captured = {}
+
+    class _Spy:
+        def chat_json(self, system, user):
+            captured["user"] = user
+            return {"documents": [{"id": 0, "applicability": "required", "article": "제9-39조",
+                                   "quote": "체재할 목적으로 주거용 주택을 취득하는 경우", "reason": "주거용 주택도 신고 대상"}]}
+
+    applicability.reset_cache()
+    judge(None)
+    applicability._judge_tiers = lambda: [fallback.Tier("api", "가짜 LLM", lambda: True, lambda: _Spy())]
+    reason_code, items = _real_estate("해외부동산 취득(주택)")
+    judged = applicability.judge_required_documents(
+        RequiredDocumentsResult(items=items, extraction_status="COMPLETE"),
+        reason_code=reason_code, regulation_matches=[cut], analysis=None,
+        article_lookup=lambda law, article: full if article == "제9-39조" else None,
+    )
+
+    assert "주거용 주택을 취득하는 경우" in captured["user"]
+    assert "근거: 제9-39조" in judged.items[0].applicability_note
