@@ -100,11 +100,15 @@ def infer_query_scope(*, regulation_tags: list[str] | None, query_text: str,
 def classify_article_scope(*, text: str, title: str = "", chapter: str = "",
                            section: str = "") -> ArticleScope:
     body = _compact(text)
-    header = _compact(" ".join((chapter, section, title, str(text or "")[:180])))
+    header = _compact(" ".join((section, title, str(text or "")[:180])))
+    # 장 제목(예: "제9장 직접투자 및 부동산 취득")은 장 전체를 아우르는 이름이라 절·조 제목보다 약하게 본다.
+    # 같은 무게로 보면 해외지사 절(제9-18조)이 장 제목의 "부동산 취득" 때문에 부동산으로 분류된다.
+    chapter_header = _compact(chapter)
     scores: dict[str, int] = {}
     for domain, patterns in _DOMAIN_PATTERNS.items():
         score = sum(min(5, body.count(_compact(pattern))) for pattern in patterns)
         score += sum(4 for pattern in patterns if _compact(pattern) in header)
+        score += sum(1 for pattern in patterns if _compact(pattern) in chapter_header)
         if score:
             scores[domain] = score
     for domain in _OPERATOR_DOMAINS:

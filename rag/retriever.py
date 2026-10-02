@@ -61,6 +61,15 @@ _REQUIRED_DOCUMENT_STRONG_CUES = (
     "제출해야",
     "별지 제",
 )
+# 서식 이름 없이 "…에게 신고(보고)하여야 한다"만 정한 조문(예: 제9-18조 해외지사 설치신고)도 거래
+# 당사자가 은행에 신고서를 내야 하는 의무라 강한 신호로 본다. PDF 원문은 "신고 하여야"처럼 줄바꿈 자리가
+# 띄어지므로 공백을 지우고 비교한다.
+_REQUIRED_DOCUMENT_DUTY_CUES = ("신고하여야", "보고하여야")
+
+
+def _duty_cue_hits(text: str) -> int:
+    compact = re.sub(r"\s+", "", text or "")
+    return sum(1 for cue in _REQUIRED_DOCUMENT_DUTY_CUES if cue in compact)
 _REQUIRED_DOCUMENT_WEAK_CUES = (
     "서류",
     "첨부",
@@ -338,7 +347,7 @@ def _required_document_rank_score(
 
     normalized = re.sub(r"\s+", " ", text or "")
     normalized_structure = re.sub(r"\s+", " ", structure_text or "")
-    strong_hits = sum(1 for cue in _REQUIRED_DOCUMENT_STRONG_CUES if cue in normalized)
+    strong_hits = sum(1 for cue in _REQUIRED_DOCUMENT_STRONG_CUES if cue in normalized) + _duty_cue_hits(normalized)
     weak_hits = sum(1 for cue in _REQUIRED_DOCUMENT_WEAK_CUES if cue in normalized)
     # 사후관리/청산/변경은 일반 거래에서는 후순위가 맞지만, 현재 사유 자체가
     # 그 단계이면 오히려 핵심이다. 사유코드/거래문맥에서 실제 단계가 확인된
@@ -964,7 +973,7 @@ class RagRetriever:
 
         document_anchor = any(
             cue in compact_parent for cue in _REQUIRED_DOCUMENT_STRONG_CUES
-        )
+        ) or _duty_cue_hits(compact_parent) > 0
         bonus = min(0.18, topic_hits * 0.04) + min(0.10, action_hits * 0.04)
         bonus += 0.06 if party else 0.0
         bonus += 0.05 if document_anchor else -0.08
