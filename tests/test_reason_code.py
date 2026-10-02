@@ -512,3 +512,63 @@ def test_article_for_both_stayers_and_students_belongs_to_both_domains():
              "재학사실을 입증할 수 있는 서류를 제출하여야 한다."
     )
     assert {"TRAVEL", "STUDY_ABROAD"} <= paragraph.domains
+
+
+def test_report_duty_without_form_name_is_listed_from_the_text():
+    """서식 이름 없이 '…에게 신고하여야 한다'만 정한 조문은 무엇을 누구에게 신고하는지 원문대로 남긴다."""
+
+    duties = mapper_module._extract_report_duties(
+        "제9-18조(설치신고 등) ① 비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고\n"
+        "하여야 한다. ③ 해외지사를 설치한 자가 자금을 지급하고자 하는 경우에는 지정거래외국환은행을 통하여 지급하여야 한다."
+    )
+    assert duties == ["해외지사 설치 신고 (지정거래외국환은행의 장에게)"]
+
+    # 은행(외국환업무취급기관) 자신의 신고 의무는 거래 당사자의 서류가 아니다.
+    assert mapper_module._extract_report_duties(
+        "① 외국환은행이 비거주자로부터 외화자금을 차입하고자 하는 경우에는 재정경제부장관에게 신고하여야 한다."
+    ) == []
+
+
+def test_report_duty_comes_with_generic_payment_evidence():
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+
+    reason_code = ReasonCode(
+        code="FX-0058", name="해외지점 설치비", category="자본거래", description="해외지점 설치비 관련 외환거래 (자본거래)",
+        keywords=["해외지점", "설치비", "해외지사"], required_documents=["CSV 테스트 서류"],
+        regulation_tags=["BRANCH", "CAPITAL_TRANSACTION"],
+    )
+    matches = [
+        RegulationMatch(law_name="외국환거래규정", article="제9-18조", file_name="규정.pdf", score=0.7,
+                        content="제9-18조(설치신고 등) ① 비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다."),
+        RegulationMatch(law_name="외국환거래규정", article="제4-2조", file_name="규정.pdf", score=0.0,
+                        content="제4-2조(지급등의 절차) ① 지급등을 하고자 하는 자는 외국환은행의 장에게 지급등의 사유와 금액을 입증하는 서류를 제출하여야 한다."),
+    ]
+
+    result = build_required_documents_result(reason_code, matches)
+
+    assert [(item.name, item.item_type) for item in result.items] == [
+        ("해외지사 설치 신고 (지정거래외국환은행의 장에게)", "report_duty"),
+        ("지급등의 사유와 금액을 입증하는 서류", "document"),
+    ]
+    assert result.items[0].source_article == "제9-18조"
+
+
+def test_chapter_title_does_not_decide_the_article_domain():
+    """'제9장 직접투자 및 부동산 취득'이라는 장 제목 때문에 해외지사 조문이 부동산으로 분류되지 않는다."""
+
+    from rag.legal_scope import classify_article_scope
+
+    scope = classify_article_scope(
+        text="제9-18조(설치신고 등) ① 비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다. "
+             "③ 해외지사를 설치한 자가 해외지사의 설치ㆍ운영ㆍ확장에 필요한 자금을 지급하고자 하는 경우에는 지정거래외국환은행을 통하여 지급하여야 한다.",
+        chapter="제9장 직접투자 및 부동산 취득",
+        section="제2절 국내기업 등 해외지사",
+    )
+    assert scope.primary_domain == "BRANCH"
+
+
+def test_duty_cue_matches_even_when_pdf_splits_the_words():
+    import rag.retriever as retriever_module
+
+    assert retriever_module._duty_cue_hits("지정거래외국환은행의 장에게 신고\n하여야 한다") == 1
