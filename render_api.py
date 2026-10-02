@@ -360,7 +360,7 @@ def regulations(payload:RegulationPayload):
     # 안 넘기면 build_required_documents_result가 법령 원문을 아예 못 보고
     # 항상 빈 결과만 반환한다(사유코드 CSV 예시로 대체하지 않는 설계이므로).
     # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다(services/reason_code/applicability.py).
-    required=judge_required_documents(build_required_documents_result(rc,matches),reason_code=rc,regulation_matches=matches,analysis=analysis)
+    required=judge_required_documents(build_required_documents_result(rc,matches),reason_code=rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text)
     return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend}
 
 @app.post("/api/payment-procedure")

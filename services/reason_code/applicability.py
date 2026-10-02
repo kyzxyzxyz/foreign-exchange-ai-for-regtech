@@ -25,6 +25,7 @@ import json
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -65,8 +66,8 @@ _SYSTEM_PROMPT = """\
 
 _UNVERIFIED_LOOSENING = "AI 판단 근거 구절을 법령 원문에서 확인하지 못해 원래대로 둡니다. 원문과 대조하세요."
 
-_MAX_ARTICLE_CHARS = 1800
-_MAX_TOTAL_CHARS = 7000
+_MAX_ARTICLE_CHARS = 4000
+_MAX_TOTAL_CHARS = 10000
 _VALID = {"required", "conditional", "not_applicable"}
 
 _GENERIC_NAME = "지급등의 사유와 금액을 입증하는 서류"
@@ -94,17 +95,34 @@ def _judge_tiers() -> list[fallback.Tier]:
     return [tier for tier in llm_tiers() if tier.key != "mock"]
 
 
-def _article_texts(matches: list[RegulationMatch]) -> dict[str, str]:
+ArticleLookup = Callable[[str, "str | None"], "str | None"]
+
+
+def _full_text(match: RegulationMatch, article_lookup: ArticleLookup | None) -> str:
+    """검색 결과는 조문 일부일 수 있어(예: 제9-39조 제2항 제1호까지만) 가능하면 조문 전문을 쓴다."""
+
+    if article_lookup is not None:
+        try:
+            full = article_lookup(match.law_name, match.article)
+        except Exception:  # noqa: BLE001 - 전문을 못 찾으면 검색 결과로 판단한다
+            logger.warning("조문 전문을 찾지 못했습니다: %s %s", match.law_name, match.article, exc_info=True)
+            full = None
+        if full and len(full) >= len(match.content):
+            return full
+    return match.content
+
+
+def _article_texts(matches: list[RegulationMatch], article_lookup: ArticleLookup | None = None) -> dict[str, str]:
     """조문 번호 → 원문(인용 구절 확인용)."""
 
     texts: dict[str, str] = {}
     for match in matches:
         if match.article and match.source_role in {"regulation_article", "sample"}:
-            texts[match.article] = texts.get(match.article, "") + match.content
+            texts[match.article] = texts.get(match.article, "") + _full_text(match, article_lookup)
     return texts
 
 
-def _law_texts(matches: list[RegulationMatch]) -> str:
+def _law_texts(matches: list[RegulationMatch], article_lookup: ArticleLookup | None = None) -> str:
     seen: set[tuple[str, str | None]] = set()
     parts: list[str] = []
     total = 0
@@ -113,7 +131,7 @@ def _law_texts(matches: list[RegulationMatch]) -> str:
         if key in seen or match.source_role not in {"regulation_article", "sample"}:
             continue
         seen.add(key)
-        text = match.content.strip()[:_MAX_ARTICLE_CHARS]
+        text = _full_text(match, article_lookup).strip()[:_MAX_ARTICLE_CHARS]
         if total + len(text) > _MAX_TOTAL_CHARS:
             break
         total += len(text)
@@ -127,6 +145,7 @@ def _build_user_prompt(
     items: list[RequiredDocumentItem],
     matches: list[RegulationMatch],
     attachments: list[RequiredDocumentItem] = (),
+    article_lookup: ArticleLookup | None = None,
 ) -> str:
     analysis = analysis or {}
     transaction = {
@@ -148,7 +167,7 @@ def _build_user_prompt(
     return (
         "거래 정보:\n" + json.dumps({k: v for k, v in transaction.items() if v}, ensure_ascii=False)
         + "\n\n필요서류 후보:\n" + json.dumps(candidates, ensure_ascii=False)
-        + "\n\n법령 원문:\n" + _law_texts(matches)
+        + "\n\n법령 원문:\n" + _law_texts(matches, article_lookup)
     )
 
 
@@ -258,6 +277,7 @@ def judge_required_documents(
     reason_code: ReasonCode,
     regulation_matches: list[RegulationMatch] | None,
     analysis: dict[str, Any] | None = None,
+    article_lookup: ArticleLookup | None = None,
 ) -> RequiredDocumentsResult:
     """서류 후보마다 해당 / 조건부 / 해당 없음을 판단해 결과를 고친다. 판단 못 하면 그대로 두고 안내한다."""
 
@@ -276,8 +296,8 @@ def judge_required_documents(
     attachments = [item for item in items if item.attachment_of]
     if not judged_items:
         return result
-    user_prompt = _build_user_prompt(reason_code, analysis, judged_items, matches, attachments)
-    articles = _article_texts(matches)
+    user_prompt = _build_user_prompt(reason_code, analysis, judged_items, matches, attachments, article_lookup)
+    articles = _article_texts(matches, article_lookup)
     key = _cache_key(user_prompt, [t.label for t in fallback.select_tiers(mode, tiers)])
     with _cache_lock:
         cached = _cache.get(key)

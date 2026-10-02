@@ -238,3 +238,18 @@ def test_known_payment_article_uses_exact_lookup(monkeypatch, tmp_path):
     matches = retriever.get_articles(("제4-2조제1항",))
     assert [match.article.replace(" ", "") for match in matches] == ["제4-2조"]
     assert "제7-2조" not in matches[0].content
+
+
+def test_article_text_returns_the_full_parent_article():
+    """검색 결과는 조문 일부일 수 있어, 판단용으로 색인에 저장한 조문 전문을 돌려준다."""
+
+    retriever = RagRetriever.__new__(RagRetriever)
+    retriever._parents = {
+        "a": {"law_name": "외국환거래규정", "article": "제9-39조", "content": "제9-39조 ② … 1. …", "source_role": "regulation_article"},
+        "b": {"law_name": "외국환거래규정", "article": "제9-39조", "content": "제9-39조 ② … 1. … 2. 주거용 주택", "source_role": "regulation_article"},
+        "c": {"law_name": "외국환거래법", "article": "제9-39조", "content": "다른 법령", "source_role": "regulation_article"},
+    }
+
+    assert retriever.article_text("외국환거래규정", "제9-39조").endswith("2. 주거용 주택")
+    assert retriever.article_text("외국환거래규정", "제1-1조") is None
+    assert retriever.article_text("외국환거래규정", None) is None

@@ -372,6 +372,7 @@ def render() -> None:
                         reason_code=reason_code,
                         regulation_matches=st.session_state.regulation_matches,
                         analysis=analysis.model_dump() if analysis else None,
+                        article_lookup=_get_rag_retriever().article_text,
                     )
                     st.session_state.required_documents_for_code = rag_cache_key
 
