@@ -525,6 +525,16 @@ def _dedupe_extracted(
     return documents
 
 
+# 해외유학생(외국의 교육·연구기관에서 수학·연구·연수하는 자)에 해당하는 사유코드 이름 표시.
+_STUDY_ABROAD_NAME_CUES = ("유학", "연수", "학비", "등록금", "교환학생")
+
+
+def _is_study_abroad(reason_code: ReasonCode) -> bool:
+    """사유코드 이름으로 해외유학생 거래인지 본다(태그·키워드는 예시 데이터라 섞여 있을 수 있음)."""
+
+    return any(cue in reason_code.name for cue in _STUDY_ABROAD_NAME_CUES)
+
+
 def _extract_from_matches(
     regulation_matches: list[RegulationMatch] | None,
     *,
@@ -563,6 +573,9 @@ def _extract_from_matches(
         named = _extract_named_forms(scope)
         numbered = _extract_numbered_document_items(scope)
         descriptive = _extract_descriptive_documents(scope)
+        if reason_code is not None and not _is_study_abroad(reason_code):
+            # 제4-5조제2항 단서의 재학증명서는 해외유학생에게만 해당한다(해외출장 체재비 등 제외).
+            descriptive = [name for name in descriptive if "재학" not in name]
         documents = _dedupe_extracted(
             named + numbered + descriptive, scope, max_documents, match.article, match.law_name
         )
