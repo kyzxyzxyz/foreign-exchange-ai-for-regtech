@@ -407,3 +407,39 @@ def test_pdf_line_break_inside_document_name_is_joined():
     result = build_required_documents_result(reason_code, [match])
 
     assert [item.name for item in result.items] == ["지급등의 사유와 금액을 입증하는 서류"]
+
+
+def test_enrollment_certificate_only_for_study_abroad():
+    """제4-5조제2항 단서의 재학증명서는 해외유학생에게만 해당한다. 해외출장 체재비에는 넣지 않는다."""
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+
+    match = RegulationMatch(
+        law_name="외국환거래규정",
+        article="제4-5조",
+        file_name="외국환거래규정.pdf",
+        content=(
+            "제4-5조(해외여행경비 지급절차)\n"
+            "② 해외체재자 및 해외유학생이 해외여행경비를 지급하고자 하는 경우에는 거래외국환은행을 "
+            "지정하여야 하며, 해외체재 또는 해외유학을 입증할 수 있는 서류를 제출하여야 한다. 다만, "
+            "해외유학생은 이후에도 매연도별로 외국교육기관의 장이 발급하는 재학증명서 등 재학사실을 "
+            "입증할 수 있는 서류를 제출하여야 한다."
+        ),
+        score=0.75,
+    )
+
+    def documents(code: str, name: str) -> list[str]:
+        reason_code = ReasonCode(
+            code=code, name=name, category="경상거래", description=f"{name} 관련 외환거래 (경상거래)",
+            keywords=[name, "체재비", "유학"], required_documents=["CSV 테스트 서류"],
+            regulation_tags=["STUDY_ABROAD", "CURRENT_TRANSACTION"],
+        )
+        return [item.name for item in build_required_documents_result(reason_code, [match]).items]
+
+    trip = documents("FX-0024", "해외출장 체재비")
+    assert "해외체재 또는 해외유학을 입증할 수 있는 서류" in trip
+    assert not any("재학" in name for name in trip)
+
+    study = documents("FX-0021", "해외유학비(등록금)")
+    assert "재학증명서 등 재학사실을 입증할 수 있는 서류" in study
