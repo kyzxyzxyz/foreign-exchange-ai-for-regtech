@@ -408,3 +408,25 @@ def test_pdf_line_break_inside_document_name_is_joined():
 
     assert [item.name for item in result.items] == ["지급등의 사유와 금액을 입증하는 서류"]
 
+
+
+def test_form_reference_prefers_the_form_written_before_the_name():
+    """'별지 제7-2호 서식의 금전의 대차계약신고서[증권발행의 경우에는 별지 제7-5호 …]'는 제7-2호다."""
+
+    scope = (
+        "차입시 별지 제7-2호 서식의 금전의 대차계약신고서[증권발행의 경우에는 별지 제7-5호 서식의 "
+        "증권발행신고서]에 차입자금의 용도 등을 기재하여 제출하여야 한다."
+    )
+    assert mapper_module._form_reference_for_name(scope, "대차계약신고서") == "별지 제7-2호 서식"
+    assert mapper_module._form_reference_for_name(scope, "증권발행신고서") == "별지 제7-5호 서식"
+
+
+def test_form_attachments_are_linked_to_their_declaration():
+    documents = [
+        mapper_module._ExtractedDocument(name="부동산취득신고(수리)서", form_reference="별지 제9-12호 서식"),
+        mapper_module._ExtractedDocument(name="부동산매매계약서", form_reference="별지 제9-12호 서식"),
+    ]
+    linked = mapper_module._link_form_attachments(documents, {"부동산매매계약서": "별지 제9-12호 서식"})
+
+    assert linked[0].attachment_of is None
+    assert linked[1].attachment_of == "부동산취득신고(수리)서"
