@@ -19,7 +19,7 @@ const TYPES={
     select("residence_status","거주자 구분",x.residence_status||"RESIDENT",[["RESIDENT","거주자"],["NON_RESIDENT","비거주자"],["FOREIGN_RESIDENT","외국인 거주자"]])+
     field("credit_rating","신용등급",x.credit_rating||1,"number","required min=1 max=10")+field("annual_remittance_limit_usd","연간 송금한도(USD)",x.annual_remittance_limit_usd||0,"number","required min=0 step=0.01")+
     field("annual_accumulated_usd","연간 누계(USD)",x.annual_accumulated_usd||0,"number","required min=0 step=0.01")+select("designated_bank_status","지정은행",x.designated_bank_status||"NONE",[["SELF","당행"],["OTHER","타행"],["NONE","없음"]])+
-    field("designated_purpose","지정목적",x.designated_purpose||"")+`<label class="admin-check"><input name="is_delinquent_borrower" type="checkbox" ${x.is_delinquent_borrower?"checked":""}> 체납 차주</label>`,
+    field("designated_purpose","지정목적",x.designated_purpose||"")+`<label class="admin-check"><input name="is_delinquent_borrower" type="checkbox" ${x.is_delinquent_borrower?"checked":""}> 체납 여부</label>`,
     parse:(d,f)=>({...d,name_eng:d.name_eng||null,credit_rating:Number(d.credit_rating),annual_remittance_limit_usd:d.annual_remittance_limit_usd,annual_accumulated_usd:d.annual_accumulated_usd,designated_purpose:d.designated_purpose||null,is_delinquent_borrower:f.elements.is_delinquent_borrower.checked})},
   "reason-codes":{title:"사유코드",key:x=>`${x.code} · ${x.name}`,form:x=>
     field("code","코드",x.code||"FX-","text","required pattern='FX-[0-9]{4}'")+field("name","명칭",x.name,"text","required")+field("category","분류",x.category,"text","required")+
