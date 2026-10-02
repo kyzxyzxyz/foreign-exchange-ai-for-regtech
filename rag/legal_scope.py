@@ -23,7 +23,7 @@ _TAG_TO_DOMAIN = {
     "TRAVEL": "TRAVEL", "TRADE": "TRADE", "SERVICE": "SERVICE",
     "IP_ROYALTY": "IP_ROYALTY", "FINANCE_COST": "FINANCE_COST",
     "INVESTMENT_INCOME": "INVESTMENT_INCOME", "PERSONAL": "PERSONAL_TRANSFER",
-    "IMMIGRATION_GIFT_INHERITANCE": "PERSONAL_TRANSFER",
+    "IMMIGRATION_GIFT_INHERITANCE": "PERSONAL_TRANSFER", "BRANCH": "BRANCH",
     "SECURITIES_INVESTMENT": "SECURITIES", "LOAN": "LOAN", "WAGE_OTHER": "WAGE",
 }
 
@@ -33,6 +33,8 @@ _DOMAIN_PATTERNS: dict[str, tuple[str, ...]] = {
     OTHER_FX_OPERATOR: ("기타전문외국환업무", "기타 전문외국환업무"),
     "REAL_ESTATE": ("부동산", "임차권", "부동산취득"),
     "FDI": ("해외직접투자", "직접투자", "현지법인"),
+    # 해외지사(해외지점·해외사무소)는 외국환거래규정 제9장 제2절(제9-17조~)로 해외직접투자 신고와 다르다.
+    "BRANCH": ("해외지사", "해외지점", "해외사무소"),
     "STUDY_ABROAD": ("해외유학", "해외유학생", "유학경비", "재학증명"),
     "TRAVEL": ("해외여행", "여행경비", "해외체재자"),
     "TRADE": ("중계무역", "수출입대금", "수입대금", "수출대금", "물품대금"),
@@ -110,8 +112,11 @@ def classify_article_scope(*, text: str, title: str = "", chapter: str = "",
             scores[domain] += 8
     primary = max(scores, key=scores.get) if scores else UNKNOWN
     domains = {primary} if primary != UNKNOWN else set()
+    # 제4-5조제2항처럼 해외체재자와 해외유학생을 함께 정한 조문은 두 영역 모두에 해당한다.
     if primary == "TRAVEL" and "해외유학생" in body:
         domains.add("STUDY_ABROAD")
+    if primary == "STUDY_ABROAD" and "해외체재자" in body:
+        domains.add("TRAVEL")
     return ArticleScope(primary, frozenset(domains), primary in _OPERATOR_DOMAINS,
                         primary == PAYMENT_INSTRUMENT)
 
