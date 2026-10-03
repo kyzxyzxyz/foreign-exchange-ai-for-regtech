@@ -33,6 +33,12 @@ def render() -> None:
     required = st.session_state.required_documents
 
     recipient = transaction.recipient_info
+    # 국가 단위 제재·수취 국가와 수취은행 국가 불일치는 ⑤와 같은 기준으로 다시 잡는다.
+    country_issues = (
+        country_warnings(recipient.recipient_country, swift_result.country_code)
+        if isinstance(swift_result, SwiftLookupResult)
+        else []
+    )
 
     with st.container(border=True, key="fx_card_summary"):
         theme.section_title("⑥", "외환거래 처리 요약", "전체 거래 정보를 확인한 뒤 최종 처리를 완료하세요.")
@@ -87,6 +93,8 @@ def render() -> None:
                 st.markdown("**[SWIFT]**")
                 if isinstance(swift_result, SwiftLookupResult):
                     st.write("제재 데이터 " + ("⚠️ 등재" if swift_result.is_sanctioned else "정상"))
+                    if country_issues:
+                        st.write("⚠️ 수취 국가 확인 필요")
                     st.caption(f"예상 소요시간 {swift_result.estimated_days or '-'}")
                 else:
                     st.caption("SWIFT 조회 결과 없음")
@@ -114,12 +122,6 @@ def render() -> None:
         swift_not_queried = swift_result is None
         # 등록되지 않은 SWIFT BIC는 확인 체크로도 넘길 수 없다(⑤에서 다시 조회해야 함).
         swift_not_found = isinstance(swift_result, SwiftLookupNotFound)
-        # 국가 단위 제재·수취 국가와 수취은행 국가 불일치는 ⑤와 같은 기준으로 다시 잡는다.
-        country_issues = (
-            country_warnings(recipient.recipient_country, swift_result.country_code)
-            if isinstance(swift_result, SwiftLookupResult)
-            else []
-        )
         # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류,
         # '(요구 시)' 조건부 서류, 은행원이 해당 없음으로 처리한 서류는 빼고,
         # 판정이 붙인 취득경위 입증서류는 항상 본다.
