@@ -75,6 +75,13 @@ class RequiredDocumentItem(BaseModel):
     applicability_note: str | None = Field(
         default=None, description="조건부면 조건, 해당 없음이면 사유(법령 원문 기준)"
     )
+    ai_suggestion: Literal["conditional", "not_applicable"] | None = Field(
+        default=None, description="AI가 조건부·해당 없음으로 봤지만 근거 구절을 원문에서 확인하지 못해 따르지 않은 판단"
+    )
+    ai_reason: str | None = Field(default=None, description="ai_suggestion의 AI 판단 이유(근거 미확인)")
+    not_applicable_reason: str | None = Field(
+        default=None, description="은행원이 이 거래에 해당 없음으로 처리한 사유(받은 서류 체크 대신)"
+    )
 
 
 class RequiredDocumentsResult(BaseModel):

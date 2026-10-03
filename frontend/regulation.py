@@ -20,6 +20,13 @@ from rag.retriever import RagRetriever, build_required_document_query
 from services.fx_rate import convert_to_usd
 from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.applicability import judge_required_documents
+from services.reason_code.document_record import (
+    MAX_REASON_LENGTH,
+    NOT_APPLICABLE_REASONS,
+    cascaded_reason,
+    documents_record,
+    is_generic_evidence,
+)
 from services.reason_code.mapper import build_required_documents_result
 from frontend import theme
 from utils.labels import DESIGNATED_BANK_STATUS_LABELS, label
@@ -56,6 +63,57 @@ def _get_rag_retriever() -> RagRetriever:
     _get_reason_code_mapper()와 동일한 이유."""
 
     return RagRetriever()
+
+
+def _can_mark_not_applicable(
+    item: RequiredDocumentItem, reason_docs_required: bool, procedure_documents: list[str]
+) -> bool:
+    """체크해야 진행할 수 있는 사유코드 서류만 해당 없음으로 처리할 수 있다.
+
+    제4-2조 지급 증빙서류와 지급 절차 판정이 붙인 서류는 이 거래에 필요하다고 이미 정해진
+    서류라 제외한다.
+    """
+
+    return (
+        reason_docs_required
+        and not item.is_conditional
+        and item.name not in procedure_documents
+        and not is_generic_evidence(item.name)
+    )
+
+
+def _not_applicable_reason(prefix: str, name: str) -> str | None:
+    """세션에 남은 해당 없음 토글·사유 위젯 값으로 확정된 사유를 돌려준다(없으면 None)."""
+
+    if not st.session_state.get(f"na_{prefix}_{name}"):
+        return None
+    choice = st.session_state.get(f"na_reason_{prefix}_{name}")
+    if choice == NOT_APPLICABLE_REASONS[-1]:
+        choice = (st.session_state.get(f"na_text_{prefix}_{name}") or "").strip()
+    return choice or None
+
+
+def _not_applicable_form(prefix: str, name: str) -> str | None:
+    st.selectbox(
+        "해당 없음 사유",
+        NOT_APPLICABLE_REASONS,
+        index=None,
+        placeholder="사유 선택",
+        key=f"na_reason_{prefix}_{name}",
+        label_visibility="collapsed",
+    )
+    if st.session_state.get(f"na_reason_{prefix}_{name}") == NOT_APPLICABLE_REASONS[-1]:
+        st.text_input(
+            "해당 없음 사유 입력",
+            max_chars=MAX_REASON_LENGTH,
+            placeholder="사유 입력",
+            key=f"na_text_{prefix}_{name}",
+            label_visibility="collapsed",
+        )
+    reason = _not_applicable_reason(prefix, name)
+    if not reason:
+        st.caption("⚠️ 해당 없음 사유를 선택하거나 입력해야 다음 단계로 진행할 수 있습니다.")
+    return reason
 
 
 def render() -> None:
@@ -404,20 +462,61 @@ def render() -> None:
                     ]
                     + [item for item in base_items if item.is_conditional]
                 )
+                # 첨부서류는 신고서의 해당 없음을 따르므로, 신고서 위젯이 아래에 그려지더라도
+                # 그 값을 먼저 읽을 수 있게 처리한다.
+                na_reasons = {
+                    item.name: _not_applicable_reason(doc_key_prefix, item.name)
+                    for item in display_items
+                    if _can_mark_not_applicable(item, reason_docs_required, procedure_documents)
+                }
                 for item in display_items:
-                    checked = st.checkbox(
-                        ("[신고 의무] " if item.item_type == "report_duty" else "") + item.name,
-                        value=item.checked,
-                        key=f"doc_{doc_key_prefix}_{item.name}",
-                        help=item.applicability_note,
+                    label_text = ("[신고 의무] " if item.item_type == "report_duty" else "") + item.name
+                    parent_reason = na_reasons.get(item.attachment_of or "")
+                    if parent_reason:
+                        reason = cascaded_reason(item.attachment_of, parent_reason)
+                        st.checkbox(f"~~{label_text}~~", value=False, disabled=True,
+                                    key=f"doc_na_child_{doc_key_prefix}_{item.name}")
+                        st.caption(f"⊘ 해당 없음: {reason}")
+                        updated_items.append(
+                            item.model_copy(update={"checked": False, "not_applicable_reason": reason})
+                        )
+                        continue
+                    eligible = item.name in na_reasons
+                    if eligible:
+                        box_col, na_col = st.columns([0.74, 0.26], vertical_alignment="center")
+                    else:
+                        box_col, na_col = st.container(), None
+                    na_on = na_col is not None and na_col.toggle("해당 없음", key=f"na_{doc_key_prefix}_{item.name}")
+                    with box_col:
+                        checked = st.checkbox(
+                            f"~~{label_text}~~" if na_on else label_text,
+                            value=item.checked,
+                            key=f"doc_{doc_key_prefix}_{item.name}",
+                            help=item.applicability_note,
+                            disabled=na_on,
+                        )
+                    reason = None
+                    if na_on:
+                        reason = _not_applicable_form(doc_key_prefix, item.name)
+                    elif item.ai_suggestion:
+                        verdict = "이 거래에 해당 없음" if item.ai_suggestion == "not_applicable" else "조건부"
+                        st.caption(
+                            f"🤖 AI 판단(근거 미확인): {verdict}"
+                            + (f" — {item.ai_reason}" if item.ai_reason else "")
+                        )
+                    updated_items.append(
+                        item.model_copy(
+                            update={"checked": checked and not na_on, "not_applicable_reason": reason}
+                        )
                     )
-                    updated_items.append(item.model_copy(update={"checked": checked}))
                 required.items = updated_items
 
                 # '(요구 시)' 조건부 서류와 참고용 서류는 체크하지 않아도 다음 단계 진행을
                 # 막지 않는다. 판정이 붙인 서류(취득경위 입증서류)는 항상 체크해야 한다.
+                # 은행원이 사유를 남기고 해당 없음으로 처리한 서류도 진행을 막지 않는다.
                 all_checked = all(
                     item.checked
+                    or bool(item.not_applicable_reason)
                     or item.is_conditional
                     or not (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
                     for item in updated_items
@@ -504,7 +603,10 @@ def render() -> None:
                 with get_session() as session:
                     row = session.get(TransactionORM, st.session_state.db_transaction_id)
                     if row is not None:
-                        row.required_documents_checked = {i.name: i.checked for i in updated_items}
+                        row.required_documents_checked = documents_record(
+                            {i.name: i.checked for i in updated_items if not i.not_applicable_reason},
+                            {i.name: i.not_applicable_reason for i in updated_items if i.not_applicable_reason},
+                        )
         st.session_state.step = 5
         st.session_state.max_step_reached = max(st.session_state.max_step_reached, 5)
         st.rerun()
