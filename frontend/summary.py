@@ -16,6 +16,8 @@ from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
 from schemas.transaction import TransactionRequest
 from frontend import theme
 from frontend.regulation import PROCEDURE_DOCUMENT_NAMES
+from services.swift.country_check import country_warnings
+from utils.countries import country_label
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
 from utils.logging import get_logger
 
@@ -31,6 +33,12 @@ def render() -> None:
     required = st.session_state.required_documents
 
     recipient = transaction.recipient_info
+    # 국가 단위 제재·수취 국가와 수취은행 국가 불일치는 ⑤와 같은 기준으로 다시 잡는다.
+    country_issues = (
+        country_warnings(recipient.recipient_country, swift_result.country_code)
+        if isinstance(swift_result, SwiftLookupResult)
+        else []
+    )
 
     with st.container(border=True, key="fx_card_summary"):
         theme.section_title("⑥", "외환거래 처리 요약", "전체 거래 정보를 확인한 뒤 최종 처리를 완료하세요.")
@@ -58,7 +66,7 @@ def render() -> None:
             with st.container(border=True, key="fx_card_sum_recipient"):
                 st.markdown("**[수취인]**")
                 st.write(recipient.recipient_name or "-")
-                st.caption(recipient.recipient_country or "-")
+                st.caption(country_label(recipient.recipient_country))
 
             with st.container(border=True, key="fx_card_sum_bank"):
                 st.markdown("**[수취은행]**")
@@ -85,6 +93,8 @@ def render() -> None:
                 st.markdown("**[SWIFT]**")
                 if isinstance(swift_result, SwiftLookupResult):
                     st.write("제재 데이터 " + ("⚠️ 등재" if swift_result.is_sanctioned else "정상"))
+                    if country_issues:
+                        st.write("⚠️ 수취 국가 확인 필요")
                     st.caption(f"예상 소요시간 {swift_result.estimated_days or '-'}")
                 else:
                     st.caption("SWIFT 조회 결과 없음")
@@ -130,7 +140,7 @@ def render() -> None:
         procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
         needs_ack = (
             sanction_flag or swift_not_queried or swift_not_found or docs_incomplete or reason_missing
-            or bool(procedure_blocked)
+            or bool(procedure_blocked) or bool(country_issues)
         )
 
         ack = True
@@ -138,6 +148,7 @@ def render() -> None:
             unresolved = []
             if sanction_flag:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
+            unresolved.extend(country_issues)
             if procedure_blocked:
                 unresolved.append(f"**지급절차 판정**: {procedure_blocked}")
             if swift_not_found:

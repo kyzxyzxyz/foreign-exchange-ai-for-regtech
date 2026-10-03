@@ -51,6 +51,7 @@ from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services.reason_code.applicability import judge_required_documents
 from services.reason_code.document_record import documents_record, documents_summary
+from services.swift.country_check import country_warnings
 from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service
 from services.system_lookup.processed import ProcessedRemittances, processed_by_identification
@@ -58,6 +59,7 @@ from services.ocr import get_ocr_service
 from services.ocr.base import OCRError, OCRExtractionResult
 from utils.kst import format_kst
 from utils.masking import mask_account_number, mask_identification_no
+from utils.countries import countries as country_list, country_name, is_known_country
 from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -65,13 +67,6 @@ ALLOWED = {".pdf": {"application/pdf"}, ".jpg": {"image/jpeg"}, ".jpeg": {"image
 # 브라우저·OS에 따라 파일 종류를 모르면 이 값으로 보낸다. 실제 형식은 아래
 # _magic_ok()가 파일 앞부분으로 확인하므로 이 값도 받는다.
 GENERIC_CONTENT_TYPES = {"application/octet-stream"}
-COUNTRIES = {
-    "US":"미국","GB":"영국","JP":"일본","CN":"중국","KR":"대한민국","DE":"독일","FR":"프랑스","CA":"캐나다","AU":"호주","SG":"싱가포르",
-    "HK":"홍콩","IN":"인도","ID":"인도네시아","VN":"베트남","TH":"태국","MY":"말레이시아","PH":"필리핀","TW":"대만","NZ":"뉴질랜드","CH":"스위스",
-    "NL":"네덜란드","BE":"벨기에","ES":"스페인","IT":"이탈리아","AT":"오스트리아","SE":"스웨덴","NO":"노르웨이","DK":"덴마크","FI":"핀란드","IE":"아일랜드",
-    "PL":"폴란드","CZ":"체코","HU":"헝가리","AE":"아랍에미리트","SA":"사우디아라비아","IL":"이스라엘","TR":"튀르키예","BR":"브라질","MX":"멕시코","ZA":"남아프리카공화국",
-    "RU":"러시아","IR":"이란","CU":"쿠바","KP":"북한",
-}
 
 class PurposeCodeMaster(Base):
     """관리자 화면에서 추가·수정 가능한 지정목적코드 서버 마스터."""
@@ -241,7 +236,7 @@ def config():
     return {"badges":[{"label":label,"value":value} for label,value in mode_badges()]}
 
 @app.get("/api/countries")
-def countries(): return [{"code":k,"name":v} for k,v in COUNTRIES.items()]
+def countries(): return country_list()
 
 @app.get("/api/banks")
 def banks(country: str = Query(min_length=2,max_length=2)):
@@ -295,8 +290,11 @@ def _validate_transaction(tx: TransactionRequest):
     # 원문 그대로 받아 다음 단계(③ 거래 문맥 분석)의 LLM이 정규화하도록 설계되어
     # 있다(섹션 3). 여기서 형식을 막으면 그 설계와 어긋나 원문이 아예 저장/전달되지
     # 못한다.
-    country=tx.recipient_info.recipient_country
-    if country and not re.fullmatch(r"[A-Z]{2}",country.upper()): raise HTTPException(422,"국가는 ISO 2자리 코드로 입력하세요.")
+    # 수취 국가는 ⑤에서 국가 단위 제재·수취은행 국가와 대조하므로 필수다.
+    country=(tx.recipient_info.recipient_country or "").strip().upper()
+    if not country: raise HTTPException(422,"수취 국가를 선택하세요.")
+    if not is_known_country(country): raise HTTPException(422,"수취 국가는 ISO 2자리 국가 코드로 입력하세요.")
+    tx.recipient_info.recipient_country=country
     bic=tx.recipient_info.swift_bic
     if bic and not is_valid_swift_bic_format(bic): raise HTTPException(422,"SWIFT BIC는 8자리 또는 11자리 형식이어야 합니다.")
 
@@ -397,11 +395,14 @@ def documents(transaction_id:int,payload:DocumentsPayload):
     return {"ok":True}
 
 @app.get("/api/swift/{code}")
-def swift(code:str):
+def swift(code:str,country:str|None=Query(default=None,max_length=2)):
     normalized=normalize_swift_bic(code)
     if not is_valid_swift_bic_format(normalized): raise HTTPException(422,"SWIFT BIC 형식을 확인하세요.")
     result=SwiftService().lookup(normalized or "")
     body=jsonable_encoder(result);body["found"]=not hasattr(result,"found") or result.found
+    # 수취 국가가 국가 단위 제재 대상이거나 수취은행 국가와 다르면 확인 항목으로 알려 준다.
+    body["country_warnings"]=country_warnings(country,result.country_code) if body["found"] else []
+    if body["found"]:body["country_name"]=country_name(result.country_code)
     return body
 
 @app.post("/api/transactions/{transaction_id}/complete")
