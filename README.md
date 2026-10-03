@@ -357,6 +357,8 @@ python -m database.seed --reset    # 지우고 CSV에서 다시 적재
 |---|---|---|
 | 사유코드 | `data/reason_codes.csv` | 약 100건. `data/generate_reason_codes.py`로 만든 시연용 데이터. 영역 태그(예: `BRANCH` 해외지사, `TRAVEL` 해외체재)와 거래별 키워드를 사유코드마다 지정합니다. 이미 적재된 DB는 seed가 고치기 전 예시(`reason_codes_previous.csv`)와 같은 사유코드만 새 값으로 갱신합니다(관리자가 고친 사유코드는 유지). |
 | SWIFT/제재 | `data/swift_sanction_master.csv` | 31건 수기 큐레이션(정상 25, 제재 6: 러시아·이란·북한·쿠바) |
+| 국가 | `data/countries.csv` | ISO 3166-1 전체 249개국과 한글 이름. 주요 44개국(`major=1`)을 목록 앞에 둡니다 |
+| 국가 단위 제재 | `data/sanctioned_countries.csv` | 시연용 기준 4개국(북한·이란·쿠바·미얀마)과 사유. 실제 업무는 컴플라이언스 부서의 최신 목록을 따릅니다 |
 | 등록 고객 | `data/registered_customers.csv` | 100건. `data/generate_registered_customers.py`로 생성 |
 | 지정목적코드 | `services/designated_purpose_codes.py` | 3자리 코드 100가지. 시연용으로 임의 정의 |
 
@@ -406,6 +408,7 @@ pytest
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
 | `test_reason_code.py` | 사유코드 Vector Search, 일치 키워드(띄어쓰기 무시), 필요서류 추출 |
 | `test_applicability.py` | 필요서류 적용 판단(해당·조건부·해당 없음, 근거 구절 확인, 제4-2조 일반 증빙 유지, 판단 실패 시 안내, 근거 미확인 AI 판단 남김) |
+| `test_country_check.py` | 전체 국가 목록, 수취 국가 필수, 국가 단위 제재·수취은행 국가 불일치 경고 |
 | `test_document_record.py` | 필요서류 확인 기록(받음·해당 없음 사유 검증, 처리 로그 요약, 예전 기록 읽기, 배포 API 저장) |
 | `test_law_api.py` | 법령 API 응답 파싱, 별지 서식 HWP 본문·첨부서류 추출 |
 | `test_rag.py` | Chunking, PDF 로더, 조문 검색 |
@@ -422,7 +425,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 236건 중 235건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 241건 중 240건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -517,6 +520,19 @@ tests/                      # pytest
 
 ### 공통 (Streamlit 포함)
 
+- **필수 항목 안내**: 무엇을 해야 다음 단계로 갈 수 있는지 화면에서 바로 보이게 합니다.
+  - ② 필수 항목(*)은 고객유형·거주자구분·수취인 유형·수취 국가입니다. 배포 화면은 '다음' 옆에 "필수 항목(*)
+    N개를 선택하세요"를 보여 주고, 비운 채 '다음'을 누르면 빈 칸을 모두 빨간 테두리와 "필수 입력
+    항목입니다"로 표시한 뒤 첫 칸으로 이동합니다. Streamlit은 빠진 항목 이름을 모아 알려 줍니다.
+    수취 국가는 전체 249개국 중에서 고르며(주요 44개국 먼저, 나머지 가나다순), 서버도 비어 있거나
+    모르는 국가 코드면 저장하지 않습니다.
+  - ③ '분석 시작'은 ②를 확정했고 송금 목적이 있어야 켜지며, 꺼져 있으면 이유를 보여 줍니다.
+  - ④ '다음'이 꺼져 있으면 "필요서류 N건을 체크하거나 해당 없음으로 처리하세요"(해당 없음으로
+    처리할 수 없는 서류만 남으면 "확인해 체크하세요"), 판정 확인 체크가 남았으면 그 안내를 보여 줍니다.
+- **⑤ 수취 국가 확인**: SWIFT 제재 표시는 은행 단위라, 수취 국가도 함께 대조합니다. 수취 국가나
+  수취은행 국가가 국가 단위 제재 대상(`data/sanctioned_countries.csv`)이거나 수취 국가와 수취은행
+  국가가 다르면 결과 맨 위를 "확인 필요 — 수취 국가"로 바꾸고 이유를 보여 주며, 확인 체크를 해야
+  넘어갑니다. ⑥ 확인 항목에도 같은 내용이 잡힙니다. 자동으로 거절하지는 않습니다.
 - **④ 지급절차 판정 규칙**: 외국환거래규정(2026-01-01 시행 개정 반영) 금액 기준을 그대로
   비교합니다. 자세한 조문은 설계 문서 29절에 있습니다.
 

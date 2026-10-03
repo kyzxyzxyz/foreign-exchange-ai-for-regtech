@@ -404,6 +404,7 @@ def render() -> None:
         required: RequiredDocumentsResult | None = None
         updated_items: list[RequiredDocumentItem] = []
         all_checked = True
+        pending_docs: list[RequiredDocumentItem] = []
 
         with col_docs:
             st.markdown("##### 📄 필요서류 (은행원 직접 확인)")
@@ -514,13 +515,17 @@ def render() -> None:
                 # '(요구 시)' 조건부 서류와 참고용 서류는 체크하지 않아도 다음 단계 진행을
                 # 막지 않는다. 판정이 붙인 서류(취득경위 입증서류)는 항상 체크해야 한다.
                 # 은행원이 사유를 남기고 해당 없음으로 처리한 서류도 진행을 막지 않는다.
-                all_checked = all(
-                    item.checked
-                    or bool(item.not_applicable_reason)
-                    or item.is_conditional
-                    or not (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
+                pending_docs = [
+                    item
                     for item in updated_items
-                )
+                    if not (
+                        item.checked
+                        or bool(item.not_applicable_reason)
+                        or item.is_conditional
+                        or not (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
+                    )
+                ]
+                all_checked = not pending_docs
                 if updated_items and not all_checked:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
                 if required.excluded_items:
@@ -577,7 +582,14 @@ def render() -> None:
 
         st.divider()
         if require_doc_check and not all_checked:
-            st.caption("⚠️ 필요서류를 모두 체크해야 다음 단계로 진행할 수 있습니다.")
+            # 무엇을 해야 넘어갈 수 있는지 남은 건수와 함께 알려 준다(배포 화면과 같음).
+            if any(
+                _can_mark_not_applicable(item, reason_docs_required, procedure_documents)
+                for item in pending_docs
+            ):
+                st.caption(f"⚠️ 필요서류 {len(pending_docs)}건을 체크하거나 해당 없음으로 처리하세요.")
+            else:
+                st.caption(f"⚠️ 필요서류 {len(pending_docs)}건을 확인해 체크하세요.")
 
         foot_left, foot_right = st.columns([1.08, 0.92])
         with foot_left:
