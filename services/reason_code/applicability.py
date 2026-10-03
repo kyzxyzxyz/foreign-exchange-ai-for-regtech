@@ -247,7 +247,8 @@ def _parse(
                 verified = False
             if value != "required" and not verified:
                 # 필수 서류를 조건부로 낮추거나 빼는 판단은 원문 근거 구절을 확인했을 때만 따른다.
-                decisions[index] = ("unverified", _UNVERIFIED_LOOSENING)
+                # 따르지 않은 판단과 이유는 은행원이 "해당 없음" 처리를 판단할 때 참고하도록 남긴다.
+                decisions[index] = (f"unverified:{value}", note)
                 continue
             decisions[index] = (value, note)
     if not decisions:
@@ -332,7 +333,7 @@ def judge_required_documents(
             value, note = decisions[index]
             # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼거나 조건부로 낮추지 않는다.
             # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
-            if _is_generic(item.name) and value in {"not_applicable", "conditional", "unverified"}:
+            if _is_generic(item.name) and value != "required":
                 value, note = "required", None
             by_name[item.name] = (value, note)
 
@@ -341,7 +342,7 @@ def judge_required_documents(
     for item in items:
         if item.attachment_of:
             parent = by_name.get(item.attachment_of)
-            if parent is None or parent[0] == "unverified":
+            if parent is None or parent[0].startswith("unverified"):
                 kept.append(item)
                 continue
             value = parent[0]
@@ -357,8 +358,16 @@ def judge_required_documents(
             continue
         else:
             value, note = by_name[item.name]
-            if value == "unverified":
-                kept.append(item.model_copy(update={"applicability_note": note}))
+            if value.startswith("unverified"):
+                kept.append(
+                    item.model_copy(
+                        update={
+                            "applicability_note": _UNVERIFIED_LOOSENING,
+                            "ai_suggestion": value.split(":", 1)[1],
+                            "ai_reason": note,
+                        }
+                    )
+                )
                 continue
         updated = item.model_copy(
             update={
