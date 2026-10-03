@@ -369,7 +369,9 @@ def render() -> None:
             # 결과가 화면에 남아있지 않도록 전부 초기화한다.
             st.session_state.analysis = None
             st.session_state.reason_code_candidates = []
+            st.session_state.reason_code_viewing = None
             st.session_state.confirmed_reason_code = None
+            st.session_state.regulation_views = {}
             st.session_state.regulation_matches = []
             st.session_state.required_documents = None
             st.session_state.swift_result = None

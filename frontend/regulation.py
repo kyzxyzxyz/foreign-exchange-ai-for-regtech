@@ -1,4 +1,4 @@
-"""화면 4 - 관련 법령 및 필요서류 (섹션 29, 15~18).
+"""화면 4 - 사유코드 확정 · 관련 법령 · 필요서류 (섹션 29, 15~18).
 
 RAG 검색 결과는 은행원의 업무 참고 정보이며 법률적 최종 판단이 아니다.
 필요서류는 RAG(사유코드 기준)가 안내하되, 실제 서류 확인은 은행원이
@@ -116,8 +116,47 @@ def _not_applicable_form(prefix: str, name: str) -> str | None:
     return reason
 
 
+def _render_reason_switch(reason_code) -> None:
+    """③ 후보를 바꿔 가며 비교한다. 바꾸면 그 후보 기준으로 다시 그린다(확정은 '다음')."""
+
+    candidates = st.session_state.reason_code_candidates or []
+    confirmed = st.session_state.confirmed_reason_code
+    with st.container(border=True, key="fx_card_reason_switch"):
+        badge = " ✓ 확정" if confirmed is not None and confirmed.code == reason_code.code else ""
+        st.caption(f"비교 중인 사유코드{badge}")
+        st.markdown(f"**{reason_code.code} · {reason_code.name}** ({reason_code.category})")
+        if len(candidates) < 2:
+            return
+        views = st.session_state.regulation_views
+        labels = {
+            c.reason_code.code: (
+                "✓ "
+                if c.reason_code.code != reason_code.code
+                and any(key.startswith(f"{c.reason_code.code}|") for key in views)
+                else ""
+            )
+            + f"{c.reason_code.code} · {c.reason_code.name} {c.score:.0%}"
+            for c in candidates
+        }
+        picked = st.pills(
+            "다른 후보로 바꿔 보기 · ✓는 이미 본 후보입니다. 아래 '다음'을 누르면 지금 보고 있는 사유코드로 확정됩니다.",
+            list(labels),
+            format_func=lambda code: labels[code],
+            default=reason_code.code,
+            key=f"fx_reason_switch_{reason_code.code}",
+        )
+        if picked and picked != reason_code.code:
+            st.session_state.reason_code_viewing = next(
+                c.reason_code for c in candidates if c.reason_code.code == picked
+            )
+            # 사유코드가 바뀌면 ④부터 다시 확인해야 하므로 ⑤·⑥의 완료 표시를 지운다(배포 화면과 같음).
+            st.session_state.max_step_reached = min(st.session_state.max_step_reached, 4)
+            st.rerun()
+
+
 def render() -> None:
-    reason_code = st.session_state.confirmed_reason_code
+    # ④에서 비교 중인 사유코드. 이 신청서의 사유코드는 '다음'을 누를 때 이것으로 확정한다.
+    reason_code = st.session_state.reason_code_viewing
     analysis = st.session_state.analysis
     transaction = st.session_state.transaction_request
     system_lookup = st.session_state.system_lookup
@@ -142,6 +181,16 @@ def render() -> None:
         # 다른 걸로 다시 선택한 경우, 옛 사유코드 기준 결과가 그대로 남아있으면
         # 안 되기 때문이다.
         stale_cache = st.session_state.get("regulation_matches_for_code") != rag_cache_key
+        saved_view = st.session_state.regulation_views.get(rag_cache_key)
+        if stale_cache and saved_view is not None:
+            # 이미 본 후보로 돌아오면 다시 검색하지 않고 그때 결과를 그대로 쓴다(체크 상태는 위젯 키로 남음).
+            st.session_state.regulation_matches = saved_view["matches"]
+            st.session_state.regulation_embedding_backend = saved_view["backend"]
+            st.session_state.required_documents = saved_view["required"]
+            st.session_state.regulation_matches_for_code = rag_cache_key
+            st.session_state.required_documents_for_code = rag_cache_key
+            st.session_state.pop("payment_procedure_forced_reason", None)
+            stale_cache = False
         if stale_cache:
             # 새 거래문맥 검색이 실패하더라도 이전 사유의 결과가 화면에 남지 않게
             # 먼저 stale 결과를 비운다.
@@ -210,7 +259,12 @@ def render() -> None:
     small_amount_exception = False
 
     with st.container(border=True, key="fx_card_regulation"):
-        theme.section_title("④", "관련 법령 · 필요서류", "RAG 검색 근거와 필요서류를 확인하고, 실제 제출 서류는 직접 대조 후 체크하세요.")
+        theme.section_title(
+            "④", "사유코드 확정 · 법령 · 필요서류",
+            "후보를 바꿔 가며 법령·필요서류를 비교하고, '다음'을 누르면 보고 있는 사유코드로 확정합니다.",
+        )
+        if reason_code is not None:
+            _render_reason_switch(reason_code)
 
         # ②단계 거래정보 확정 시 이미 조회해둔 system_lookup(당행 등록
         # 고객 마스터 또는 미등록 시 해시 Mock)을 그대로 재사용한다 - DB를
@@ -397,7 +451,7 @@ def render() -> None:
                             st.divider()
 
         if reason_code is None:
-            st.info("아직 확인된 사유코드가 없습니다. 아래는 빈 상태로 표시되며, ③단계에서 사유코드를 확인하면 관련 법령/필요서류가 채워집니다.")
+            st.info("아직 비교할 사유코드가 없습니다. ③에서 분석을 마치고 사유코드 후보를 고르면 관련 법령/필요서류가 채워집니다.")
 
         col_docs, col_law = st.columns([1.08, 0.92])
 
@@ -410,7 +464,7 @@ def render() -> None:
             st.markdown("##### 📄 필요서류 (은행원 직접 확인)")
 
             if reason_code is None:
-                st.caption("사유코드를 확인하면 이 사유코드에 필요한 서류 목록이 여기에 표시됩니다.")
+                st.caption("③에서 사유코드 후보를 고르면 이 사유코드에 필요한 서류 목록이 여기에 표시됩니다.")
             else:
                 if not reason_docs_required:
                     st.caption(
@@ -434,6 +488,11 @@ def render() -> None:
                         article_lookup=_get_rag_retriever().article_text,
                     )
                     st.session_state.required_documents_for_code = rag_cache_key
+                    st.session_state.regulation_views[rag_cache_key] = {
+                        "matches": st.session_state.regulation_matches,
+                        "backend": st.session_state.get("regulation_embedding_backend"),
+                        "required": st.session_state.required_documents,
+                    }
 
                 required = st.session_state.required_documents
                 st.caption(required.source_note or "")
@@ -536,7 +595,7 @@ def render() -> None:
         with col_law:
             st.markdown("##### 📚 관련 법령")
             if reason_code is None:
-                st.caption("사유코드를 확인하면 관련 법령 검색 결과가 여기에 표시됩니다.")
+                st.caption("③에서 사유코드 후보를 고르면 관련 법령 검색 결과가 여기에 표시됩니다.")
             else:
                 if st.session_state.get("regulation_embedding_backend") == "hash":
                     st.caption(
@@ -581,7 +640,9 @@ def render() -> None:
         require_doc_check = reason_code is not None
 
         st.divider()
-        if require_doc_check and not all_checked:
+        if reason_code is None:
+            st.caption("⚠️ ③에서 분석을 마치고 사유코드 후보를 고르세요.")
+        elif require_doc_check and not all_checked:
             # 무엇을 해야 넘어갈 수 있는지 남은 건수와 함께 알려 준다(배포 화면과 같음).
             if any(
                 _can_mark_not_applicable(item, reason_docs_required, procedure_documents)
@@ -599,7 +660,7 @@ def render() -> None:
             # CSS로 이 버튼의 wrapper만 오른쪽 끝에 붙인다.
             next_clicked = st.button(
                 "다음", type="primary", key="fx_reg_next",
-                disabled=(require_doc_check and not all_checked),
+                disabled=reason_code is None or not all_checked,
             )
 
     if next_clicked:
@@ -609,16 +670,20 @@ def render() -> None:
         st.session_state.payment_procedure_blocked_message = procedure_blocked_message
         st.session_state.payment_cumulative_added_usd = cumulative_added_usd
         st.session_state.payment_small_amount_exception = small_amount_exception
-        if required is not None:
-            st.session_state.required_documents = required
-            if st.session_state.db_transaction_id:
-                with get_session() as session:
-                    row = session.get(TransactionORM, st.session_state.db_transaction_id)
-                    if row is not None:
+        # 지금 보고 있는 사유코드를 이 신청서의 사유코드로 확정하고, 그 기준의 필요서류 확인 내역을 함께 저장한다.
+        st.session_state.confirmed_reason_code = reason_code
+        if st.session_state.db_transaction_id:
+            with get_session() as session:
+                row = session.get(TransactionORM, st.session_state.db_transaction_id)
+                if row is not None:
+                    row.confirmed_reason_code = reason_code.code
+                    if required is not None:
                         row.required_documents_checked = documents_record(
                             {i.name: i.checked for i in updated_items if not i.not_applicable_reason},
                             {i.name: i.not_applicable_reason for i in updated_items if i.not_applicable_reason},
                         )
+        if required is not None:
+            st.session_state.required_documents = required
         st.session_state.step = 5
         st.session_state.max_step_reached = max(st.session_state.max_step_reached, 5)
         st.rerun()
