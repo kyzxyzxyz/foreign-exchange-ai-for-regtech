@@ -249,11 +249,11 @@ def render() -> None:
                 st.markdown("###### 고객 정보")
                 c1, c2 = st.columns(2)
                 customer_type = c1.selectbox(
-                    "고객유형", _CUSTOMER_TYPES,
+                    "고객유형*", _CUSTOMER_TYPES,
                     format_func=lambda v: CUSTOMER_TYPE_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 residence_status = c2.selectbox(
-                    "거주자구분", _RESIDENCE_STATUSES,
+                    "거주자구분*", _RESIDENCE_STATUSES,
                     format_func=lambda v: RESIDENCE_STATUS_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 name_ko = st.text_input("고객명(한글)" + _confidence_badge(fc, "name_ko"), value=customer.name_ko or "")
@@ -279,7 +279,7 @@ def render() -> None:
                 recipient = transaction.recipient_info
                 c5, c6 = st.columns(2)
                 recipient_type = c5.selectbox(
-                    "수취인 유형", _RECIPIENT_TYPES,
+                    "수취인 유형*", _RECIPIENT_TYPES,
                     format_func=lambda v: RECIPIENT_TYPE_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
                 recipient_country = c6.text_input("수취 국가(ISO 2자리)", value=recipient.recipient_country or "")
@@ -291,8 +291,18 @@ def render() -> None:
 
                 submitted = st.form_submit_button("다음", type="primary", key="fx_ocr_next")
 
-        if submitted and (not customer_type or not residence_status or not recipient_type):
-            st.error("고객유형, 거주자구분, 수취인 유형은 반드시 선택해야 합니다.")
+        # 필수 항목(*)은 비어 있는 것을 모두 짚어 알려 준다(배포 화면과 같음).
+        missing_required = [
+            name
+            for name, value in (
+                ("고객유형", customer_type),
+                ("거주자구분", residence_status),
+                ("수취인 유형", recipient_type),
+            )
+            if not value
+        ]
+        if submitted and missing_required:
+            st.error(f"필수 입력 항목입니다: {', '.join(missing_required)}을(를) 선택하세요.")
 
         elif submitted:
             updated_customer = CustomerProfile(

@@ -20,3 +20,4 @@ input[type=checkbox],input[type=radio]{width:18px;height:18px;padding:0;margin:0
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 /* PC 화면(901px 이상): 글씨는 모바일과 같고, 사이드바가 화면 높이 안에 들어오도록 간격만 줄인다. */
 @media(min-width:901px){.nav-btn{padding:9px 12px}.brand{padding-bottom:16px}}
+.form-grid label{align-content:start}.field-invalid select,.field-invalid input,.field-invalid textarea{border-color:var(--danger);box-shadow:0 0 0 2px var(--danger-bg)}.field-error{display:block;margin-top:4px;color:var(--danger);font-size:14px;font-weight:700}

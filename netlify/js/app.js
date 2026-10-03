@@ -38,7 +38,7 @@ function renderNav(){
   const nav=$("#stepNav");nav.innerHTML="";
   STEPS.forEach(([n,label])=>{if(n===7){const hr=document.createElement("hr");hr.className="nav-separator";nav.append(hr)}const b=document.createElement("button");b.className=`nav-btn ${n===state.step?"active":""} ${n<state.maxReached&&n<=6?"done":""}`;b.textContent=n<=6?`${n}. ${label}`:label;b.onclick=()=>go(n);nav.append(b)});
 }
-function go(step){state.step=step;updateRestartButton();$$('.view').forEach(v=>v.hidden=Number(v.dataset.step)!==step);const meta=STEPS.find(x=>x[0]===step);$("#eyebrow").textContent=meta[1];$("#pageTitle").textContent=meta[2];renderNav();$("#sidebar").classList.remove("open");$("#mobileNav").setAttribute("aria-expanded","false");window.scrollTo({top:0,behavior:"smooth"});if(step===3)markCandidates();if(step===4)loadRegulation();if(step===6)renderSummary();if(step===7)loadLogs();if(step===8)loadCustomers();if(step===9)loadReasons();if(step===10)loadPurposes()}
+function go(step){state.step=step;updateRestartButton();$$('.view').forEach(v=>v.hidden=Number(v.dataset.step)!==step);const meta=STEPS.find(x=>x[0]===step);$("#eyebrow").textContent=meta[1];$("#pageTitle").textContent=meta[2];renderNav();$("#sidebar").classList.remove("open");$("#mobileNav").setAttribute("aria-expanded","false");window.scrollTo({top:0,behavior:"smooth"});if(step===3){markCandidates();updateAnalyzeGate()}if(step===4)loadRegulation();if(step===6)renderSummary();if(step===7)loadLogs();if(step===8)loadCustomers();if(step===9)loadReasons();if(step===10)loadPurposes()}
 function advance(step){state.maxReached=Math.max(state.maxReached,step);go(step)}
 function setForm(form,obj){Object.entries(obj||{}).forEach(([k,v])=>{const input=form.elements[k];if(input)input.value=v??""})}
 // 식별번호·계좌번호는 처음에 가려서 보여 주고, 눈 버튼을 눌러야 전체를 보고 고칠 수 있다.
@@ -75,6 +75,9 @@ function clearRegulationViews(){
   $("#procedureAckWrap").hidden=true;$("#procedureAck").checked=false;$("#docsModeNote").hidden=true;$("#docsCaption").textContent="(은행원 직접 확인)";$("#documentsList").classList.remove("docs-reference");
 }
 // 분석 결과에서 사유코드 후보를 고르기 전까지는 '사유코드 확인'을 누를 수 없게 한다.
+// ③ 분석 시작: 분석할 송금 목적이 있어야 켠다.
+function updateAnalyzeGate(){const hint=!state.transaction?"②에서 거래정보를 확정해야 분석할 수 있습니다.":!(state.transaction.raw_transaction_purpose||"").trim()?"송금 목적이 비어 있습니다. ②에서 송금 목적을 입력하세요.":"";
+  $("#analyzeBtn").disabled=Boolean(hint);$("#analyzeHint").textContent=hint;$("#analyzeHint").hidden=!hint}
 function resetReasonGate(){$("#confirmReason").disabled=true;$("#reasonHint").hidden=false}
 function hasProgress(){return Boolean(state.file)||state.maxReached>1}
 function updateRestartButton(){$("#restartBtn").hidden=state.step>6||!hasProgress()}
@@ -82,7 +85,7 @@ function updateRestartButton(){$("#restartBtn").hidden=state.step>6||!hasProgres
 function startOver(){
   if(state.previewUrl)URL.revokeObjectURL(state.previewUrl);
   state=initialState();
-  $("#confirmForm").reset();$("#bankList").innerHTML="";bankMap=new Map();
+  $("#confirmForm").reset();delete $("#confirmForm").dataset.tried;markRequired($("#confirmForm"));$("#bankList").innerHTML="";bankMap=new Map();
   $("#filePreview").hidden=true;$("#filePreview").innerHTML="";fileInput.value="";$("#ocrStart").disabled=true;
   $("#ocrWarnings").innerHTML="";$("#documentPreview").innerHTML='<p class="empty">업로드한 신청서가 없습니다.</p>';$("#analysisSource").innerHTML="";
   clearDownstreamViews();
@@ -120,11 +123,17 @@ fileInput.onchange=()=>selectFile(fileInput.files[0]);
 function selectFile(file){if(!file)return;if(file.size>20*1024*1024){toast("파일은 20MB 이하여야 합니다.");fileInput.value="";return}state.file=file;$("#ocrStart").disabled=false;updateRestartButton();const box=$("#filePreview");box.hidden=false;if(state.previewUrl)URL.revokeObjectURL(state.previewUrl);state.previewUrl=previewableUrl(file);box.innerHTML=isImageFile(file)?`<img src="${state.previewUrl}" alt="업로드 이미지 미리보기"><p>${esc(file.name)}</p>`:`<strong>📄 ${esc(file.name)}</strong>`}
 const dz=$("#dropzone");["dragenter","dragover"].forEach(e=>dz.addEventListener(e,x=>{x.preventDefault();dz.classList.add("drag")}));["dragleave","drop"].forEach(e=>dz.addEventListener(e,x=>{x.preventDefault();dz.classList.remove("drag")}));dz.addEventListener("drop",e=>{fileInput.files=e.dataTransfer.files;selectFile(e.dataTransfer.files[0])});
 $("#ocrStart").onclick=async()=>{if(!state.file)return;const result=await task("신청서를 분석하는 중입니다. 최대 2분 정도 걸릴 수 있습니다.",()=>api.ocr(state.file));state.ocr=result;state.customer=result.customer_profile;state.transaction=result.transaction_request;resetDownstream();renderOcr();advance(2)};
-function renderOcr(){const r=state.ocr;$("#ocrWarnings").innerHTML=(r?.engine?`<p class="law-source">인식: ${esc(r.engine)}</p>`:"")+(r?.warnings||[]).map(w=>`<div class="${w.includes("Mock")?"error":"warning"}">${esc(w)}</div>`).join("");const prev=$("#documentPreview");if(state.previewUrl){prev.innerHTML=isPdfFile(state.file)?`<iframe src="${state.previewUrl}#page=1" title="신청서 첫 페이지"></iframe>`:`<img src="${state.previewUrl}" alt="원본 신청서">`}const form=$("#confirmForm");setForm(form,state.customer);setForm(form,{...state.transaction,...state.transaction?.recipient_info});["customer_type","residence_status","recipient_type"].forEach(n=>form.elements[n].value="");refreshSecrets(form)}
+function renderOcr(){const r=state.ocr;$("#ocrWarnings").innerHTML=(r?.engine?`<p class="law-source">인식: ${esc(r.engine)}</p>`:"")+(r?.warnings||[]).map(w=>`<div class="${w.includes("Mock")?"error":"warning"}">${esc(w)}</div>`).join("");const prev=$("#documentPreview");if(state.previewUrl){prev.innerHTML=isPdfFile(state.file)?`<iframe src="${state.previewUrl}#page=1" title="신청서 첫 페이지"></iframe>`:`<img src="${state.previewUrl}" alt="원본 신청서">`}const form=$("#confirmForm");setForm(form,state.customer);setForm(form,{...state.transaction,...state.transaction?.recipient_info});["customer_type","residence_status","recipient_type"].forEach(n=>form.elements[n].value="");delete form.dataset.tried;markRequired(form);refreshSecrets(form)}
+// ② 필수 항목(*): 버튼 옆에 남은 개수를 보여 주고, '다음'을 누른 뒤에는 빈 칸을 강조한다.
+function markRequired(form){const fields=[...form.querySelectorAll("[required]")],missing=fields.filter(x=>!x.value.trim());
+  fields.forEach(x=>{const label=x.closest("label"),bad=Boolean(form.dataset.tried)&&missing.includes(x);label.classList.toggle("field-invalid",bad);let msg=label.querySelector(".field-error");
+    if(bad&&!msg){msg=document.createElement("small");msg.className="field-error";msg.textContent="필수 입력 항목입니다.";label.append(msg)}else if(!bad&&msg)msg.remove()});
+  const hint=$("#confirmHint");hint.textContent=missing.length?`필수 항목(*) ${missing.length}개를 선택하세요.`:"";hint.hidden=!missing.length;return missing}
+$$("#confirmForm [required]").forEach(x=>x.addEventListener("change",()=>markRequired($("#confirmForm"))));
 $("#countrySelect").onchange=async e=>{const list=$("#bankList");list.innerHTML="";bankMap=new Map();if(!e.target.value)return;try{const banks=await api.banks(e.target.value);bankMap=new Map(banks.map(b=>[b.bank_name,b.swift_code]));list.innerHTML=banks.map(b=>`<option value="${esc(b.bank_name)}"></option>`).join("")}catch{}}
 initSecrets($("#confirmForm"));
 $("#confirmForm").elements.beneficiary_bank_name.addEventListener("change",e=>{const swift=bankMap.get(e.target.value);if(swift)$("#confirmForm").elements.swift_bic.value=swift});
-$("#confirmForm").onsubmit=async e=>{e.preventDefault();if(!e.currentTarget.reportValidity())return;const payload=formPayload(e.currentTarget);const result=await task("거래정보를 저장하고 고객 정보를 조회하는 중입니다.",()=>api.confirm({...payload,ocr_original:state.ocr||null}));state.customer=payload.customer_profile;state.transaction=payload.transaction_request;state.transactionId=result.transaction_id;state.lookup=result.system_lookup;resetDownstream();$("#analysisSource").innerHTML=`<strong>${esc(state.transaction.raw_transaction_purpose||"송금 목적 없음")}</strong><small> ${esc(state.transaction.remittance_currency||"")} ${money(state.transaction.remittance_amount)}</small>`;advance(3)};
+$("#confirmForm").onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;form.dataset.tried="1";const missing=markRequired(form);if(missing.length){missing[0].focus();return}const payload=formPayload(e.currentTarget);const result=await task("거래정보를 저장하고 고객 정보를 조회하는 중입니다.",()=>api.confirm({...payload,ocr_original:state.ocr||null}));state.customer=payload.customer_profile;state.transaction=payload.transaction_request;state.transactionId=result.transaction_id;state.lookup=result.system_lookup;resetDownstream();$("#analysisSource").innerHTML=`<strong>${esc(state.transaction.raw_transaction_purpose||"송금 목적 없음")}</strong><small> ${esc(state.transaction.remittance_currency||"")} ${money(state.transaction.remittance_amount)}</small>`;advance(3)};
 
 $("#analyzeBtn").onclick=async()=>{state.reason=null;state.candidates=[];state.reasonViews={};$("#reasonCandidates").innerHTML="";resetReasonGate();const analysis=await task("AI가 거래 문맥을 분석하는 중입니다.",()=>api.analyze({customer_profile:state.customer||{},transaction_request:state.transaction||{}}));state.analysis=analysis;state.candidates=await task("사유코드 후보를 검색하는 중입니다.",()=>api.recommendReason({query_text:`${analysis.normalized_purpose} ${state.transaction?.raw_transaction_purpose||""}`}));renderAnalysis()};
 function renderAnalysis(){const a=state.analysis;$("#analysisResult").innerHTML=(a.fallback_notice?`<div class="${a.fallback_notice.includes("Mock")?"error":"warning"}">${esc(a.fallback_notice)}</div>`:"")+`<div class="metrics"><div class="metric"><small>거래 유형</small><strong>${esc(state.analysis.transaction_category)}</strong></div><div class="metric"><small>거래 행위</small><strong>${esc(state.analysis.transaction_action)}</strong></div><div class="metric"><small>거래 성격</small><strong>${esc(state.analysis.transaction_nature)}</strong></div><div class="metric"><small>정규화 목적</small><strong>${esc(state.analysis.normalized_purpose)}</strong></div></div>`+(a.engine?`<p class="law-source">분석: ${esc(a.engine)}</p>`:"");$("#reasonCandidates").innerHTML=state.candidates.length?state.candidates.map((c,i)=>`<label class="candidate"><input type="radio" name="reasonCandidate" value="${i}"><span><strong>${esc(c.reason_code.code)} · ${esc(c.reason_code.name)}<em class="cand-tag" hidden></em></strong><small>${esc(c.reason_code.category)} · 유사도 참고값 ${Math.round(c.score*100)}% · ${esc(c.matched_keywords.join(", ")||"키워드 직접 일치 없음")}</small></span></label>`).join(""):`<div class="warning">일치하는 사유코드 후보가 없습니다.</div>`;$("#reasonCandidates").onchange=()=>{$("#confirmReason").disabled=false;$("#reasonHint").hidden=true};markCandidates()}
@@ -194,10 +203,13 @@ function updateDocsGate(){
   $("#docsCaption").textContent=referenceOnly?"(무증빙 - 참고용)":"(은행원 직접 확인)";
   $("#documentsList").classList.toggle("docs-reference",referenceOnly);
   $$("[data-doc]").forEach(x=>{const d=state.documents[Number(x.dataset.doc)];x.disabled=!mustCheckDocument(d)||Boolean(d.notApplicable)});
-  const docsPending=requiredDocuments().some(x=>!x.checked&&!x.notApplicable);
+  const pending=requiredDocuments().filter(x=>!x.checked&&!x.notApplicable),docsPending=pending.length>0;
   const procedureBlocked=Boolean(state.procedure)&&!state.procedure.can_proceed_as_selected;
   $("#procedureAckWrap").hidden=!procedureBlocked;
-  $("#documentsNext").disabled=docsPending||(procedureBlocked&&!$("#procedureAck").checked);
+  const ackMissing=procedureBlocked&&!$("#procedureAck").checked;
+  $("#documentsNext").disabled=docsPending||ackMissing;
+  const hint=docsPending?(pending.some(canMarkNotApplicable)?`필요서류 ${pending.length}건을 체크하거나 해당 없음으로 처리하세요.`:`필요서류 ${pending.length}건을 확인해 체크하세요.`):ackMissing?"지급절차 판정 결과 확인 체크 후 진행할 수 있습니다.":"";
+  $("#documentsHint").textContent=hint;$("#documentsHint").hidden=!hint;
 }
 $("#procedureAck").onchange=updateDocsGate;
 // 판정은 입력이 바뀔 때마다 자동으로 다시 받는다. USD 환산액은 입력을 잠깐 멈추거나 Enter·칸 이동 때 반영한다.

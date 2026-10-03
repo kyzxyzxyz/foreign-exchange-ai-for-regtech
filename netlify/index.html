@@ -53,12 +53,12 @@
               <fieldset><legend>거래 정보</legend><div class="form-grid two"><label class="span-all">송금 목적 / 적요<textarea name="raw_transaction_purpose" rows="3"></textarea></label><label>송금 통화<input name="remittance_currency" placeholder="USD, 달러, $ 등 원문 그대로" value="USD"></label><label>송금 금액<input name="remittance_amount" inputmode="decimal"></label></div></fieldset>
               <fieldset><legend>수취인 / 수취은행</legend><div class="form-grid two">
                 <label>수취인 유형*<select name="recipient_type" required><option value="">-</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select></label>
-                <label>수취 국가*<select name="recipient_country" id="countrySelect"><option value="">국가 선택</option></select></label>
+                <label>수취 국가<select name="recipient_country" id="countrySelect"><option value="">국가 선택</option></select></label>
                 <label>수취인명<input name="recipient_name"></label>
                 <label>수취은행명<input name="beneficiary_bank_name" list="bankList"><datalist id="bankList"></datalist></label>
                 <label>SWIFT BIC<input name="swift_bic" maxlength="11" autocomplete="off"></label>
               </div></fieldset>
-              <div class="actions between"><button class="btn" type="button" data-go="1">이전</button><button class="btn primary" type="submit">다음</button></div>
+              <div class="actions between"><button class="btn" type="button" data-go="1">이전</button><div class="action-group"><small class="hint" id="confirmHint" hidden></small><button class="btn primary" type="submit">다음</button></div></div>
             </form>
           </div>
         </div>
@@ -68,7 +68,7 @@
         <div class="card">
           <div class="section-title"><b>③</b><div><h2>거래 문맥 분석</h2><p>거래 목적을 구조화하고 유사 사유코드 후보를 제시합니다.</p></div></div>
           <div id="analysisSource" class="summary-strip"></div>
-          <div class="actions"><button class="btn primary" id="analyzeBtn">분석 시작</button></div>
+          <div class="actions"><div class="action-group"><small class="hint" id="analyzeHint" hidden></small><button class="btn primary" id="analyzeBtn">분석 시작</button></div></div>
           <div id="analysisResult" class="result-area"></div>
           <div id="reasonCandidates" class="candidate-list"></div>
           <div class="actions between"><button class="btn" data-go="2">이전</button><div class="action-group"><small class="hint" id="reasonHint">분석 시작 후 사유코드 후보를 선택하세요.</small><button class="btn primary" id="confirmReason" disabled>사유코드 확인</button></div></div>
@@ -82,7 +82,7 @@
           <div id="lookupPanel"></div>
           <div class="procedure-panel"><h3>지급절차 판정</h3><div class="radio-row"><label><input type="radio" name="documented" value="true" checked> 증빙</label><label><input type="radio" name="documented" value="false"> 무증빙</label></div><div id="fxBox" class="fx-box" hidden><div id="fxInfo"></div><label class="fx-manual">USD 환산액 직접 입력 (선택) <input type="number" id="usdManual" min="0" step="0.01" inputmode="decimal" placeholder="입력하면 바로 다시 판정 · 비우면 자동 환산액"></label></div><div id="procedureResult"></div><label id="procedureAckWrap" class="ack" hidden><input type="checkbox" id="procedureAck"> 위 판정 결과를 확인했으며, 처리 방식은 은행원이 최종 판단합니다.</label></div>
           <div class="split"><div><h3>필요서류 <small id="docsCaption">(은행원 직접 확인)</small></h3><div id="docsModeNote" class="info" hidden>무증빙 거래(외국환거래규정 제4-3조, 비거주자·외국인거주자는 제4-4조제2항)로 판정되어 증빙서류 제출이 필요하지 않습니다. 아래 목록은 참고용이며 체크하지 않아도 됩니다.</div><div id="documentsList"></div><div id="docsJudge"></div></div><div><h3>필요서류 법적 근거</h3><div id="regulationsList"></div></div></div>
-          <div class="actions between"><button class="btn" data-go="3">이전</button><button class="btn primary" id="documentsNext">다음</button></div>
+          <div class="actions between"><button class="btn" data-go="3">이전</button><div class="action-group"><small class="hint" id="documentsHint" hidden></small><button class="btn primary" id="documentsNext">다음</button></div></div>
         </div>
       </section>
 
