@@ -196,11 +196,16 @@ def test_loosening_without_verifiable_quote_is_ignored(judge):
     kept = next(item for item in judged.items if item.name.startswith("재학증명서"))
     assert kept.applicability is None and not kept.is_conditional
     assert "원문에서 확인하지 못해" in kept.applicability_note
+    # 따르지 않은 AI 판단은 은행원이 해당 없음 처리 여부를 정할 때 참고하도록 남긴다.
+    assert kept.ai_suggestion == "not_applicable"
+    assert kept.ai_reason == "제4-2조제2항에 따라 해당 없음"
 
     stay = next(i for i, item in enumerate(result.items) if item.name.startswith("해외체재"))
     applicability.reset_cache()
     judge({"documents": [{"id": stay, "applicability": "conditional", "quote": "지어낸 조건", "reason": "조건부"}]})
-    assert not next(item for item in _judge(result).items if item.name.startswith("해외체재")).is_conditional
+    kept = next(item for item in _judge(result).items if item.name.startswith("해외체재"))
+    assert not kept.is_conditional
+    assert kept.ai_suggestion == "conditional" and kept.ai_reason == "조건부"
 
 
 def test_wrong_article_number_is_replaced_by_the_article_containing_the_quote(judge):
