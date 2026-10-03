@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import streamlit as st
 
-from database.connection import get_session
-from database.models import TransactionRequest as TransactionORM
 from schemas.customer import CustomerProfile
 from schemas.transaction import TransactionRequest
 from schemas.analysis import TransactionAnalysisInput
@@ -53,6 +51,10 @@ def _run_analysis() -> None:
         return
 
     st.session_state.analysis = analysis
+    # 후보가 새로 나오므로 ④에서 비교·확정하던 사유코드와 후보별 검색 결과를 비운다.
+    st.session_state.reason_code_viewing = None
+    st.session_state.confirmed_reason_code = None
+    st.session_state.regulation_views = {}
 
     query_text = " ".join(
         filter(
@@ -74,7 +76,7 @@ def render() -> None:
     transaction = st.session_state.transaction_request or TransactionRequest()
 
     with st.container(border=True, key="fx_card_analysis"):
-        theme.section_title("③", "거래 문맥 분석 / 사유코드", "AI가 송금 목적을 구조화하고, 사유코드 후보를 은행원이 확인합니다.")
+        theme.section_title("③", "거래 문맥 분석 / 사유코드 후보", "AI가 송금 목적을 구조화하고 사유코드 후보를 보여 줍니다. 사유코드는 ④에서 비교한 뒤 확정합니다.")
 
         # 분석할 송금 목적이 있어야 '분석 시작'을 켠다(배포 화면과 같음).
         if st.session_state.transaction_request is None:
@@ -136,8 +138,14 @@ def render() -> None:
             return
 
         options = [f"{c.reason_code.code} · {c.reason_code.name} (유사도 {c.score:.0%})" for c in candidates]
+        # ③은 후보를 보여 주기만 한다. 사유코드는 ④에서 법령·필요서류를 비교한 뒤 '다음'으로 확정한다.
+        viewing = st.session_state.get("reason_code_viewing")
+        codes = [c.reason_code.code for c in candidates]
         selected_idx = st.radio(
-            "사유코드 후보 중 하나를 선택하세요", options=range(len(options)), format_func=lambda i: options[i]
+            "④에서 먼저 볼 사유코드 후보 (④에서 다른 후보로 바꿔 비교할 수 있습니다)",
+            options=range(len(options)),
+            format_func=lambda i: options[i],
+            index=codes.index(viewing.code) if viewing is not None and viewing.code in codes else 0,
         )
         selected = candidates[selected_idx]
         with st.container(border=True, key="fx_card_analysis_selected"):
@@ -146,15 +154,11 @@ def render() -> None:
             if selected.matched_keywords:
                 st.caption("일치 키워드: " + " / ".join(selected.matched_keywords))
 
-        confirm_clicked = st.button("사유코드 확인", type="primary")
+        st.caption("사유코드는 ④에서 법령·필요서류를 비교한 뒤 '다음'을 누르면 확정됩니다.")
+        next_clicked = st.button("다음", type="primary")
 
-    if confirm_clicked:
-        st.session_state.confirmed_reason_code = selected.reason_code
-        if st.session_state.db_transaction_id:
-            with get_session() as session:
-                row = session.get(TransactionORM, st.session_state.db_transaction_id)
-                if row is not None:
-                    row.confirmed_reason_code = selected.reason_code.code
+    if next_clicked:
+        st.session_state.reason_code_viewing = selected.reason_code
         st.session_state.step = 4
         st.session_state.max_step_reached = max(st.session_state.max_step_reached, 4)
         st.rerun()
