@@ -28,7 +28,9 @@ def render() -> None:
     customer = st.session_state.customer_profile or CustomerProfile()
     transaction = st.session_state.transaction_request or TransactionRequest()
     analysis = st.session_state.analysis
+    # ④ '다음'으로 확정한 사유코드. ④에서 다른 후보를 보고 있으면 아래에서 확인 항목으로 알린다.
     reason_code = st.session_state.confirmed_reason_code
+    viewing = st.session_state.get("reason_code_viewing")
     swift_result = st.session_state.swift_result
     required = st.session_state.required_documents
 
@@ -87,7 +89,7 @@ def render() -> None:
                 if reason_code:
                     st.write(f"{reason_code.code} · {reason_code.name}")
                 else:
-                    st.caption("확인된 사유코드 없음")
+                    st.caption("확정된 사유코드 없음")
 
             with st.container(border=True, key="fx_card_sum_swift"):
                 st.markdown("**[SWIFT]**")
@@ -137,10 +139,11 @@ def render() -> None:
             )
         )
         reason_missing = reason_code is None
+        reason_changed = reason_code is not None and viewing is not None and viewing.code != reason_code.code
         procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
         needs_ack = (
             sanction_flag or swift_not_queried or swift_not_found or docs_incomplete or reason_missing
-            or bool(procedure_blocked) or bool(country_issues)
+            or reason_changed or bool(procedure_blocked) or bool(country_issues)
         )
 
         ack = True
@@ -156,7 +159,12 @@ def render() -> None:
             if swift_not_queried:
                 unresolved.append("**SWIFT 조회**를 하지 않았습니다.")
             if reason_missing:
-                unresolved.append("**사유코드**를 확인하지 않았습니다.")
+                unresolved.append("**사유코드**를 확정하지 않았습니다. ④에서 '다음'을 누르면 보고 있는 사유코드로 확정됩니다.")
+            if reason_changed:
+                unresolved.append(
+                    f"④에서 {viewing.code}를 보고 있지만 **확정된 사유코드는 {reason_code.code}**입니다. "
+                    "바꾸려면 ④에서 '다음'을 눌러 다시 확정하세요."
+                )
             if docs_incomplete:
                 unresolved.append("**필요서류 체크리스트**가 모두 확인되지 않았습니다.")
             st.warning("⚠️ 확인이 필요한 항목이 있습니다.\n\n" + "\n\n".join(f"- {w}" for w in unresolved))
