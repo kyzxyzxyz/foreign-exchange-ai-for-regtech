@@ -50,6 +50,7 @@ from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
 from services.reason_code.applicability import judge_required_documents
+from services.reason_code.document_record import documents_record, documents_summary
 from services.swift.service import SwiftService
 from services.system_lookup import get_system_lookup_service
 from services.system_lookup.processed import ProcessedRemittances, processed_by_identification
@@ -96,7 +97,7 @@ class AdminLogPayload(BaseModel):
     bank_name: str = Field(min_length=1, max_length=200)
     swift_bic: str = Field(min_length=8, max_length=11)
     reason_code: str | None = Field(default=None, max_length=20)
-    required_documents_checked: dict[str, bool] = Field(default_factory=dict)
+    required_documents_checked: dict[str, bool | dict[str, str]] = Field(default_factory=dict)
 
 class AdminCustomerPayload(BaseModel):
     identification_no: str = Field(min_length=1, max_length=50)
@@ -146,6 +147,8 @@ class ReasonConfirmPayload(BaseModel):
 
 class DocumentsPayload(BaseModel):
     checked: dict[str, bool]
+    # 은행원이 "해당 없음"으로 처리한 서류와 사유(서류 이름 → 사유). 받은 서류(checked=True)와 겹치면 안 된다.
+    not_applicable: dict[str, str] = Field(default_factory=dict)
 
 class RegulationPayload(BaseModel):
     reason_code: ReasonCode
@@ -390,7 +393,7 @@ def documents(transaction_id:int,payload:DocumentsPayload):
     with get_session() as session:
         tx=session.get(TransactionORM,transaction_id)
         if not tx: raise HTTPException(404,"거래를 찾지 못했습니다.")
-        tx.required_documents_checked=payload.checked;tx.status=TransactionStatus.DOCS_CHECKED
+        tx.required_documents_checked=documents_record(payload.checked,payload.not_applicable);tx.status=TransactionStatus.DOCS_CHECKED
     return {"ok":True}
 
 @app.get("/api/swift/{code}")
@@ -432,7 +435,7 @@ def logs(q:str=""):
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":f"{sum(bool(v) for v in docs.values())}/{len(docs)}","has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections),"cumulative_usd":str(t.cumulative_usd) if t.cumulative_usd is not None else None}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":documents_summary(docs),"has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections),"cumulative_usd":str(t.cumulative_usd) if t.cumulative_usd is not None else None}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 

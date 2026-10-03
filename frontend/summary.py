@@ -93,6 +93,10 @@ def render() -> None:
                 st.markdown("**[필요서류]**")
                 if required and required.items:
                     for item in required.items:
+                        if item.not_applicable_reason:
+                            st.write(f"⊘ ~~{item.name}~~")
+                            st.caption(f"해당 없음: {item.not_applicable_reason}")
+                            continue
                         mark = "☑" if item.checked else "☐"
                         st.write(f"{mark} {item.name}")
                 else:
@@ -108,13 +112,15 @@ def render() -> None:
         swift_not_queried = swift_result is None
         # 등록되지 않은 SWIFT BIC는 확인 체크로도 넘길 수 없다(⑤에서 다시 조회해야 함).
         swift_not_found = isinstance(swift_result, SwiftLookupNotFound)
-        # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류와
-        # '(요구 시)' 조건부 서류는 빼고, 판정이 붙인 취득경위 입증서류는 항상 본다.
+        # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류,
+        # '(요구 시)' 조건부 서류, 은행원이 해당 없음으로 처리한 서류는 빼고,
+        # 판정이 붙인 취득경위 입증서류는 항상 본다.
         reason_docs_required = st.session_state.get("payment_reason_docs_required", True)
         docs_incomplete = bool(
             required
             and any(
                 not item.checked
+                and not item.not_applicable_reason
                 and not item.is_conditional
                 and (reason_docs_required or item.name in PROCEDURE_DOCUMENT_NAMES)
                 for item in required.items
