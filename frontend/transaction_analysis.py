@@ -13,6 +13,7 @@ from services.llm import get_llm_service
 from services.llm.base import LLMServiceError
 from services.reason_code.mapper import ReasonCodeMapper
 from frontend import theme
+from utils.countries import country_label
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -75,8 +76,13 @@ def render() -> None:
     with st.container(border=True, key="fx_card_analysis"):
         theme.section_title("③", "거래 문맥 분석 / 사유코드", "AI가 송금 목적을 구조화하고, 사유코드 후보를 은행원이 확인합니다.")
 
+        # 분석할 송금 목적이 있어야 '분석 시작'을 켠다(배포 화면과 같음).
         if st.session_state.transaction_request is None:
-            st.info("아직 확정된 거래정보가 없습니다. ②단계에서 거래정보를 입력/확정하면 여기서 더 정확하게 분석됩니다 - 지금 바로 분석을 실행할 수도 있습니다.")
+            analyze_blocked = "②에서 거래정보를 확정해야 분석할 수 있습니다."
+        elif not (transaction.raw_transaction_purpose or "").strip():
+            analyze_blocked = "송금 목적이 비어 있습니다. ②에서 송금 목적을 입력하세요."
+        else:
+            analyze_blocked = None
 
         recipient = transaction.recipient_info
         amount_display = (
@@ -86,7 +92,7 @@ def render() -> None:
         )
         c1, c2, c3 = st.columns(3)
         c1.metric("송금금액", amount_display)
-        c2.metric("수취국가", recipient.recipient_country or "-")
+        c2.metric("수취국가", country_label(recipient.recipient_country))
         c3.metric("수취은행", recipient.beneficiary_bank_name or "-")
         st.text_area("송금 목적", value=transaction.raw_transaction_purpose or "", height=70, disabled=True)
 
@@ -95,7 +101,9 @@ def render() -> None:
 
         st.divider()
 
-        if st.button("분석 시작", type="primary"):
+        if analyze_blocked:
+            st.caption(f"⚠️ {analyze_blocked}")
+        if st.button("분석 시작", type="primary", disabled=bool(analyze_blocked)):
             with st.spinner("AI가 거래 목적을 분석하는 중입니다..."):
                 _run_analysis()
 

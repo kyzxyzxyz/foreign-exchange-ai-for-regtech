@@ -138,7 +138,7 @@ def _confirm(client):
         "customer_profile": {"customer_type": "INDIVIDUAL", "residence_status": "RESIDENT",
                              "name_ko": "누계고객", "identification_no": REGISTERED_ID},
         "transaction_request": {"raw_transaction_purpose": "해외 유학비", "remittance_currency": "USD",
-                                "remittance_amount": "30000", "recipient_info": {"recipient_type": "INDIVIDUAL"}},
+                                "remittance_amount": "30000", "recipient_info": {"recipient_type": "INDIVIDUAL", "recipient_country": "US"}},
     }
     response = client.post("/api/transactions/confirm", json=body)
     assert response.status_code == 200, response.text

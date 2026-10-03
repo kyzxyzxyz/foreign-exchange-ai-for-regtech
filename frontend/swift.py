@@ -6,7 +6,9 @@ import streamlit as st
 
 from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
 from schemas.transaction import TransactionRequest
+from services.swift.country_check import country_warnings
 from services.swift.service import SwiftService
+from utils.countries import country_label
 from frontend import theme
 from utils.logging import get_logger
 from utils.validation import is_valid_swift_bic_format, normalize_swift_bic
@@ -21,9 +23,9 @@ def _swift_ack_key() -> str:
     return f"fx_swift_ack_{st.session_state.get('swift_queried_code')}"
 
 
-def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
-    """조회 결과를 그리고, "다음"으로 넘어가려면 안내사항 확인 체크박스가
-    필요한지(``handling_note``가 있는지) 여부를 반환한다."""
+def _render_result(result: SwiftLookupResult | SwiftLookupNotFound, recipient_country: str | None) -> bool:
+    """조회 결과를 그리고, "다음"으로 넘어가려면 확인 체크박스가 필요한지
+    (``handling_note``나 수취 국가 경고가 있는지) 여부를 반환한다."""
     if isinstance(result, SwiftLookupNotFound):
         st.error(
             f"⚠️ SWIFT 정보를 조회할 수 없습니다.\n\n"
@@ -32,15 +34,18 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
         )
         return False
 
+    warnings = country_warnings(recipient_country, result.country_code)
     if result.is_sanctioned:
         st.error("⚠️ 확인 필요 - 제재 데이터 등재 은행")
+    elif warnings:
+        st.warning("⚠️ 확인 필요 - 수취 국가")
     else:
         st.success("✅ 정상")
 
     with st.container(border=True, key="fx_card_swift_result"):
         c1, c2 = st.columns(2)
         c1.metric("수취은행", result.bank_name)
-        c2.metric("국가", result.country_code)
+        c2.metric("수취은행 국가", country_label(result.country_code))
         c3, c4 = st.columns(2)
         c3.metric("SWIFT BIC", result.swift_code)
         c4.metric("예상 소요시간", result.estimated_days or "-")
@@ -49,6 +54,9 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
         if result.is_sanctioned:
             st.write(f"**제재 사유**: {result.sanction_reason or '-'}")
             st.warning("※ 최신 내부 제재 기준 및 은행 내부 절차 확인이 필요합니다.")
+        # 국가 단위 제재·수취 국가와 수취은행 국가 불일치(배포 화면과 같은 기준).
+        for warning in warnings:
+            st.warning(f"⚠️ {warning}")
         if result.handling_note:
             # 예: European Central Bank는 제재 대상은 아니지만("✅ 정상") 정책
             # 기관 성격상 일반 개인/기업 상업 송금을 받지 않는 경우가 있음 -
@@ -56,13 +64,14 @@ def _render_result(result: SwiftLookupResult | SwiftLookupNotFound) -> bool:
             # 아래 체크박스로 실제로 읽었다는 확인을 받기 전엔 다음 단계로 못
             # 넘어가게 한다.
             st.warning(f"⚠️ 안내사항: {result.handling_note}")
+        if result.handling_note or warnings:
             st.checkbox(
                 "위 안내사항을 확인했습니다. 실제 처리 가능 여부는 은행원이 직접 판단합니다.",
                 key=_swift_ack_key(),
             )
 
     st.caption("※ 이 조회 결과만으로 실제 송금 가능 여부를 자동 확정하지 않습니다.")
-    return bool(result.handling_note)
+    return bool(result.handling_note or warnings)
 
 
 def render() -> None:
@@ -109,7 +118,9 @@ def render() -> None:
 
         ack_required = False
         if st.session_state.swift_result is not None:
-            ack_required = _render_result(st.session_state.swift_result)
+            ack_required = _render_result(
+                st.session_state.swift_result, transaction.recipient_info.recipient_country
+            )
 
         st.divider()
         stale = normalized_code != st.session_state.get("swift_queried_code")
