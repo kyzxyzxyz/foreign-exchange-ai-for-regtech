@@ -36,7 +36,7 @@ STEPS: list[tuple[int, str]] = [
     (1, "신청서 업로드"),
     (2, "OCR 결과 확인"),
     (3, "거래 문맥 분석"),
-    (4, "법령 · 필요서류"),
+    (4, "사유코드 · 필요서류"),
     (5, "SWIFT 조회"),
     (6, "최종 처리 요약"),
     (7, "처리 로그"),
@@ -84,7 +84,11 @@ def _init_state() -> None:
         "analysis": None,
         "reason_code_candidates": [],
         "reason_code_embedding_backend": None,
+        # ④에서 법령·필요서류를 비교 중인 사유코드와, ④ '다음'으로 확정한 사유코드.
+        "reason_code_viewing": None,
         "confirmed_reason_code": None,
+        # 후보별 법령·필요서류 검색 결과(④에서 후보를 바꿨다가 돌아와도 다시 검색하지 않음).
+        "regulation_views": {},
         "regulation_matches": [],
         "regulation_matches_for_code": None,
         "regulation_embedding_backend": None,

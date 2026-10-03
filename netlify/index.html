@@ -66,18 +66,18 @@
 
       <section class="view" data-step="3" hidden>
         <div class="card">
-          <div class="section-title"><b>③</b><div><h2>거래 문맥 분석</h2><p>거래 목적을 구조화하고 유사 사유코드 후보를 제시합니다.</p></div></div>
+          <div class="section-title"><b>③</b><div><h2>거래 문맥 분석</h2><p>거래 목적을 구조화하고 유사 사유코드 후보를 보여 줍니다. 사유코드는 ④에서 법령·필요서류를 비교한 뒤 확정합니다.</p></div></div>
           <div id="analysisSource" class="summary-strip"></div>
           <div class="actions"><div class="action-group"><small class="hint" id="analyzeHint" hidden></small><button class="btn primary" id="analyzeBtn">분석 시작</button></div></div>
           <div id="analysisResult" class="result-area"></div>
           <div id="reasonCandidates" class="candidate-list"></div>
-          <div class="actions between"><button class="btn" data-go="2">이전</button><div class="action-group"><small class="hint" id="reasonHint">분석 시작 후 사유코드 후보를 선택하세요.</small><button class="btn primary" id="confirmReason" disabled>사유코드 확인</button></div></div>
+          <div class="actions between"><button class="btn" data-go="2">이전</button><div class="action-group"><small class="hint" id="reasonHint">분석 시작 후 진행할 수 있습니다.</small><button class="btn primary" id="reasonNext" disabled>다음</button></div></div>
         </div>
       </section>
 
       <section class="view" data-step="4" hidden>
         <div class="card">
-          <div class="section-title"><b>④</b><div><h2>법령 · 필요서류</h2><p>송금 처리 관련 참고 조문(RAG 검색)</p></div></div>
+          <div class="section-title"><b>④</b><div><h2>사유코드 확정 · 필요서류</h2><p>후보를 바꿔 가며 법령·필요서류를 비교하고, '다음'을 누르면 보고 있는 사유코드로 확정합니다.</p></div></div>
           <div id="reasonSwitch" class="reason-switch" hidden></div>
           <div id="lookupPanel"></div>
           <div class="procedure-panel"><h3>지급절차 판정</h3><div class="radio-row"><label><input type="radio" name="documented" value="true" checked> 증빙</label><label><input type="radio" name="documented" value="false"> 무증빙</label></div><div id="fxBox" class="fx-box" hidden><div id="fxInfo"></div><label class="fx-manual">USD 환산액 직접 입력 (선택) <input type="number" id="usdManual" min="0" step="0.01" inputmode="decimal" placeholder="입력하면 바로 다시 판정 · 비우면 자동 환산액"></label></div><div id="procedureResult"></div><label id="procedureAckWrap" class="ack" hidden><input type="checkbox" id="procedureAck"> 위 판정 결과를 확인했으며, 처리 방식은 은행원이 최종 판단합니다.</label></div>
