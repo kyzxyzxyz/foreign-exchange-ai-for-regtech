@@ -53,7 +53,7 @@
               <fieldset><legend>거래 정보</legend><div class="form-grid two"><label class="span-all">송금 목적 / 적요<textarea name="raw_transaction_purpose" rows="3"></textarea></label><label>송금 통화<input name="remittance_currency" placeholder="USD, 달러, $ 등 원문 그대로" value="USD"></label><label>송금 금액<input name="remittance_amount" inputmode="decimal"></label></div></fieldset>
               <fieldset><legend>수취인 / 수취은행</legend><div class="form-grid two">
                 <label>수취인 유형*<select name="recipient_type" required><option value="">-</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select></label>
-                <label>수취 국가<select name="recipient_country" id="countrySelect"><option value="">국가 선택</option></select></label>
+                <label>수취 국가*<select name="recipient_country" id="countrySelect" required><option value="">국가 선택</option></select></label>
                 <label>수취인명<input name="recipient_name"></label>
                 <label>수취은행명<input name="beneficiary_bank_name" list="bankList"><datalist id="bankList"></datalist></label>
                 <label>SWIFT BIC<input name="swift_bic" maxlength="11" autocomplete="off"></label>
@@ -90,7 +90,7 @@
         <div class="card">
           <div class="section-title"><b>⑤</b><div><h2>SWIFT 조회</h2><p>은행 정보, 제재 데이터와 예상 소요시간을 조회합니다.</p></div></div>
           <form id="swiftForm" class="inline-form"><label class="sr-only" for="swiftInput">SWIFT BIC</label><input id="swiftInput" maxlength="11" placeholder="SWIFT BIC 8자리 또는 11자리"><button class="btn primary">조회</button></form>
-          <div id="swiftResult" class="result-area"></div><label id="swiftAckWrap" class="ack" hidden><input type="checkbox" id="swiftAck"> 위 조회 결과(제재 데이터·안내사항)를 확인했으며, 송금 진행 여부는 은행원이 최종 판단합니다.</label><p id="swiftStale" class="warning-text" hidden>조회 이후 SWIFT BIC가 변경되었습니다. 다시 조회해주세요.</p>
+          <div id="swiftResult" class="result-area"></div><label id="swiftAckWrap" class="ack" hidden><input type="checkbox" id="swiftAck"> 위 조회 결과(제재 데이터·수취 국가·안내사항)를 확인했으며, 송금 진행 여부는 은행원이 최종 판단합니다.</label><p id="swiftStale" class="warning-text" hidden>조회 이후 SWIFT BIC가 변경되었습니다. 다시 조회해주세요.</p>
           <div class="actions between"><button class="btn" data-go="4">이전</button><div class="action-group"><small class="hint" id="swiftHint">SWIFT BIC를 조회한 뒤 진행할 수 있습니다.</small><button class="btn primary" id="swiftNext" disabled>다음</button></div></div>
         </div>
       </section>

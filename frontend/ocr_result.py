@@ -19,6 +19,7 @@ from schemas.customer import CustomerProfile
 from schemas.transaction import RecipientInfo, TransactionRequest
 from services.system_lookup import get_system_lookup_service
 from frontend import theme
+from utils.countries import countries, country_label
 from utils.labels import CUSTOMER_TYPE_LABELS, RECIPIENT_TYPE_LABELS, RESIDENCE_STATUS_LABELS
 from utils.logging import get_logger
 from utils.validation import normalize_swift_bic, parse_amount
@@ -282,7 +283,14 @@ def render() -> None:
                     "수취인 유형*", _RECIPIENT_TYPES,
                     format_func=lambda v: RECIPIENT_TYPE_LABELS.get(v, v) if v else _PLACEHOLDER,
                 )
-                recipient_country = c6.text_input("수취 국가(ISO 2자리)", value=recipient.recipient_country or "")
+                # 주요 국가를 먼저, 나머지를 가나다순으로 보여 준다(배포 화면과 같은 목록).
+                country_codes = ["", *(c["code"] for c in countries())]
+                ocr_country = (recipient.recipient_country or "").strip().upper()
+                recipient_country = c6.selectbox(
+                    "수취 국가*", country_codes,
+                    index=country_codes.index(ocr_country) if ocr_country in country_codes else 0,
+                    format_func=lambda v: country_label(v) if v else _PLACEHOLDER,
+                )
                 recipient_name = st.text_input("수취인명", value=recipient.recipient_name or "")
                 beneficiary_bank_name = st.text_input("수취은행명", value=recipient.beneficiary_bank_name or "")
                 swift_bic = st.text_input(
@@ -298,11 +306,12 @@ def render() -> None:
                 ("고객유형", customer_type),
                 ("거주자구분", residence_status),
                 ("수취인 유형", recipient_type),
+                ("수취 국가", recipient_country),
             )
             if not value
         ]
         if submitted and missing_required:
-            st.error(f"필수 입력 항목입니다: {', '.join(missing_required)}을(를) 선택하세요.")
+            st.error(f"필수 입력 항목을 선택하세요: {', '.join(missing_required)}")
 
         elif submitted:
             updated_customer = CustomerProfile(

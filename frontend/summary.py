@@ -16,6 +16,8 @@ from schemas.swift import SwiftLookupNotFound, SwiftLookupResult
 from schemas.transaction import TransactionRequest
 from frontend import theme
 from frontend.regulation import PROCEDURE_DOCUMENT_NAMES
+from services.swift.country_check import country_warnings
+from utils.countries import country_label
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
 from utils.logging import get_logger
 
@@ -58,7 +60,7 @@ def render() -> None:
             with st.container(border=True, key="fx_card_sum_recipient"):
                 st.markdown("**[수취인]**")
                 st.write(recipient.recipient_name or "-")
-                st.caption(recipient.recipient_country or "-")
+                st.caption(country_label(recipient.recipient_country))
 
             with st.container(border=True, key="fx_card_sum_bank"):
                 st.markdown("**[수취은행]**")
@@ -112,6 +114,12 @@ def render() -> None:
         swift_not_queried = swift_result is None
         # 등록되지 않은 SWIFT BIC는 확인 체크로도 넘길 수 없다(⑤에서 다시 조회해야 함).
         swift_not_found = isinstance(swift_result, SwiftLookupNotFound)
+        # 국가 단위 제재·수취 국가와 수취은행 국가 불일치는 ⑤와 같은 기준으로 다시 잡는다.
+        country_issues = (
+            country_warnings(recipient.recipient_country, swift_result.country_code)
+            if isinstance(swift_result, SwiftLookupResult)
+            else []
+        )
         # ④의 다음 버튼 조건과 같게 판단한다 - 판정상 참고용인 사유코드 필요서류,
         # '(요구 시)' 조건부 서류, 은행원이 해당 없음으로 처리한 서류는 빼고,
         # 판정이 붙인 취득경위 입증서류는 항상 본다.
@@ -130,7 +138,7 @@ def render() -> None:
         procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
         needs_ack = (
             sanction_flag or swift_not_queried or swift_not_found or docs_incomplete or reason_missing
-            or bool(procedure_blocked)
+            or bool(procedure_blocked) or bool(country_issues)
         )
 
         ack = True
@@ -138,6 +146,7 @@ def render() -> None:
             unresolved = []
             if sanction_flag:
                 unresolved.append("SWIFT 조회 결과 **제재 데이터 등재 은행**입니다.")
+            unresolved.extend(country_issues)
             if procedure_blocked:
                 unresolved.append(f"**지급절차 판정**: {procedure_blocked}")
             if swift_not_found:

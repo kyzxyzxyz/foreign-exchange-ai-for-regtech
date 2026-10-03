@@ -13,6 +13,7 @@ from services.llm import get_llm_service
 from services.llm.base import LLMServiceError
 from services.reason_code.mapper import ReasonCodeMapper
 from frontend import theme
+from utils.countries import country_label
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -91,7 +92,7 @@ def render() -> None:
         )
         c1, c2, c3 = st.columns(3)
         c1.metric("송금금액", amount_display)
-        c2.metric("수취국가", recipient.recipient_country or "-")
+        c2.metric("수취국가", country_label(recipient.recipient_country))
         c3.metric("수취은행", recipient.beneficiary_bank_name or "-")
         st.text_area("송금 목적", value=transaction.raw_transaction_purpose or "", height=70, disabled=True)
 
