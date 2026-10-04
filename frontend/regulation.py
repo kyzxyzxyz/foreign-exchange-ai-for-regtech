@@ -23,8 +23,10 @@ from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_pr
 from services.reason_code.applicability import judge_required_documents
 from services.reason_code.designation import judge_designation
 from services.reason_code.document_record import (
+    AI_SUGGESTION_REASON,
     MAX_REASON_LENGTH,
     NOT_APPLICABLE_REASONS,
+    ai_suggestion_reason,
     cascaded_reason,
     documents_record,
     is_generic_evidence,
@@ -84,6 +86,14 @@ def _can_mark_not_applicable(
     )
 
 
+def ai_suggestion_text(item: RequiredDocumentItem) -> str:
+    """AI 제안 문구(배포 화면과 같은 문구). 근거 구절을 원문에서 확인하지 못했으면 그렇다고 적는다."""
+
+    verdict = "이 거래에 해당 없음" if item.ai_suggestion == "not_applicable" else "조건부"
+    head = "AI 제안" if item.ai_verified else "AI 제안(근거 미확인)"
+    return f"{head}: {verdict}" + (f" — {item.ai_reason}" if item.ai_reason else "")
+
+
 def _not_applicable_lock_reason(
     item: RequiredDocumentItem, reason_docs_required: bool, procedure_documents: list[str]
 ) -> str | None:
@@ -100,22 +110,31 @@ def _not_applicable_lock_reason(
     return None
 
 
-def _not_applicable_reason(prefix: str, name: str) -> str | None:
-    """세션에 남은 해당 없음 토글·사유 위젯 값으로 확정된 사유를 돌려준다(없으면 None)."""
+def _not_applicable_reason(prefix: str, item: RequiredDocumentItem) -> str | None:
+    """세션에 남은 해당 없음 토글·사유 위젯 값으로 확정된 사유를 돌려준다(없으면 None).
 
+    AI 제안이 붙은 서류는 "AI 제안 확인"을 미리 골라 둔다(사유 위젯이 그려지기 전에도 같은 값).
+    """
+
+    name = item.name
     if not st.session_state.get(f"na_{prefix}_{name}"):
         return None
-    choice = st.session_state.get(f"na_reason_{prefix}_{name}")
+    default = AI_SUGGESTION_REASON if item.ai_suggestion else None
+    choice = st.session_state.get(f"na_reason_{prefix}_{name}", default)
+    if choice == AI_SUGGESTION_REASON:
+        return ai_suggestion_reason(item.ai_reason)
     if choice == NOT_APPLICABLE_REASONS[-1]:
         choice = (st.session_state.get(f"na_text_{prefix}_{name}") or "").strip()
     return choice or None
 
 
-def _not_applicable_form(prefix: str, name: str) -> str | None:
+def _not_applicable_form(prefix: str, item: RequiredDocumentItem) -> str | None:
+    name = item.name
+    options = ((AI_SUGGESTION_REASON,) if item.ai_suggestion else ()) + NOT_APPLICABLE_REASONS
     st.selectbox(
         "해당 없음 사유",
-        NOT_APPLICABLE_REASONS,
-        index=None,
+        options,
+        index=0 if item.ai_suggestion else None,
         placeholder="사유 선택",
         key=f"na_reason_{prefix}_{name}",
         label_visibility="collapsed",
@@ -128,7 +147,7 @@ def _not_applicable_form(prefix: str, name: str) -> str | None:
             key=f"na_text_{prefix}_{name}",
             label_visibility="collapsed",
         )
-    reason = _not_applicable_reason(prefix, name)
+    reason = _not_applicable_reason(prefix, item)
     if not reason:
         st.caption("⚠️ 해당 없음 사유를 선택하거나 입력해야 다음 단계로 진행할 수 있습니다.")
     return reason
@@ -522,7 +541,10 @@ def render() -> None:
                 if required.judge_notice:
                     st.warning(required.judge_notice)
                 elif required.judged_by:
-                    st.caption(f"적용 판단: {required.judged_by}")
+                    st.caption(
+                        f"적용 판단: {required.judged_by} · 법령 원문에서 찾은 서류를 모두 보여 주고, 해당 없음·조건부로 "
+                        "보이는 서류에는 AI 제안을 붙였습니다. 제안과 근거를 확인해 '해당 없음'으로 처리하세요."
+                    )
 
                 # 체크박스 상태는 key로 세션에 남는다. 거래·사유코드·검색 조건이 바뀌면
                 # 이전 체크가 그대로 보이지 않도록 key에 그 조합을 넣는다.
@@ -548,7 +570,7 @@ def render() -> None:
                 # 첨부서류는 신고서의 해당 없음을 따르므로, 신고서 위젯이 아래에 그려지더라도
                 # 그 값을 먼저 읽을 수 있게 처리한다.
                 na_reasons = {
-                    item.name: _not_applicable_reason(doc_key_prefix, item.name)
+                    item.name: _not_applicable_reason(doc_key_prefix, item)
                     for item in display_items
                     if _can_mark_not_applicable(item, reason_docs_required, procedure_documents)
                 }
@@ -586,13 +608,9 @@ def render() -> None:
                     if lock_reason:
                         st.caption(f"🔒 {lock_reason}")
                     if na_on:
-                        reason = _not_applicable_form(doc_key_prefix, item.name)
+                        reason = _not_applicable_form(doc_key_prefix, item)
                     elif item.ai_suggestion:
-                        verdict = "이 거래에 해당 없음" if item.ai_suggestion == "not_applicable" else "조건부"
-                        st.caption(
-                            f"🤖 AI 판단(근거 미확인): {verdict}"
-                            + (f" — {item.ai_reason}" if item.ai_reason else "")
-                        )
+                        st.caption(f"🤖 {ai_suggestion_text(item)}")
                     updated_items.append(
                         item.model_copy(
                             update={"checked": checked and not na_on, "not_applicable_reason": reason}
@@ -616,10 +634,6 @@ def render() -> None:
                 all_checked = not pending_docs
                 if updated_items and not all_checked:
                     st.caption("※ 실제 제출된 서류를 은행원이 직접 확인한 후 체크하세요.")
-                if required.excluded_items:
-                    with st.expander(f"이 거래에 해당하지 않는 서류 {len(required.excluded_items)}건 (AI 판단)"):
-                        for item in required.excluded_items:
-                            st.markdown(f"- {item.name} — {item.applicability_note or '사유 없음'}")
 
         with col_law:
             st.markdown("##### 📚 관련 법령")

@@ -93,7 +93,9 @@ def _judge(result):
     )
 
 
-def test_not_applicable_documents_are_moved_out_with_reason(judge):
+def test_not_applicable_judgement_is_only_a_suggestion(judge):
+    """AI가 해당 없음이라 해도 서류를 빼지 않고, 근거와 함께 제안으로만 붙인다(41.127)."""
+
     result = _candidates()
     stay = next(i for i, item in enumerate(result.items) if item.name.startswith("해외체재"))
     school = next(i for i, item in enumerate(result.items) if item.name.startswith("재학증명서"))
@@ -106,16 +108,20 @@ def test_not_applicable_documents_are_moved_out_with_reason(judge):
 
     judged = _judge(result)
 
-    assert [item.name for item in judged.items] == ["해외체재 또는 해외유학을 입증할 수 있는 서류"]
-    assert [item.name for item in judged.excluded_items] == ["재학증명서 등 재학사실을 입증할 수 있는 서류"]
-    assert judged.excluded_items[0].applicability_note == (
-        "해외유학생만 해당하는 서류 (근거: 제4-5조 “다만, 해외유학생은 이후에도 매연도별로”)"
-    )
+    assert [item.name for item in judged.items] == [item.name for item in result.items]
+    assert judged.excluded_items == []
+    school_item = judged.items[school]
+    assert not school_item.is_conditional and school_item.applicability is None
+    assert school_item.ai_suggestion == "not_applicable" and school_item.ai_verified
+    assert school_item.ai_reason == "해외유학생만 해당하는 서류 (근거: 제4-5조 “다만, 해외유학생은 이후에도 매연도별로”)"
+    assert judged.items[stay].ai_suggestion is None
     assert judged.judged_by == "가짜 LLM"
     assert judged.judge_notice is None
 
 
-def test_conditional_documents_keep_condition_and_do_not_block(judge):
+def test_conditional_judgement_does_not_unblock_the_document(judge):
+    """AI가 조건부라 해도 필수 서류는 그대로 두고(체크하거나 해당 없음 처리해야 진행) 제안만 붙인다."""
+
     result = _candidates()
     judge({"documents": [
         {"id": i, "applicability": "conditional", "article": "제4-5조", "quote": "해외유학생은 이후에도 매연도별로", "reason": "해외유학생인 경우"}
@@ -124,24 +130,25 @@ def test_conditional_documents_keep_condition_and_do_not_block(judge):
 
     judged = _judge(result)
 
-    assert all(item.is_conditional for item in judged.items if item.applicability == "conditional")
-    # 필수 서류가 하나도 없으면 검색된 제4-2조의 일반 증빙서류를 맨 앞에 붙인다.
-    assert judged.items[0].name == "지급등의 사유와 금액을 입증하는 서류"
-    assert judged.items[0].is_conditional is False
+    assert [item.name for item in judged.items] == [item.name for item in result.items]
+    assert not any(item.is_conditional for item in judged.items)
+    assert all(item.ai_suggestion == "conditional" and item.ai_verified for item in judged.items)
 
 
-def test_generic_evidence_is_added_when_every_candidate_is_excluded(judge):
-    result = _candidates()
-    judge({"documents": [
-        {"id": i, "applicability": "not_applicable", "article": "제4-5조", "quote": "해외체재자 및 해외유학생이", "reason": "해당 없음"}
-        for i in range(len(result.items))
-    ]})
+def test_generic_evidence_is_added_when_every_candidate_is_conditional(judge):
+    """필수 서류가 하나도 없으면('(요구 시)' 서류만 있으면) 검색된 제4-2조의 일반 증빙서류를 맨 앞에 붙인다."""
+
+    requested = "기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)"
+    result = RequiredDocumentsResult(
+        items=[RequiredDocumentItem(name=requested, is_conditional=True, source_article="제4-5조")],
+        extraction_status="COMPLETE",
+    )
+    judge({"documents": [{"id": 0, "applicability": "conditional", "quote": "", "reason": "요구 시"}]})
 
     judged = _judge(result)
 
-    assert [item.name for item in judged.items] == ["지급등의 사유와 금액을 입증하는 서류"]
-    assert judged.items[0].source_article == "제4-2조"
-    assert len(judged.excluded_items) == len(result.items)
+    assert [item.name for item in judged.items] == ["지급등의 사유와 금액을 입증하는 서류", requested]
+    assert judged.items[0].source_article == "제4-2조" and not judged.items[0].is_conditional
 
 
 def test_generic_evidence_is_never_excluded(judge):
@@ -153,6 +160,25 @@ def test_generic_evidence_is_never_excluded(judge):
     judged = _judge(result)
 
     assert [item.applicability for item in judged.items] == ["required"]
+    assert judged.excluded_items == []
+
+
+@pytest.mark.parametrize("value", ["required", "conditional", "not_applicable"])
+@pytest.mark.parametrize("quote", ["다만, 해외유학생은 이후에도 매연도별로", "지어낸 문장입니다"])
+def test_checklist_is_the_same_whatever_the_ai_answers(judge, value, quote):
+    """AI 답이 실행마다 달라도 체크리스트(서류 목록·순서·조건부 표시)는 같다. 달라지는 것은 제안뿐이다."""
+
+    result = _candidates()
+    judge({"documents": [
+        {"id": i, "applicability": value, "article": "제4-5조", "quote": quote, "reason": "이유"}
+        for i in range(len(result.items))
+    ]})
+
+    judged = _judge(result)
+
+    assert [(item.name, item.is_conditional) for item in judged.items] == [
+        (item.name, item.is_conditional) for item in result.items
+    ]
     assert judged.excluded_items == []
 
 
@@ -183,8 +209,8 @@ def test_same_question_is_answered_from_cache(judge):
     assert again.judged_by == "가짜 LLM"
 
 
-def test_loosening_without_verifiable_quote_is_ignored(judge):
-    """근거 구절이 원문에 없으면 '해당 없음'·'조건부' 판단을 따르지 않고 원래대로 둔다."""
+def test_suggestion_without_verifiable_quote_is_marked_unverified(judge):
+    """근거 구절이 원문에 없으면 제안에 "근거 미확인"(ai_verified=False)을 표시한다."""
 
     result = _candidates()
     school = next(i for i, item in enumerate(result.items) if item.name.startswith("재학증명서"))
@@ -196,16 +222,15 @@ def test_loosening_without_verifiable_quote_is_ignored(judge):
     assert judged.excluded_items == []
     kept = next(item for item in judged.items if item.name.startswith("재학증명서"))
     assert kept.applicability is None and not kept.is_conditional
-    assert "원문에서 확인하지 못해" in kept.applicability_note
-    # 따르지 않은 AI 판단은 은행원이 해당 없음 처리 여부를 정할 때 참고하도록 남긴다.
-    assert kept.ai_suggestion == "not_applicable"
+    assert kept.ai_suggestion == "not_applicable" and not kept.ai_verified
+    # 근거 구절을 확인하지 못했으므로 조문 번호는 적지 않고 이유만 남긴다.
     assert kept.ai_reason == "제4-2조제2항에 따라 해당 없음"
 
     stay = next(i for i, item in enumerate(result.items) if item.name.startswith("해외체재"))
     applicability.reset_cache()
     judge({"documents": [{"id": stay, "applicability": "conditional", "quote": "지어낸 조건", "reason": "조건부"}]})
     kept = next(item for item in _judge(result).items if item.name.startswith("해외체재"))
-    assert not kept.is_conditional
+    assert not kept.is_conditional and not kept.ai_verified
     assert kept.ai_suggestion == "conditional" and kept.ai_reason == "조건부"
 
 
@@ -246,11 +271,12 @@ def test_wrong_article_number_is_replaced_by_the_article_containing_the_quote(ju
 
     judged = _judge(result)
 
-    assert "근거: 제4-5조" in judged.excluded_items[0].applicability_note
+    school_item = next(item for item in judged.items if item.name.startswith("재학증명서"))
+    assert "근거: 제4-5조" in school_item.ai_reason and school_item.ai_verified
 
 
-def test_quoting_only_the_document_name_does_not_justify_loosening(judge):
-    """서류 이름을 그대로 인용한 것은 조건·대상의 근거가 아니므로 필수 서류를 낮추지 않는다."""
+def test_quoting_only_the_document_name_is_not_a_verified_basis(judge):
+    """서류 이름을 그대로 인용한 것은 조건·대상의 근거가 아니므로 근거 미확인 제안으로 둔다."""
 
     result = _candidates()
     stay = next(i for i, item in enumerate(result.items) if item.name.startswith("해외체재"))
@@ -259,7 +285,7 @@ def test_quoting_only_the_document_name_does_not_justify_loosening(judge):
 
     kept = next(item for item in _judge(result).items if item.name.startswith("해외체재"))
     assert not kept.is_conditional
-    assert "원문에서 확인하지 못해" in kept.applicability_note
+    assert kept.ai_suggestion == "conditional" and not kept.ai_verified
 
 
 
@@ -326,11 +352,14 @@ def test_form_attachments_follow_the_declaration_and_are_not_judged_alone(judge)
     assert '"id": 1' not in captured["user"]  # 첨부서류는 후보 번호로 묻지 않는다
     assert "부동산매매계약서" in captured["user"]  # 신고서의 첨부서류라는 정보는 함께 준다
     assert [item.name for item in judged.items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
-    assert all(item.applicability == "required" for item in judged.items)
+    assert judged.items[0].applicability == "required"
     assert "서식(별지 제9-12호 서식) 첨부서류" in judged.items[1].applicability_note
 
 
-def test_form_attachments_are_excluded_with_their_declaration(judge):
+def test_declaration_not_applicable_is_suggested_and_attachments_stay(judge):
+    """신고서에 해당 없음을 제안해도 신고서·첨부서류를 빼지 않는다. 은행원이 신고서를 해당 없음으로 처리하면
+    화면에서 첨부서류도 함께 처리된다."""
+
     judged, _ = _judge_real_estate(
         "해외부동산 처분대금 회수",
         {"documents": [{"id": 0, "applicability": "not_applicable", "article": "제9-39조",
@@ -338,9 +367,10 @@ def test_form_attachments_are_excluded_with_their_declaration(judge):
         judge,
     )
 
-    assert [item.name for item in judged.excluded_items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
-    assert "함께 뺐습니다" in judged.excluded_items[1].applicability_note
-    assert [item.name for item in judged.items] == ["지급등의 사유와 금액을 입증하는 서류"]
+    assert judged.excluded_items == []
+    assert [item.name for item in judged.items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
+    assert judged.items[0].ai_suggestion == "not_applicable" and judged.items[0].ai_verified
+    assert [item.ai_suggestion for item in judged.items[1:]] == [None, None]
 
 
 def test_quote_with_small_differences_is_still_verified(judge):
@@ -353,7 +383,7 @@ def test_quote_with_small_differences_is_still_verified(judge):
         judge,
     )
 
-    assert judged.excluded_items and judged.excluded_items[0].name == "부동산취득신고(수리)서"
+    assert judged.items[0].name == "부동산취득신고(수리)서" and judged.items[0].ai_verified
 
 
 def test_full_article_text_is_used_when_the_search_result_is_cut(judge):
@@ -424,8 +454,8 @@ def _judge_fdi(result):
     )
 
 
-def test_attachment_with_condition_in_its_name_becomes_conditional(judge):
-    """신고서가 필요해도 AI가 이름에서 조건을 옮겨 적은 첨부서류는 조건부로 남아 진행을 막지 않는다."""
+def test_attachment_with_condition_in_its_name_gets_conditional_suggestion(judge):
+    """AI가 이름에서 조건을 옮겨 적은 첨부서류에는 조건부 제안을 붙인다(체크리스트는 그대로)."""
 
     result = _fdi_result(
         ("사업계획서", False),
@@ -445,13 +475,14 @@ def test_attachment_with_condition_in_its_name_becomes_conditional(judge):
 
     judged = _judge_fdi(result)
     by_name = {item.name: item for item in judged.items}
-    assert not by_name["사업계획서"].is_conditional and by_name["사업계획서"].applicability == "required"
+    assert not by_name["사업계획서"].is_conditional and by_name["사업계획서"].ai_suggestion is None
     joint = by_name["합작인 경우 당해 사업에 관한 계약서"]
-    assert joint.is_conditional and joint.applicability == "conditional"
-    assert joint.applicability_note.startswith("서류 이름에 적힌 조건(“합작인 경우”)에 해당할 때만 냅니다.")
-    assert by_name["보증 또는 담보 제공시 해당 신고서"].applicability == "conditional"
-    # '(요구 시)' 서류는 원래대로 조건부로 남는다.
-    assert by_name["기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)"].applicability == "conditional"
+    assert not joint.is_conditional and joint.ai_suggestion == "conditional" and joint.ai_verified
+    assert joint.ai_reason == "서류 이름에 적힌 조건(“합작인 경우”)에 해당할 때만 냅니다."
+    assert by_name["보증 또는 담보 제공시 해당 신고서"].ai_suggestion == "conditional"
+    # '(요구 시)' 서류는 원래대로 조건부로 남고 제안을 겹치지 않는다.
+    requested = by_name["기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)"]
+    assert requested.is_conditional and requested.ai_suggestion is None
     # AI에는 첨부서류마다 id를 붙여 보낸다.
     assert '"id": "a1", "name": "합작인 경우 당해 사업에 관한 계약서"' in llm.last_user
 
@@ -471,7 +502,7 @@ def test_name_condition_not_in_the_name_is_ignored(judge, name_condition):
 
     judged = _judge_fdi(_fdi_result(("사업계획서", False)))
     plan = next(item for item in judged.items if item.name == "사업계획서")
-    assert plan.applicability == "required" and not plan.is_conditional
+    assert plan.ai_suggestion is None and not plan.is_conditional
 
 
 def test_name_condition_is_used_only_for_form_attachments(judge):

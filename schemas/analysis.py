@@ -76,9 +76,10 @@ class RequiredDocumentItem(BaseModel):
         default=None, description="조건부면 조건, 해당 없음이면 사유(법령 원문 기준)"
     )
     ai_suggestion: Literal["conditional", "not_applicable"] | None = Field(
-        default=None, description="AI가 조건부·해당 없음으로 봤지만 근거 구절을 원문에서 확인하지 못해 따르지 않은 판단"
+        default=None, description="AI 제안(조건부·해당 없음). 체크리스트는 바꾸지 않고 은행원이 보고 해당 없음으로 확정한다"
     )
-    ai_reason: str | None = Field(default=None, description="ai_suggestion의 AI 판단 이유(근거 미확인)")
+    ai_reason: str | None = Field(default=None, description="ai_suggestion의 이유(근거 구절을 확인했으면 조문·구절 포함)")
+    ai_verified: bool = Field(default=False, description="ai_suggestion의 근거 구절을 법령 원문에서 확인했는지")
     not_applicable_reason: str | None = Field(
         default=None, description="은행원이 이 거래에 해당 없음으로 처리한 사유(받은 서류 체크 대신)"
     )

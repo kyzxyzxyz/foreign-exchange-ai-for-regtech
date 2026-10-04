@@ -36,3 +36,17 @@ def test_not_applicable_lock_reason_explains_missing_button():
     assert _can_mark_not_applicable(specific, True, procedure_documents)
     assert _not_applicable_lock_reason(specific, True, procedure_documents) is None
     assert _not_applicable_lock_reason(generic, False, procedure_documents) is None
+
+
+def test_ai_suggestion_text_marks_unverified_basis():
+    """AI 제안 문구(배포 화면과 같음). 근거 구절을 확인하지 못한 제안은 "근거 미확인"으로 구분한다."""
+
+    from frontend.regulation import ai_suggestion_text
+    from schemas.analysis import RequiredDocumentItem
+
+    verified = RequiredDocumentItem(name="재학증명서", ai_suggestion="not_applicable", ai_reason="유학생만", ai_verified=True)
+    unverified = RequiredDocumentItem(name="재학증명서", ai_suggestion="conditional", ai_reason="조건")
+
+    assert ai_suggestion_text(verified) == "AI 제안: 이 거래에 해당 없음 — 유학생만"
+    assert ai_suggestion_text(unverified) == "AI 제안(근거 미확인): 조건부 — 조건"
+
