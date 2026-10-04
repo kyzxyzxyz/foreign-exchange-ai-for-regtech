@@ -78,6 +78,7 @@ _SYSTEM_PROMPT = """\
 """
 
 _UNVERIFIED_LOOSENING = "AI 판단 근거 구절을 법령 원문에서 확인하지 못해 원래대로 둡니다. 원문과 대조하세요."
+_REQUESTED_NOTE = "서류 이름에 적힌 대로 요구할 때만 냅니다."
 
 _MAX_ARTICLE_CHARS = 4000
 _MAX_TOTAL_CHARS = 10000
@@ -419,7 +420,11 @@ def judge_required_documents(
             continue
         else:
             value, note = by_name[item.name]
-            if value.startswith("unverified"):
+            if value == "unverified:conditional" and item.is_conditional:
+                # 이미 조건부('(요구 시)')인 서류를 AI도 조건부라 하면 바뀌는 것이 없으므로 근거 구절 확인 없이
+                # 조건부로 두고, 같은 말을 "근거 미확인" 안내로 한 번 더 보여 주지 않는다.
+                value, note = "conditional", _REQUESTED_NOTE
+            elif value.startswith("unverified"):
                 kept.append(
                     item.model_copy(
                         update={
