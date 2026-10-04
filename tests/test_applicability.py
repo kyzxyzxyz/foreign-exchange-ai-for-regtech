@@ -445,20 +445,23 @@ def test_name_condition_not_in_the_name_is_ignored(judge, name_condition):
     assert plan.applicability == "required" and not plan.is_conditional
 
 
-def test_judged_document_with_condition_in_its_name_becomes_conditional(judge):
-    """첨부서류가 아닌 후보도 이름에 조건이 적혀 있으면, 원문 구절 확인 없이 그 조건으로 조건부가 된다."""
+def test_name_condition_is_used_only_for_form_attachments(judge):
+    """첨부서류가 아닌 후보는 이름에서 옮긴 문구로 조건부를 정하지 않는다(원문 구절로 판단한다).
 
+    운영 서버에서 AI가 "해외체재 또는 해외유학을 입증할 수 있는"을 조건으로 옮겨 적어 유학 사유의 핵심 서류가
+    조건부가 된 일이 있었다. 서류가 무엇을 입증하는지 설명하는 말은 조건이 아니다.
+    """
+
+    name = "해외체재 또는 해외유학을 입증할 수 있는 서류"
     result = RequiredDocumentsResult(
-        items=[RequiredDocumentItem(name="금전대여인 경우 금전대차계약서", source_article="제9-5조",
-                                    source_law_name="외국환거래규정")],
+        items=[RequiredDocumentItem(name=name, source_article="제4-5조", source_law_name="외국환거래규정")],
         extraction_status="COMPLETE",
     )
-    judge({"documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상",
-                          "name_condition": "금전대여인 경우"}]})
+    judge({"documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "유학 경비",
+                          "name_condition": "해외체재 또는 해외유학을 입증할 수 있는"}]})
 
-    item = next(item for item in _judge_fdi(result).items if item.name == "금전대여인 경우 금전대차계약서")
-    assert item.applicability == "conditional" and item.is_conditional
-    assert "“금전대여인 경우”" in item.applicability_note
+    item = next(item for item in _judge_fdi(result).items if item.name == name)
+    assert item.applicability == "required" and not item.is_conditional
 
 
 def test_name_condition_without_ai_judgement_is_not_guessed(judge):
@@ -470,3 +473,68 @@ def test_name_condition_without_ai_judgement_is_not_guessed(judge):
     joint = next(item for item in judged.items if item.attachment_of)
     assert not joint.is_conditional
     assert judged.judge_notice
+
+
+_FORM_LIST = ["예금, 신탁계약에 따른 채권의 발생등에 관한 거래", "금전의 대차계약에 따른 채권의 발생등에 관한 거래",
+              "증권취득", "파생상품거래"]
+_SECURITIES = ReasonCode(code="FX-0064", name="해외상장증권 투자", category="자본거래",
+                         description="해외상장증권 투자 관련 외환거래", required_documents=[])
+
+
+def test_listed_form_is_chosen_by_ai_from_the_list(judge):
+    """제7-4조처럼 거래 유형별 서식 목록이 있으면 AI가 목록 안에서 이 거래의 유형을 고른다."""
+
+    llm = judge({"id": 2, "reason": "외화증권을 취득하는 거래"})
+
+    assert applicability.choose_listed_form(_FORM_LIST, reason_code=_SECURITIES, article="제7-4조") == 2
+    assert '"id": 2, "거래 유형": "증권취득"' in llm.last_user
+    # 같은 질문은 다시 묻지 않는다.
+    assert applicability.choose_listed_form(_FORM_LIST, reason_code=_SECURITIES, article="제7-4조") == 2
+    assert llm.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "mode"),
+    [({"id": None, "reason": "해당 유형 없음"}, "auto"), ({"id": 9}, "auto"), ({"reason": "id 없음"}, "auto"),
+     (RuntimeError("응답 없음"), "auto"), ({"id": 2}, "mock")],
+    ids=["해당 없음", "목록에 없는 id", "id 없음", "AI 실패", "Mock 모드"],
+)
+def test_listed_form_is_not_guessed_without_ai_choice(judge, answer, mode):
+    """AI가 고르지 않거나 고를 수 없으면 단어 규칙으로 짐작하지 않고 신고서를 뽑지 않는다."""
+
+    judge(answer, mode=mode)
+
+    assert applicability.choose_listed_form(_FORM_LIST, reason_code=_SECURITIES, article="제7-4조") is None
+
+
+def test_mapper_extracts_the_form_the_ai_chose(judge, monkeypatch):
+    """mapper는 제7-4조 서식 목록 전체를 AI에 넘기고, AI가 고른 행의 서식과 첨부서류만 뽑는다."""
+
+    from rag.form_resolver import ResolvedForm
+    from services.reason_code import mapper
+
+    class _Resolver:
+        def resolve(self, reference, *, law_name=None):
+            if "7-6" not in reference.replace(" ", ""):
+                return []
+            return [ResolvedForm(reference=reference, law_name=law_name or "", title="증권취득 신고서", text="",
+                                 source_url="", attachment_documents=("증권취득 사유서", "증권취득 계약서"))]
+
+    monkeypatch.setattr(mapper, "_load_form_resolver", lambda: _Resolver())
+    llm = judge({"id": 2, "reason": "외화증권 취득"})
+    match = RegulationMatch(
+        law_name="외국환거래규정", article="제7-4조", file_name="regulation.pdf", score=0.7,
+        content=(
+            "제7-4조(신고등의 절차) ① 자본거래의 신고수리를 받고자 하거나 신고 또는 보고를 하고자 하는 자는 "
+            "다음 각호의 1에서 정하는 신고(수리)서를 당해 자본거래의 신고(수리) 또는 보고기관에 제출하여야 한다.\n"
+            "1. 예금, 신탁계약에 따른 채권의 발생등에 관한 거래：별지 제7-1호 서식\n"
+            "2. 금전의 대차계약에 따른 채권의 발생등에 관한 거래：별지 제7-2호 서식\n"
+            "3. 증권취득：별지 제7-6호, 서식\n"
+            "4. 파생상품거래：별지 제7-7호 서식"
+        ),
+    )
+
+    result = mapper.build_required_documents_result(_SECURITIES, [match])
+
+    assert [item.name for item in result.items][:3] == ["증권취득 신고서", "증권취득 사유서", "증권취득 계약서"]
+    assert '"거래 유형": "파생상품거래"' in llm.last_user

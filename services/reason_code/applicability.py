@@ -16,8 +16,11 @@
 - 제4-2조제1항의 "지급등의 사유와 금액을 입증하는 서류"는 증빙 거래 전체에 적용되는 일반 원칙이라
   해당 없음으로 빼지 않는다. 판단 뒤 필수 서류가 하나도 남지 않으면 검색된 제4-2조에서 이 서류를 붙인다.
 - 개인정보가 섞일 수 있는 송금 목적 원문·수취인명은 보내지 않고, 사유코드와 거래 분석 결과만 보낸다.
-- 서류 이름 자체에 조건이 적힌 서류("○○인 경우 △△계약서")도 LLM이 그 조건 부분을 이름에서 그대로
-  옮겨 적게 한다. 옮긴 문구가 실제로 서류 이름에 있을 때만 조건부로 바꾼다(문구 목록을 코드에 두지 않는다).
+- 서식 첨부서류는 따로 판단하지 않고 그 신고서를 따르지만, 이름 자체에 조건이 적힌 첨부서류("○○인 경우
+  △△계약서")는 LLM이 그 조건 부분을 이름에서 그대로 옮겨 적게 한다. 옮긴 문구가 실제로 서류 이름에 있을 때만
+  조건부로 바꾼다(문구 목록을 코드에 두지 않는다). 첨부서류가 아닌 후보는 원문 구절로 조건부를 판단한다.
+- 조문이 거래 유형별 신고서 서식을 목록으로 정한 경우(제7-4조), 이 거래의 유형도 LLM이 목록 안에서 고른다
+  (``choose_listed_form``). 사유코드 이름의 단어로 고르지 않는다.
 """
 
 from __future__ import annotations
@@ -61,15 +64,16 @@ _SYSTEM_PROMPT = """\
 - quote에는 그 조문 원문에서 판단 근거가 되는 구절을 글자 그대로 복사합니다(20~80자, 고쳐 쓰지 않음).
   conditional·not_applicable이면 서류 이름이 아니라 조건·대상·행위를 정한 구절을 인용합니다.
 - reason에는 판단 이유를 한국어 한 문장으로 짧게 적습니다. 조건부면 조건을 적습니다.
-- name_condition에는 서류 이름 자체에 그 서류를 내는 조건이 적혀 있을 때(예: "○○인 경우 △△계약서"의
-  "○○인 경우") 그 조건 부분을 서류 이름에서 글자 그대로 복사합니다. 조건이 없으면 빈 문자열입니다.
-  괄호 안에서 서류 내용을 설명하는 문구(예: "△△보고서(○○의 경우 □□를 포함한다)")와 서류를 내는
-  시점(예: "… 후 즉시")은 조건이 아닙니다.
-- 서식 첨부서류는 그 서식으로 내는 서류를 따르므로 applicability를 판단하지 않고, attachments에
-  첨부서류 id마다 name_condition만 적습니다.
+- 서식 첨부서류(id가 a0, a1 …)는 그 서식으로 내는 서류를 따르므로 applicability를 판단하지 않고,
+  attachments에 첨부서류 id마다 name_condition만 적습니다. name_condition에는 첨부서류 이름 자체에
+  그 서류를 낼지 말지를 가르는 조건이 적혀 있을 때(예: "○○인 경우 △△계약서"의 "○○인 경우") 그 조건
+  부분을 서류 이름에서 글자 그대로 복사합니다. 조건이 없으면 빈 문자열입니다. 다음은 조건이 아닙니다.
+  - 서류가 무엇을 입증하거나 담는지 설명하는 말(예: "○○을 입증할 수 있는 서류"의 "○○을 입증할 수 있는")
+  - 괄호 안에서 서류 내용을 설명하는 문구(예: "△△보고서(○○의 경우 □□를 포함한다)")
+  - 서류를 내는 시점(예: "… 후 즉시")
 - 설명이나 코드블록 없이 아래 형식의 JSON 객체 하나만 출력하세요.
 
-{"documents": [{"id": 0, "applicability": "required|conditional|not_applicable", "article": "제4-5조", "quote": "원문 구절", "reason": "판단 이유 한 문장", "name_condition": ""}],
+{"documents": [{"id": 0, "applicability": "required|conditional|not_applicable", "article": "제4-5조", "quote": "원문 구절", "reason": "판단 이유 한 문장"}],
  "attachments": [{"id": "a0", "name_condition": ""}]}
 """
 
@@ -253,7 +257,7 @@ def _name_condition(row: dict, name: str) -> str | None:
 def _parse(
     payload: dict, names: list[str], articles: dict[str, str], attachment_names: list[str] = ()
 ) -> tuple[_Decisions, dict[str, str]]:
-    """판단 결과와, 이름에 조건이 적힌 서류(이름 → 이름에서 옮긴 조건 문구)를 돌려준다."""
+    """판단 결과와, 이름에 조건이 적힌 서식 첨부서류(이름 → 이름에서 옮긴 조건 문구)를 돌려준다."""
 
     count = len(names)
     conditions: dict[str, str] = {}
@@ -269,8 +273,6 @@ def _parse(
         except (TypeError, ValueError):
             continue
         value = str(row.get("applicability") or "").strip()
-        if 0 <= index < count and (condition := _name_condition(row, names[index])):
-            conditions[names[index]] = condition
         if 0 <= index < count and value in _VALID:
             note, verified = _verified_note(row, articles)
             if verified and value != "required" and _quotes_only_the_name(str(row.get("quote") or ""), names[index]):
@@ -380,9 +382,6 @@ def judge_required_documents(
             # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
             if _is_generic(item.name) and value != "required":
                 value, note = "required", None
-            elif item.name in conditions and (value == "required" or value.startswith("unverified")):
-                # 서류 이름에 조건이 적혀 있으면 그 조건이 근거라 따로 원문 구절을 확인하지 않아도 된다.
-                value, note = "conditional", _named_condition_note(conditions[item.name])
             by_name[item.name] = (value, note)
 
     kept: list[RequiredDocumentItem] = []
@@ -452,6 +451,91 @@ def judge_required_documents(
     )
 
 
+_FORM_CHOICE_PROMPT = """\
+당신은 은행 외환 창구 업무를 돕는 보조 도구입니다.
+법령 조문이 거래 유형별로 내야 할 신고서 서식을 목록으로 정해 두었습니다. 거래 정보와 그 목록을 받습니다.
+이 거래가 목록의 어느 거래 유형에 해당하는지 법령 문구와 거래 정보만 보고 하나를 고르세요.
+법률적 최종 판단은 은행원이 합니다.
+
+규칙:
+- 이 거래 자체가 그 유형의 거래일 때만 고릅니다. 해당하는 유형이 없거나 확실하지 않으면 id를 null로 둡니다.
+- 목록에 없는 유형을 새로 만들지 마세요. id는 목록의 id를 그대로 씁니다.
+- reason에는 고른 이유를 한국어 한 문장으로 짧게 적습니다.
+- 설명이나 코드블록 없이 아래 형식의 JSON 객체 하나만 출력하세요.
+
+{"id": 0, "reason": "고른 이유 한 문장"}
+"""
+
+_form_cache: OrderedDict[str, int] = OrderedDict()
+
+
+def _parse_form_choice(payload: dict, count: int) -> int:
+    """고른 목록 번호를 돌려준다. 해당 유형이 없다고 답하면 -1."""
+
+    if not isinstance(payload, dict) or "id" not in payload:
+        raise ValueError("id가 없습니다.")
+    value = payload.get("id")
+    if value is None or str(value).strip().lower() in {"", "null", "none"}:
+        return -1
+    try:
+        index = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"id가 숫자가 아닙니다: {value!r}") from exc
+    if not 0 <= index < count:
+        raise ValueError(f"목록에 없는 id입니다: {index}")
+    return index
+
+
+def choose_listed_form(
+    labels: list[str], *, reason_code: ReasonCode | None, law_name: str = "", article: str | None = None,
+) -> int | None:
+    """조문의 거래 유형별 신고서 목록(예: 제7-4조)에서 이 거래의 유형을 LLM이 고른다.
+
+    사유코드 이름의 단어로 고르지 않는다. 판단하지 못하거나 해당 유형이 없다고 하면 None을 돌려주고,
+    그 조문에서는 신고서를 뽑지 않는다(Mock 규칙으로 짐작하지 않는다).
+    """
+
+    if not labels or reason_code is None:
+        return None
+    mode = get_settings().llm_mode
+    tiers = _judge_tiers()
+    selected = fallback.select_tiers(mode, tiers)
+    if mode == "mock" or not selected:
+        return None
+    transaction = {
+        "사유코드": f"{reason_code.code} {reason_code.name}",
+        "사유코드 구분": reason_code.category,
+        "사유코드 설명": reason_code.description,
+    }
+    user_prompt = (
+        "거래 정보:\n" + json.dumps({k: v for k, v in transaction.items() if v}, ensure_ascii=False)
+        + f"\n\n신고서 서식 목록({law_name} {article or ''}):\n"
+        + json.dumps([{"id": i, "거래 유형": label} for i, label in enumerate(labels)], ensure_ascii=False)
+    )
+    key = _cache_key("form|" + user_prompt, [t.label for t in selected])
+    with _cache_lock:
+        cached = _form_cache.get(key)
+        if cached is not None:
+            _form_cache.move_to_end(key)
+    if cached is None:
+        try:
+            cached, _ = fallback.run(
+                mode, tiers,
+                lambda svc: _parse_form_choice(svc.chat_json(_FORM_CHOICE_PROMPT, user_prompt), len(labels)),
+                what="신고서 서식 선택",
+            )
+        except fallback.AllTiersFailed as exc:
+            logger.warning("신고서 서식 선택 실패 - 이 조문에서는 신고서를 뽑지 않습니다: %s", exc)
+            return None
+        with _cache_lock:
+            _form_cache[key] = cached
+            _form_cache.move_to_end(key)
+            while len(_form_cache) > _CACHE_SIZE:
+                _form_cache.popitem(last=False)
+    return None if cached < 0 else cached
+
+
 def reset_cache() -> None:
     with _cache_lock:
         _cache.clear()
+        _form_cache.clear()

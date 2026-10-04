@@ -424,6 +424,32 @@ def test_form_reference_prefers_the_form_written_before_the_name():
     assert mapper_module._form_reference_for_name(scope, "증권발행신고서") == "별지 제7-5호 서식"
 
 
+def test_bracketed_alternative_form_is_left_for_ai_judgement():
+    """대괄호 안의 대체 서식("[증권발행의 경우에는 … 증권발행신고서]")은 사유코드 이름으로 빼지 않고 후보로 둔다.
+
+    이 거래에 해당하는지는 AI 적용 판단이 원문의 "증권발행의 경우" 문구를 근거로 정한다.
+    """
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+    from services.reason_code.mapper import build_required_documents_result
+
+    reason_code = ReasonCode(code="FX-0073", name="해외차입금 도입", category="자본거래",
+                             description="해외차입금 도입", required_documents=[])
+    match = RegulationMatch(
+        law_name="외국환거래규정", article="제7-14조", file_name="regulation.pdf", score=0.7,
+        content=(
+            "② 거주자가 비거주자로부터 외화자금을 차입하고자 하는 경우에는 차입시 별지 제7-2호 서식의 "
+            "금전의 대차계약신고서[증권발행의 경우에는 별지 제7-5호 서식의 증권발행신고서]를 "
+            "지정거래외국환은행의 장에게 제출하여 신고하여야 한다."
+        ),
+    )
+
+    names = [item.name for item in build_required_documents_result(reason_code, [match]).items]
+    assert any("대차계약신고서" in name for name in names), names
+    assert "증권발행신고서" in names, names
+
+
 def test_form_attachments_are_linked_to_their_declaration():
     documents = [
         mapper_module._ExtractedDocument(name="부동산취득신고(수리)서", form_reference="별지 제9-12호 서식"),
