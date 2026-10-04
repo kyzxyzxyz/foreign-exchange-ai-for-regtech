@@ -6,6 +6,8 @@ AI 분석/검색 결과는 참고 정보로만 표시하며, 최종 처리 완�
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import streamlit as st
 
 from database.connection import get_session
@@ -19,9 +21,50 @@ from frontend.regulation import PROCEDURE_DOCUMENT_NAMES
 from services.swift.country_check import country_warnings
 from utils.countries import country_label
 from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
+from utils.kst import format_kst
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+@st.dialog("처리 완료")
+def _done_dialog(done: dict) -> None:
+    """처리 완료 알림: 완료 사실과 요약을 보여 주고, 처리 로그로 가거나 새 거래를 시작하게 한다(배포 화면과 같음)."""
+
+    st.markdown("### ✅ 처리가 완료되었습니다")
+    st.caption(f"처리 번호 #{done['id']} · {done['at']}")
+    for name, value in done["rows"]:
+        st.markdown(f"**{name}** · {value}")
+    c_logs, c_new = st.columns(2)
+    if c_logs.button("처리 로그 보기", width="stretch"):
+        st.session_state.step = 7
+        st.rerun()
+    if c_new.button("새 거래 시작", type="primary", width="stretch"):
+        for key in list(st.session_state.keys()):
+            del st.session_state[key]
+        st.rerun()
+
+
+def _done_rows(customer, transaction, reason_code, required) -> list[tuple[str, str]]:
+    recipient = transaction.recipient_info
+    manual = reason_code is not None and reason_code.code in (st.session_state.get("reason_code_manual_codes") or [])
+    rows = [
+        ("고객", customer.name_ko or customer.name_eng or "-"),
+        ("송금", f"{transaction.remittance_currency or ''} {transaction.remittance_amount or ''}".strip() or "-"),
+        ("수취인", " · ".join(filter(None, [recipient.recipient_name, recipient.beneficiary_bank_name])) or "-"),
+        ("사유코드", f"{reason_code.code} · {reason_code.name}" + (" (직접 선택)" if manual else "") if reason_code else "-"),
+    ]
+    if required and required.items:
+        received = sum(1 for item in required.items if item.checked)
+        not_applicable = sum(1 for item in required.items if item.not_applicable_reason)
+        rows.append((
+            "필요서류",
+            f"{received}건 받음" + (f" · 해당 없음 {not_applicable}건" if not_applicable else "") + f" / 전체 {len(required.items)}건",
+        ))
+    cumulative_added = st.session_state.get("payment_cumulative_added_usd")
+    if cumulative_added is not None:
+        rows.append(("연간 누계 반영", f"+USD {cumulative_added:,.2f}"))
+    return rows
 
 
 def render() -> None:
@@ -178,14 +221,19 @@ def render() -> None:
         no_confirmed_transaction = not st.session_state.db_transaction_id
         if no_confirmed_transaction:
             st.caption("⚠️ 확정된 거래정보가 없어 처리를 완료할 수 없습니다. ②단계에서 거래정보를 먼저 확정하세요.")
+        # 이미 처리 완료한 거래는 다시 완료하지 않게 막고, 완료 사실을 남겨 둔다.
+        done = st.session_state.get("completed_transaction")
+        already_done = bool(done) and done["id"] == st.session_state.db_transaction_id
+        if already_done:
+            st.success(f"✓ 처리 완료 · 처리 번호 #{done['id']} · {done['at']} · 처리 로그에서 확인할 수 있습니다.")
 
         c_complete, c_reset = st.columns(2)
         with c_complete:
             complete_clicked = st.button(
-                "✅ 처리 완료",
+                "✓ 처리 완료됨" if already_done else "✅ 처리 완료",
                 type="primary",
                 width="stretch",
-                disabled=no_confirmed_transaction or swift_not_found or (needs_ack and not ack),
+                disabled=already_done or no_confirmed_transaction or swift_not_found or (needs_ack and not ack),
             )
         with c_reset:
             reset_clicked = st.button("🔄 새 거래 시작", width="stretch")
@@ -203,7 +251,12 @@ def render() -> None:
                     saved = True
         if saved:
             st.session_state.max_step_reached = max(st.session_state.max_step_reached, 7)
-            st.success("거래 처리가 완료 처리되었습니다. 처리 로그에서 확인할 수 있습니다.")
+            st.session_state.completed_transaction = {
+                "id": st.session_state.db_transaction_id,
+                "at": format_kst(datetime.now(timezone.utc)),
+                "rows": _done_rows(customer, transaction, reason_code, required),
+            }
+            _done_dialog(st.session_state.completed_transaction)
         else:
             st.error("거래정보를 찾지 못해 완료 처리하지 못했습니다. ②단계에서 거래정보를 다시 확정해주세요.")
 
