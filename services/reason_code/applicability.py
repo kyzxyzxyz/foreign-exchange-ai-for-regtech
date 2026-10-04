@@ -16,6 +16,8 @@
 - 제4-2조제1항의 "지급등의 사유와 금액을 입증하는 서류"는 증빙 거래 전체에 적용되는 일반 원칙이라
   해당 없음으로 빼지 않는다. 판단 뒤 필수 서류가 하나도 남지 않으면 검색된 제4-2조에서 이 서류를 붙인다.
 - 개인정보가 섞일 수 있는 송금 목적 원문·수취인명은 보내지 않고, 사유코드와 거래 분석 결과만 보낸다.
+- 서류 이름 자체에 조건이 적힌 서류("○○인 경우 △△계약서")도 LLM이 그 조건 부분을 이름에서 그대로
+  옮겨 적게 한다. 옮긴 문구가 실제로 서류 이름에 있을 때만 조건부로 바꾼다(문구 목록을 코드에 두지 않는다).
 """
 
 from __future__ import annotations
@@ -59,9 +61,16 @@ _SYSTEM_PROMPT = """\
 - quote에는 그 조문 원문에서 판단 근거가 되는 구절을 글자 그대로 복사합니다(20~80자, 고쳐 쓰지 않음).
   conditional·not_applicable이면 서류 이름이 아니라 조건·대상·행위를 정한 구절을 인용합니다.
 - reason에는 판단 이유를 한국어 한 문장으로 짧게 적습니다. 조건부면 조건을 적습니다.
+- name_condition에는 서류 이름 자체에 그 서류를 내는 조건이 적혀 있을 때(예: "○○인 경우 △△계약서"의
+  "○○인 경우") 그 조건 부분을 서류 이름에서 글자 그대로 복사합니다. 조건이 없으면 빈 문자열입니다.
+  괄호 안에서 서류 내용을 설명하는 문구(예: "△△보고서(○○의 경우 □□를 포함한다)")와 서류를 내는
+  시점(예: "… 후 즉시")은 조건이 아닙니다.
+- 서식 첨부서류는 그 서식으로 내는 서류를 따르므로 applicability를 판단하지 않고, attachments에
+  첨부서류 id마다 name_condition만 적습니다.
 - 설명이나 코드블록 없이 아래 형식의 JSON 객체 하나만 출력하세요.
 
-{"documents": [{"id": 0, "applicability": "required|conditional|not_applicable", "article": "제4-5조", "quote": "원문 구절", "reason": "판단 이유 한 문장"}]}
+{"documents": [{"id": 0, "applicability": "required|conditional|not_applicable", "article": "제4-5조", "quote": "원문 구절", "reason": "판단 이유 한 문장", "name_condition": ""}],
+ "attachments": [{"id": "a0", "name_condition": ""}]}
 """
 
 _UNVERIFIED_LOOSENING = "AI 판단 근거 구절을 법령 원문에서 확인하지 못해 원래대로 둡니다. 원문과 대조하세요."
@@ -79,7 +88,8 @@ _NOT_JUDGED_NOTICE = (
 )
 
 _CACHE_SIZE = 256
-_cache: OrderedDict[str, tuple[dict[int, tuple[str, str | None]], str]] = OrderedDict()
+_Decisions = dict[int, tuple[str, str | None]]
+_cache: OrderedDict[str, tuple[_Decisions, dict[str, str], str]] = OrderedDict()
 _cache_lock = threading.Lock()
 
 
@@ -160,7 +170,9 @@ def _build_user_prompt(
     candidates = []
     for i, item in enumerate(items):
         candidate = {"id": i, "name": item.name, "source": f"{item.source_law_name or ''} {item.source_article or ''}".strip()}
-        attached = [a.name for a in attachments if a.attachment_of == item.name]
+        attached = [
+            {"id": f"a{j}", "name": a.name} for j, a in enumerate(attachments) if a.attachment_of == item.name
+        ]
         if attached:
             candidate["서식 첨부서류(이 서류를 낼 때 함께 냄)"] = attached
         candidates.append(candidate)
@@ -225,10 +237,26 @@ def _verified_note(row: dict, articles: dict[str, str]) -> tuple[str | None, boo
     return (reason or None), False
 
 
+def _name_condition(row: dict, name: str) -> str | None:
+    """LLM이 서류 이름에서 옮긴 조건 문구가 실제로 이름 안에 있을 때만 돌려준다.
+
+    이름에 없는 문구를 지어냈거나 이름 전체를 옮긴 경우는 조건으로 보지 않는다.
+    """
+
+    condition = str(row.get("name_condition") or "").strip().strip("\"'“”‘’")
+    wanted, whole = _letters(condition), _letters(name)
+    if len(wanted) < 2 or wanted not in whole or wanted == whole:
+        return None
+    return condition
+
+
 def _parse(
-    payload: dict, names: list[str], articles: dict[str, str]
-) -> dict[int, tuple[str, str | None]]:
+    payload: dict, names: list[str], articles: dict[str, str], attachment_names: list[str] = ()
+) -> tuple[_Decisions, dict[str, str]]:
+    """판단 결과와, 이름에 조건이 적힌 서류(이름 → 이름에서 옮긴 조건 문구)를 돌려준다."""
+
     count = len(names)
+    conditions: dict[str, str] = {}
     rows = payload.get("documents")
     if not isinstance(rows, list):
         raise ValueError("documents 목록이 없습니다.")
@@ -241,6 +269,8 @@ def _parse(
         except (TypeError, ValueError):
             continue
         value = str(row.get("applicability") or "").strip()
+        if 0 <= index < count and (condition := _name_condition(row, names[index])):
+            conditions[names[index]] = condition
         if 0 <= index < count and value in _VALID:
             note, verified = _verified_note(row, articles)
             if verified and value != "required" and _quotes_only_the_name(str(row.get("quote") or ""), names[index]):
@@ -253,7 +283,15 @@ def _parse(
             decisions[index] = (value, note)
     if not decisions:
         raise ValueError("판단 결과가 비어 있습니다.")
-    return decisions
+    for row in payload.get("attachments") or []:
+        if not isinstance(row, dict):
+            continue
+        match = re.fullmatch(r"a(\d+)", str(row.get("id") or "").strip())
+        if match and int(match.group(1)) < len(attachment_names):
+            name = attachment_names[int(match.group(1))]
+            if condition := _name_condition(row, name):
+                conditions[name] = condition
+    return decisions, conditions
 
 
 def _generic_item(matches: list[RegulationMatch]) -> RequiredDocumentItem | None:
@@ -270,6 +308,10 @@ def _generic_item(matches: list[RegulationMatch]) -> RequiredDocumentItem | None
                 applicability_note="외국환거래규정 제4-2조제1항: 지급등을 하려는 자는 지급등의 증빙서류를 제출해야 합니다.",
             )
     return None
+
+
+def _named_condition_note(condition: str) -> str:
+    return f"서류 이름에 적힌 조건(“{condition}”)에 해당할 때만 냅니다."
 
 
 def judge_required_documents(
@@ -308,10 +350,13 @@ def judge_required_documents(
     notice: str | None = None
     if cached is None:
         try:
-            decisions, attempt = fallback.run(
+            (decisions, conditions), attempt = fallback.run(
                 mode,
                 tiers,
-                lambda svc: _parse(svc.chat_json(_SYSTEM_PROMPT, user_prompt), [item.name for item in judged_items], articles),
+                lambda svc: _parse(
+                    svc.chat_json(_SYSTEM_PROMPT, user_prompt), [item.name for item in judged_items], articles,
+                    [item.name for item in attachments],
+                ),
                 what="필요서류 적용 판단",
             )
         except fallback.AllTiersFailed as exc:
@@ -320,12 +365,12 @@ def judge_required_documents(
         judged_by = attempt.tier.label
         notice = fallback.fallback_notice(attempt, "필요서류 적용 판단")
         with _cache_lock:
-            _cache[key] = (decisions, judged_by)
+            _cache[key] = (decisions, conditions, judged_by)
             _cache.move_to_end(key)
             while len(_cache) > _CACHE_SIZE:
                 _cache.popitem(last=False)
     else:
-        decisions, judged_by = cached
+        decisions, conditions, judged_by = cached
 
     by_name: dict[str, tuple[str, str | None]] = {}
     for index, item in enumerate(judged_items):
@@ -335,6 +380,9 @@ def judge_required_documents(
             # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
             if _is_generic(item.name) and value != "required":
                 value, note = "required", None
+            elif item.name in conditions and (value == "required" or value.startswith("unverified")):
+                # 서류 이름에 조건이 적혀 있으면 그 조건이 근거라 따로 원문 구절을 확인하지 않아도 된다.
+                value, note = "conditional", _named_condition_note(conditions[item.name])
             by_name[item.name] = (value, note)
 
     kept: list[RequiredDocumentItem] = []
@@ -342,7 +390,13 @@ def judge_required_documents(
     for item in items:
         if item.attachment_of:
             parent = by_name.get(item.attachment_of)
+            condition = conditions.get(item.name)
             if parent is None or parent[0].startswith("unverified"):
+                if condition:
+                    item = item.model_copy(update={
+                        "applicability": "conditional", "is_conditional": True,
+                        "applicability_note": _named_condition_note(condition),
+                    })
                 kept.append(item)
                 continue
             value = parent[0]
@@ -352,9 +406,12 @@ def judge_required_documents(
                 else f"{item.attachment_of}의 서식({item.form_reference or '별지 서식'}) 첨부서류입니다."
                 + (f" 조건: {parent[1]}" if value == "conditional" and parent[1] else "")
             )
-            # 신고서가 필요해도, 이름에 조건이 적힌 첨부서류("합작인 경우 …", "… (요구 시)")는
-            # 그 경우에만 내는 조건부 서류로 둔다(mapper가 원문 문구로 is_conditional을 정한다).
-            if value == "required" and item.is_conditional:
+            # 신고서가 필요해도, 이름에 조건이 적힌 첨부서류("○○인 경우 …")와 '(요구 시)' 서류는
+            # 그 경우에만 내는 조건부 서류로 둔다. 이름의 조건은 AI가 이름에서 옮긴 문구로 확인한다.
+            if value == "required" and condition:
+                value = "conditional"
+                note = _named_condition_note(condition) + " " + note
+            elif value == "required" and item.is_conditional:
                 value = "conditional"
                 note = "서류 이름에 적힌 경우에만 냅니다. " + note
         elif item.name not in by_name:

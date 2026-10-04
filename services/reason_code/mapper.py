@@ -517,23 +517,6 @@ def _is_conditional_document(name: str) -> bool:
     )
 
 
-def _states_own_condition(name: str) -> bool:
-    """서류 이름 자체에 적용 조건이 적혀 있는지("합작인 경우 당해 사업에 관한 계약서").
-
-    법령 원문이 서류 이름 앞에 "○○인 경우", "○○ 제공시"라고 조건을 붙인 서류는 그 경우에만 낸다.
-    사유코드 이름을 보는 것이 아니라 원문 문구만 본다. "청산보고서(금전대여의 경우 원리금회수내용을
-    포함한다)"처럼 괄호 안에서 내용을 설명하는 "경우"는 조건이 아니므로 괄호 안은 보지 않는다.
-    "송금(투자)보고서 : 송금 또는 투자 즉시"처럼 쌍점 뒤는 내는 시점이라 보지 않고, "즉시"·"수시"처럼
-    "시"로 끝나는 낱말도 조건이 아니다.
-    """
-
-    outside = re.sub(r"\([^)]*\)|\[[^\]]*\]|（[^）]*）", "", name)
-    outside = re.split(r"[:：]", outside, maxsplit=1)[0]
-    if re.search(r"(?:인|한|는|은|의)\s*경우", outside):
-        return True
-    return bool(re.search(r"[가-힣](?:[^\s즉동수상임당일]|\s+)시(?:에는|에)?\s", outside))
-
-
 # "○○하고자 하는 경우에는 △△에게 신고(보고)하여야 한다" - 서식 이름 없이 신고 의무만 정한 문장.
 _REPORT_DUTY_RE = re.compile(
     r"(?P<clause>[^.。]{2,220}?)(?:하고자\s*하는|하려는)\s*경우(?P<mid>[^.。]{0,140}?)에는\s*"
@@ -712,7 +695,7 @@ def _mapped_form_extraction(
         documents.append(
             _ExtractedDocument(
                 name=name,
-                is_conditional=_is_conditional_document(name) or _states_own_condition(name),
+                is_conditional=_is_conditional_document(name),
                 form_reference=reference,
                 source_article=match.article,
                 source_law_name=match.law_name,
@@ -787,8 +770,9 @@ def _dedupe_extracted(
     seen: set[str] = set()
     for name in names:
         requested = _is_conditional_document(name)
-        # '기타 … 요구하는 서류'에는 '(요구 시)'를 붙이고, 이름에 조건이 적힌 서류는 이름 그대로 둔다.
-        conditional = requested or _states_own_condition(name)
+        # '기타 … 요구하는 서류'에는 '(요구 시)'를 붙인다. 이름에 조건이 적힌 서류("○○인 경우 …")는
+        # AI 적용 판단이 이름에서 조건 문구를 옮겨 적어 조건부로 바꾼다(applicability._name_condition).
+        conditional = requested
         label = f"{name} (요구 시)" if requested and "요구 시" not in name else name
         key = re.sub(r"\s+", "", label).replace("운영계획", "운용계획")
         if not key or key in seen:
