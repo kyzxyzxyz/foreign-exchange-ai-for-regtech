@@ -183,6 +183,11 @@ function renderRegulations(){$("#lookupPanel").innerHTML=state.lookup?`<div clas
 const NA_REASONS=["이 거래와 무관한 서류","이전 거래에서 이미 제출","기타(직접 입력)"];
 const isGenericEvidence=d=>d.name.replace(/\s/g,"")==="지급등의사유와금액을입증하는서류";
 function canMarkNotApplicable(d){return mustCheckDocument(d)&&!d.is_conditional&&!d.fromProcedure&&!isGenericEvidence(d)}
+// '해당 없음' 버튼이 없는 서류에는 왜 없는지 이름 아래에 적는다(Streamlit과 같은 문구).
+function naLockReason(d){if(!mustCheckDocument(d)||canMarkNotApplicable(d)||d.notApplicable)return "";
+  if(d.fromProcedure)return "지급절차 판정 기준 서류 · 개별로 뺄 수 없음";
+  if(isGenericEvidence(d))return "제4-2조 공통 증빙 · 필요 없으면 위 지급절차 판정에서 '무증빙' 선택";
+  if(d.is_conditional)return "조건부 · 체크하지 않아도 진행";return ""}
 function renderDocItem(d,i){
   const badge=d.item_type==="report_duty"?'<span class="badge duty">신고 의무</span>':"";
   const cond=d.applicability==="conditional"&&d.applicability_note?`<small class="doc-note">조건: ${esc(d.applicability_note)}</small>`:"";
@@ -190,7 +195,8 @@ function renderDocItem(d,i){
   if(d.notApplicable)return `<div class="doc-row doc-na"><label class="doc-item"><input type="checkbox" data-doc="${i}" disabled><span class="doc-item-text">${badge}<s>${esc(d.name)}</s><small class="doc-na-reason">해당 없음: ${esc(d.notApplicable)}</small></span></label><div class="doc-actions"><button type="button" class="btn doc-na-btn" data-na-undo="${i}">되돌리기</button></div></div>`;
   let actions="";
   if(canMarkNotApplicable(d))actions=state.naEditing===i?`<div class="doc-na-form"><select data-na-reason="${i}" aria-label="해당 없음 사유"><option value="">사유 선택</option>${NA_REASONS.map(r=>`<option>${r}</option>`).join("")}</select><input data-na-text="${i}" maxlength="200" placeholder="사유 입력" hidden><button type="button" class="btn primary doc-na-btn" data-na-ok="${i}">확인</button><button type="button" class="btn doc-na-btn" data-na-cancel="${i}">취소</button></div>`:`<button type="button" class="btn doc-na-btn" data-na="${i}">해당 없음</button>`;
-  return `<div class="doc-row${d.fromProcedure?" doc-required":""}"><label class="doc-item"><input type="checkbox" data-doc="${i}" ${d.checked?"checked":""}><span class="doc-item-text">${badge}${esc(d.name)}${cond}${hint}</span></label>${actions?`<div class="doc-actions">${actions}</div>`:""}</div>`}
+  const lock=naLockReason(d)?`<small class="doc-lock">${esc(naLockReason(d))}</small>`:"";
+  return `<div class="doc-row${d.fromProcedure?" doc-required":""}"><label class="doc-item"><input type="checkbox" data-doc="${i}" ${d.checked?"checked":""}><span class="doc-item-text">${badge}${esc(d.name)}${cond}${hint}${lock}</span></label>${actions?`<div class="doc-actions">${actions}</div>`:""}</div>`}
 function wireNotApplicable(){
   $$('[data-na]').forEach(b=>b.onclick=()=>{state.naEditing=Number(b.dataset.na);renderRegulations();$(`[data-na-reason="${b.dataset.na}"]`)?.focus()});
   $$('[data-na-cancel]').forEach(b=>b.onclick=()=>{state.naEditing=null;renderRegulations()});
