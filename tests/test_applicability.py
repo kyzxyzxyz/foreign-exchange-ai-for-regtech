@@ -368,3 +368,30 @@ def test_generic_evidence_is_never_made_conditional(judge):
 
     assert [(item.applicability, item.is_conditional) for item in judged.items] == [("required", False)]
 
+
+
+def test_attachment_with_condition_in_its_name_stays_conditional(judge):
+    """신고서가 필요해도 '합작인 경우 …' 첨부서류는 조건부로 남아 진행을 막지 않는다."""
+
+    result = RequiredDocumentsResult(
+        items=[
+            RequiredDocumentItem(name="해외직접투자신고서(보고서)", source_article="제9-5조", source_law_name="외국환거래규정"),
+            RequiredDocumentItem(name="사업계획서", attachment_of="해외직접투자신고서(보고서)",
+                                 source_article="제9-5조", source_law_name="외국환거래규정"),
+            RequiredDocumentItem(name="합작인 경우 당해 사업에 관한 계약서", is_conditional=True,
+                                 attachment_of="해외직접투자신고서(보고서)", source_article="제9-5조",
+                                 source_law_name="외국환거래규정"),
+        ],
+        extraction_status="COMPLETE",
+    )
+    judge({"documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상"}]})
+
+    judged = applicability.judge_required_documents(
+        result, reason_code=_TRIP, regulation_matches=[_ARTICLE_4_2],
+        analysis={"transaction_category": "해외직접투자", "transaction_action": "지급", "normalized_purpose": "법인 설립"},
+    )
+    by_name = {item.name: item for item in judged.items}
+    assert not by_name["사업계획서"].is_conditional
+    joint = by_name["합작인 경우 당해 사업에 관한 계약서"]
+    assert joint.is_conditional and joint.applicability == "conditional"
+    assert "서류 이름에 적힌 경우에만" in joint.applicability_note

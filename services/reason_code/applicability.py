@@ -352,6 +352,11 @@ def judge_required_documents(
                 else f"{item.attachment_of}의 서식({item.form_reference or '별지 서식'}) 첨부서류입니다."
                 + (f" 조건: {parent[1]}" if value == "conditional" and parent[1] else "")
             )
+            # 신고서가 필요해도, 이름에 조건이 적힌 첨부서류("합작인 경우 …", "… (요구 시)")는
+            # 그 경우에만 내는 조건부 서류로 둔다(mapper가 원문 문구로 is_conditional을 정한다).
+            if value == "required" and item.is_conditional:
+                value = "conditional"
+                note = "서류 이름에 적힌 경우에만 냅니다. " + note
         elif item.name not in by_name:
             # AI가 판단하지 않고 빠뜨린 후보는 그대로 둔다(판단 결과 없음).
             kept.append(item)
