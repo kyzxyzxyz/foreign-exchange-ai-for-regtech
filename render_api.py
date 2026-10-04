@@ -153,8 +153,6 @@ class RegulationPayload(BaseModel):
     reason_code: ReasonCode
     analysis: dict[str, Any] | None = None
     transaction_request: TransactionRequest | None = None
-    # 거래외국환은행 지정 대상 판단에 쓰는 고객 유형·거주자 구분(②에서 확정). 예전 화면은 보내지 않는다.
-    customer_profile: CustomerProfile | None = None
 
 class ProcedurePayload(BaseModel):
     designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
@@ -361,10 +359,8 @@ def regulations(payload:RegulationPayload):
     matches=result.evidence_matches
     # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다(services/reason_code/applicability.py).
     required=judge_required_documents(result.required_documents,reason_code=rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text)
-    # 거래외국환은행 지정 대상(제10-11조제1항의 어느 호)인지 AI가 원문 인용과 함께 고른다(services/reason_code/designation.py).
-    c=payload.customer_profile
-    customer={"customer_type":_display(c.customer_type),"residence_status":_display(c.residence_status)} if c else None
-    designation=judge_designation(rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text,customer=customer)
+    # 거래외국환은행 지정 대상일 수 있는지(근거 조문이 제10-11조제1항 어느 호의 조문인지) 원문 참조 관계로 찾는다.
+    designation=judge_designation(regulation_matches=matches,article_lookup=retriever.article_text)
     return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend,"designation":designation.as_dict()}
 
 @app.post("/api/payment-procedure")
