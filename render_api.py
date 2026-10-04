@@ -140,6 +140,8 @@ class QueryPayload(BaseModel):
 
 class ReasonConfirmPayload(BaseModel):
     code: str = Field(pattern=r"^FX-\d{4}$")
+    # ③ 검색 후보에 없어 은행원이 직접 찾아 고른 사유코드인지(처리 로그에 "직접 선택"으로 표시).
+    manual: bool = False
 
 class DocumentsPayload(BaseModel):
     checked: dict[str, bool]
@@ -328,7 +330,7 @@ def confirm_reason(transaction_id:int,payload:ReasonConfirmPayload):
     with get_session() as session:
         tx=session.get(TransactionORM,transaction_id);rc=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.code==payload.code,ReasonCodeORM.is_active.is_(True))).scalar_one_or_none()
         if not tx or not rc: raise HTTPException(404,"거래 또는 사유코드를 찾지 못했습니다.")
-        tx.confirmed_reason_code=rc.code;tx.status=TransactionStatus.ANALYZED
+        tx.confirmed_reason_code=rc.code;tx.reason_code_manual=payload.manual;tx.status=TransactionStatus.ANALYZED
     return {"ok":True}
 
 @app.post("/api/regulations/search")
@@ -425,7 +427,7 @@ def logs(q:str=""):
     with get_session() as session:
         rows=session.execute(select(TransactionORM).where(TransactionORM.status==TransactionStatus.COMPLETED).order_by(TransactionORM.updated_at.desc())).scalars().all();out=[]
         for t in rows:
-            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"documents_summary":documents_summary(docs),"has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections),"cumulative_usd":str(t.cumulative_usd) if t.cumulative_usd is not None else None}
+            c=t.customer;docs=t.required_documents_checked or {};item={"id":t.id,"completed_at":format_kst(t.updated_at),"customer_name":c.name_ko or c.name_eng or "-","currency":t.remittance_currency or "-","amount":str(t.remittance_amount or ""),"recipient_name":t.recipient_name or "-","bank_name":t.beneficiary_bank_name or "-","swift_bic":t.swift_bic or "-","reason_code":t.confirmed_reason_code,"reason_code_manual":bool(t.reason_code_manual),"documents_summary":documents_summary(docs),"has_ocr_corrections":bool(t.ocr_corrections),"ocr_corrections":_public_corrections(t.ocr_corrections),"cumulative_usd":str(t.cumulative_usd) if t.cumulative_usd is not None else None}
             if not term or term in " ".join(str(v).lower() for v in item.values()):out.append(item)
         return out
 

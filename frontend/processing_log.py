@@ -67,7 +67,7 @@ def _load_completed_transactions() -> list[dict]:
                     "수취인": row.recipient_name or "-",
                     "수취은행": row.beneficiary_bank_name or "-",
                     "SWIFT BIC": row.swift_bic or "-",
-                    "사유코드": row.confirmed_reason_code or "-",
+                    "사유코드": (row.confirmed_reason_code or "-") + (" (직접 선택)" if row.reason_code_manual else ""),
                     # 무증빙으로 처리해 같은 고객의 연간 누계에 더한 금액(증빙이면 "-").
                     "누계 반영(USD)": _format_amount(row.cumulative_usd),
                     "OCR 수정": f"{len(corrections)}개" if corrections else "-",

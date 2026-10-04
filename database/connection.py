@@ -94,7 +94,10 @@ def _ensure_new_columns() -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE transaction_request ADD COLUMN ocr_corrections JSON"))
         # 처리 완료한 무증빙 송금을 다음 조회의 연간 누계에 더하려고 추가한 컬럼.
-        for column, sql_type in (("cumulative_usd", "NUMERIC(18, 2)"), ("small_amount_exception", "BOOLEAN")):
+        # reason_code_manual: 검색 후보에 없어 은행원이 직접 찾아 고른 사유코드인지.
+        for column, sql_type in (
+            ("cumulative_usd", "NUMERIC(18, 2)"), ("small_amount_exception", "BOOLEAN"), ("reason_code_manual", "BOOLEAN"),
+        ):
             if column not in existing_columns:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE transaction_request ADD COLUMN {column} {sql_type}"))
