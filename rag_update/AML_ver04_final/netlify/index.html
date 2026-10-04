@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="FIXAR 외화송금 내부통제 업무 포털">
+  <title>FIXAR | 외화송금 처리 지원</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%A6%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><span class="brand-mark">FIXAR</span><div><strong>FIXAR</strong><small>외화송금신청서 처리 지원</small></div></div>
+      <nav id="stepNav" aria-label="업무 단계"></nav>
+      <details class="mode-card" id="modeCardWrap"><summary>실행 환경 (AI 모델)</summary><div id="modeCard" class="mode-body"><p>환경 정보를 불러오는 중입니다.</p></div></details>
+      <div class="user-card"><span aria-hidden="true">👤</span><div><strong>은행원</strong><small>외환거래 담당</small></div></div>
+    </aside>
+
+    <main class="main">
+      <button class="mobile-nav" id="mobileNav" type="button" aria-controls="sidebar" aria-expanded="false">메뉴</button>
+      <header class="page-header"><div><p id="eyebrow"></p><h1 id="pageTitle"></h1></div><button class="btn restart-btn" id="restartBtn" type="button" hidden>처음으로</button></header>
+      <div class="notice" role="note"><span>ⓘ</span><div><strong>AI 분석·검색 결과는 은행원의 업무 참고 정보입니다.</strong><br>법률적 최종 판단과 송금 승인 여부는 은행원이 직접 결정합니다.</div></div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <section class="view" data-step="1">
+        <div class="card">
+          <div class="section-title"><b>①</b><div><h2>신청서 업로드</h2><p>외화송금신청서 이미지 또는 PDF에서 거래정보를 추출합니다.</p></div></div>
+          <div class="info" id="ocrModeInfo">신청서만 업로드하세요. 증빙서류는 처리하지 않습니다.</div>
+          <label class="dropzone" id="dropzone">
+            <input id="applicationFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+            <span class="drop-icon">⇧</span><strong>신청서를 선택하거나 여기에 놓으세요</strong><small>PDF, JPG, PNG · 최대 20MB</small>
+          </label>
+          <div class="file-preview" id="filePreview" hidden></div>
+          <div class="actions end"><button class="btn primary" id="ocrStart" disabled>OCR 분석 시작</button></div>
+        </div>
+      </section>
+
+      <section class="view" data-step="2" hidden>
+        <div class="card">
+          <div class="section-title"><b>②</b><div><h2>OCR 결과 확인</h2><p>원본과 인식 결과를 대조한 후 은행원이 직접 확정합니다.</p></div></div>
+          <div id="ocrWarnings"></div>
+          <div class="split ocr-split">
+            <div><h3>원본 신청서</h3><div class="document-preview" id="documentPreview"><p class="empty">업로드한 신청서가 없습니다.</p></div></div>
+            <form id="confirmForm" novalidate>
+              <h3>인식된 거래정보 <small>(수정 가능)</small></h3>
+              <fieldset><legend>고객 정보</legend><div class="form-grid two">
+                <label>고객유형*<select name="customer_type" required><option value="">-</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select></label>
+                <label>거주자구분*<select name="residence_status" required><option value="">-</option><option value="RESIDENT">거주자</option><option value="NON_RESIDENT">비거주자</option><option value="FOREIGN_RESIDENT">외국인거주자</option></select></label>
+                <label>고객명(한글)<input name="name_ko"></label><label>고객명(영문)<input name="name_eng"></label>
+                <label>식별번호<span class="secret-field" data-kind="id" data-label="식별번호"><input class="secret-view" autocomplete="off"><button type="button" class="secret-toggle" aria-label="식별번호 보기" aria-pressed="false" title="식별번호 보기"><svg class="icon-show" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-hide" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></button><input type="hidden" name="identification_no"></span></label><label>출금 계좌번호<span class="secret-field" data-kind="account" data-label="출금 계좌번호"><input class="secret-view" autocomplete="off"><button type="button" class="secret-toggle" aria-label="출금 계좌번호 보기" aria-pressed="false" title="출금 계좌번호 보기"><svg class="icon-show" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-hide" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></button><input type="hidden" name="account_number"></span></label>
+              </div></fieldset>
+              <fieldset><legend>거래 정보</legend><div class="form-grid two"><label class="span-all">송금 목적 / 적요<textarea name="raw_transaction_purpose" rows="3"></textarea></label><label>송금 통화<input name="remittance_currency" placeholder="USD, 달러, $ 등 원문 그대로" value="USD"></label><label>송금 금액<input name="remittance_amount" inputmode="decimal"></label></div></fieldset>
+              <fieldset><legend>수취인 / 수취은행</legend><div class="form-grid two">
+                <label>수취인 유형*<select name="recipient_type" required><option value="">-</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select></label>
+                <label>수취 국가*<select name="recipient_country" id="countrySelect"><option value="">국가 선택</option></select></label>
+                <label>수취인명<input name="recipient_name"></label>
+                <label>수취은행명<input name="beneficiary_bank_name" list="bankList"><datalist id="bankList"></datalist></label>
+                <label>SWIFT BIC<input name="swift_bic" maxlength="11" autocomplete="off"></label>
+              </div></fieldset>
+              <div class="actions between"><button class="btn" type="button" data-go="1">이전</button><button class="btn primary" type="submit">다음</button></div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-step="3" hidden>
+        <div class="card">
+          <div class="section-title"><b>③</b><div><h2>거래 문맥 분석</h2><p>거래 목적을 구조화하고 유사 사유코드 후보를 제시합니다.</p></div></div>
+          <div id="analysisSource" class="summary-strip"></div>
+          <div class="actions"><button class="btn primary" id="analyzeBtn">분석 시작</button></div>
+          <div id="analysisResult" class="result-area"></div>
+          <div id="reasonCandidates" class="candidate-list"></div>
+          <div class="actions between"><button class="btn" data-go="2">이전</button><div class="action-group"><small class="hint" id="reasonHint">분석 시작 후 사유코드 후보를 선택하세요.</small><button class="btn primary" id="confirmReason" disabled>사유코드 확인</button></div></div>
+        </div>
+      </section>
+
+      <section class="view" data-step="4" hidden>
+        <div class="card">
+          <div class="section-title"><b>④</b><div><h2>법령 · 필요서류</h2><p>송금 처리 관련 참고 조문(RAG 검색)</p></div></div>
+          <div id="reasonSwitch" class="reason-switch" hidden></div>
+          <div id="lookupPanel"></div>
+          <div class="procedure-panel"><h3>지급절차 판정</h3><div class="radio-row"><label><input type="radio" name="documented" value="true" checked> 증빙</label><label><input type="radio" name="documented" value="false"> 무증빙</label></div><div id="fxBox" class="fx-box" hidden><div id="fxInfo"></div><label class="fx-manual">USD 환산액 직접 입력 (선택) <input type="number" id="usdManual" min="0" step="0.01" inputmode="decimal" placeholder="입력하면 바로 다시 판정 · 비우면 자동 환산액"></label></div><div id="procedureResult"></div><label id="procedureAckWrap" class="ack" hidden><input type="checkbox" id="procedureAck"> 위 판정 결과를 확인했으며, 처리 방식은 은행원이 최종 판단합니다.</label></div>
+          <div class="split"><div><h3>필요서류 <small id="docsCaption">(은행원 직접 확인)</small></h3><div id="docsModeNote" class="info" hidden>무증빙 거래(외국환거래규정 제4-3조, 비거주자·외국인거주자는 제4-4조제2항)로 판정되어 증빙서류 제출이 필요하지 않습니다. 아래 목록은 참고용이며 체크하지 않아도 됩니다.</div><div id="documentsList"></div><div id="docsJudge"></div></div><div><h3>필요서류 법적 근거</h3><div id="regulationsList"></div></div></div>
+          <div class="actions between"><button class="btn" data-go="3">이전</button><button class="btn primary" id="documentsNext">다음</button></div>
+        </div>
+      </section>
+
+      <section class="view" data-step="5" hidden>
+        <div class="card">
+          <div class="section-title"><b>⑤</b><div><h2>SWIFT 조회</h2><p>은행 정보, 제재 데이터와 예상 소요시간을 조회합니다.</p></div></div>
+          <form id="swiftForm" class="inline-form"><label class="sr-only" for="swiftInput">SWIFT BIC</label><input id="swiftInput" maxlength="11" placeholder="SWIFT BIC 8자리 또는 11자리"><button class="btn primary">조회</button></form>
+          <div id="swiftResult" class="result-area"></div><label id="swiftAckWrap" class="ack" hidden><input type="checkbox" id="swiftAck"> 위 조회 결과(제재 데이터·안내사항)를 확인했으며, 송금 진행 여부는 은행원이 최종 판단합니다.</label><p id="swiftStale" class="warning-text" hidden>조회 이후 SWIFT BIC가 변경되었습니다. 다시 조회해주세요.</p>
+          <div class="actions between"><button class="btn" data-go="4">이전</button><div class="action-group"><small class="hint" id="swiftHint">SWIFT BIC를 조회한 뒤 진행할 수 있습니다.</small><button class="btn primary" id="swiftNext" disabled>다음</button></div></div>
+        </div>
+      </section>
+
+      <section class="view" data-step="6" hidden>
+        <div class="card">
+          <div class="section-title"><b>⑥</b><div><h2>외환거래 처리 요약</h2><p>전체 정보를 확인한 뒤 은행원이 처리를 완료합니다.</p></div></div>
+          <div id="summaryGrid" class="summary-grid"></div><div id="unresolved"></div>
+          <label id="ackWrap" class="ack" hidden><input type="checkbox" id="acknowledge"> 위 사항을 확인했으며, 은행원으로서 처리 완료 여부를 최종 판단합니다.</label>
+          <div class="actions two-actions"><button class="btn primary" id="completeBtn">처리 완료</button><button class="btn" id="resetBtn">새 거래 시작</button></div>
+        </div>
+      </section>
+
+      <section class="view wide" data-step="7" hidden><div class="card"><div class="section-title"><b>🔍</b><div><h2>처리 로그</h2><p>완료된 거래와 OCR 수정 이력을 조회합니다.</p></div></div><div class="table-tools"><input id="logSearch" type="search" placeholder="고객명, 통화, 은행, SWIFT, 사유코드 검색"><button class="btn admin-open" data-admin-type="logs">관리자 수정</button></div><div class="table-wrap"><table><thead><tr><th>처리일시</th><th>고객</th><th>통화/금액</th><th>수취인</th><th>수취은행</th><th>SWIFT</th><th>사유코드</th><th>서류</th></tr></thead><tbody id="logsBody"></tbody></table></div><div id="correctionDetail"></div></div></section>
+      <section class="view wide" data-step="8" hidden><div class="card"><div class="section-title"><b>🔍</b><div><h2>고객 데이터</h2><p>당행 등록 고객 마스터를 검색합니다.</p></div></div><div class="table-tools"><select id="customerTypeFilter"><option value="">전체</option><option value="INDIVIDUAL">개인</option><option value="CORPORATE">법인</option></select><input id="customerSearch" type="search" placeholder="고객명 또는 식별번호 검색"><button class="btn admin-open" data-admin-type="customers">관리자 수정</button></div><div class="table-wrap"><table><thead><tr><th>식별번호</th><th>고객명</th><th>유형</th><th>거주자</th><th>신용등급</th><th>한도</th><th>누계</th><th>지정은행</th><th>기존목적</th><th>체납 여부</th></tr></thead><tbody id="customersBody"></tbody></table></div></div></section>
+      <section class="view wide" data-step="9" hidden><div class="card"><div class="section-title"><b>🔍</b><div><h2>사유코드</h2><p>사유코드 마스터를 검색합니다.</p></div></div><div class="table-tools"><input id="reasonSearch" type="search" placeholder="코드, 명칭, 분류, 키워드 검색"><button class="btn admin-open" data-admin-type="reason-codes">관리자 수정</button></div><div class="table-wrap"><table><thead><tr><th>코드</th><th>명칭</th><th>분류</th><th>설명</th><th>필요서류</th></tr></thead><tbody id="reasonsBody"></tbody></table></div></div></section>
+      <section class="view wide" data-step="10" hidden><div class="card"><div class="section-title"><b>🔍</b><div><h2>지정목적코드</h2><p>시연용 3자리 지정목적코드를 검색합니다.</p></div></div><div class="info">실제 은행 공식 코드가 아닌 프로토타입용 임의 코드입니다.</div><div class="table-tools"><input id="purposeSearch" type="search" placeholder="코드, 대분류, 중분류 검색"><button class="btn admin-open" data-admin-type="purpose-codes">관리자 수정</button></div><div class="table-wrap"><table><thead><tr><th>코드</th><th>대분류</th><th>중분류</th><th>소분류</th></tr></thead><tbody id="purposesBody"></tbody></table></div></div></section>
+    </main>
+  </div>
+  <div class="loading" id="loading" hidden><div class="spinner"></div><strong id="loadingText">처리 중입니다.</strong><small>응답이 오래 걸리면 취소하고 다시 시도할 수 있습니다.</small><button class="btn loading-cancel" id="loadingCancel" type="button">취소</button></div>
+  <dialog id="adminDialog" class="admin-dialog"><form method="dialog" class="admin-dialog-head"><div><strong id="adminTitle">관리자 수정</strong><small>인증 세션은 1시간 후 만료됩니다.</small></div><button class="btn" value="cancel" aria-label="닫기">닫기</button></form><div id="adminContent"></div></dialog>
+  <script src="./config.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

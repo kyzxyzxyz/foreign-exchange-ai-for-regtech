@@ -1,0 +1,26 @@
+streamlit>=1.50
+sqlalchemy>=2.0
+cryptography>=41
+pydantic>=2.7
+pydantic-settings>=2.4
+python-dotenv>=1.0
+ollama>=0.3
+chromadb>=0.5
+pypdf>=4.3
+# 국가법령정보 API의 별지 서식(HWP 5.0 바이너리) 본문 추출
+olefile>=0.46
+requests>=2.32
+# OCR_MODE=claude에서 Claude Vision 호출에 사용 (Anthropic 공식 SDK, Python 3.10 이상).
+anthropic>=1.0
+# Vision OCR(OCR_MODE=vision)에서 PDF 첫 페이지를 이미지로 변환하는 데 사용
+# (PDFium 바이너리를 함께 배포하므로 poppler 등 시스템 패키지가 따로 필요 없음).
+pypdfium2>=4.30
+pandas>=2.2
+# 로컬에서 배포 화면과 API를 한 주소로 띄울 때(run_local.ps1 / run_local.sh, local_app.py)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pillow>=10.4
+pytest>=8.3
+# 테스트에서 FastAPI TestClient가 사용
+httpx>=0.27

@@ -1,0 +1,52 @@
+# Streamlit 설정.
+#
+# enableStaticServing = true 로 프로젝트 루트의 static/ 디렉토리를
+# "app/static/..." 경로로 서빙한다. [[theme.fontFaces]] + [theme].font 는
+# Streamlit 1.45+ 의 네이티브 커스텀 폰트 기능으로, 하나은행 서체(Hana2,
+# static/fonts/)를 앱 전체 기본 폰트로 적용한다 (frontend/theme.py의 수동 CSS
+# font-family 지정과 함께 사용해 이중으로 보강한다).
+#
+# static/fonts/ 의 TTF 파일은 저장소에 포함되어 있다(README 1절). 파일이
+# 없어도 앱은 정상 동작하며, 브라우저 기본 폰트로 대체될 뿐이다.
+
+[server]
+enableStaticServing = true
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-Light.ttf"
+style = "normal"
+weight = 300
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-Regular.ttf"
+style = "normal"
+weight = 400
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-Medium.ttf"
+style = "normal"
+weight = 500
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-CM.ttf"
+style = "normal"
+weight = 600
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-Bold.ttf"
+style = "normal"
+weight = 700
+
+[[theme.fontFaces]]
+family = "hana2"
+url = "app/static/fonts/Hana2-Heavy.ttf"
+style = "normal"
+weight = 900
+
+[theme]
+font = "hana2"

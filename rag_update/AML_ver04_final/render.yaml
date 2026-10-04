@@ -1,0 +1,62 @@
+services:
+  - type: web
+    name: fixar-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-render.txt && python -m database.seed
+    startCommand: uvicorn render_api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: LLM_MODE
+        # auto: 1순위 API → 2순위 로컬 Ollama → 3순위 Mock. 서버에는 로컬 Ollama가 없어
+        # API가 실패하면 Mock(최후 수단)으로 대체하고 화면에 표시한다. OCR·임베딩·RAG도 같다.
+        value: auto
+      - key: OLLAMA_API_KEY
+        sync: false
+      - key: CLOUDFLARE_EMBED_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_EMBED_API_TOKEN
+        sync: false
+      - key: OCR_MODE
+        value: auto
+      - key: CLAUDE_OCR_API_KEY
+        # GMS 등 프록시 키 또는 Anthropic 직접 발급 키. 전환 시 이 값과
+        # 아래 CLAUDE_OCR_BASE_URL만 바꾸면 된다(코드 수정 불필요).
+        sync: false
+      - key: CLAUDE_OCR_BASE_URL
+        # 프록시 주소. Anthropic 직접 호출이면 빈 값으로 둔다.
+        sync: false
+      - key: CLAUDE_OCR_AUTH_HEADER
+        # 프록시가 Bearer 인증을 요구하면 이 값을 bearer로 바꾼다(Blueprint
+        # 동기화 시 대시보드 값을 덮어쓰므로 여기서 바꿔야 한다).
+        value: x-api-key
+      - key: RAG_MODE
+        # API가 안 되면 저장소의 data/regulations PDF로 색인한다.
+        value: auto
+      - key: LAW_API_KEY
+        sync: false
+      - key: BOK_ECOS_API_KEY
+        # 한국은행 ECOS 인증키. ④ 지급절차 판정에서 USD가 아닌 송금액을
+        # 미화로 환산한다. 비워두면 은행원이 USD 환산액을 직접 입력한다.
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_TOKEN_SECRET
+        generateValue: true
+      - key: PII_ENCRYPTION_KEY
+        # 개인정보 DB 암호화 키(database/encryption.py). 없으면 빌드(시딩)가 멈춘다.
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fixar-db
+          property: connectionString
+
+databases:
+  - name: fixar-db
+    plan: free
+    databaseName: fixar
+    user: fixar
