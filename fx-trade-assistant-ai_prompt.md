@@ -1085,7 +1085,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | 개인정보 암호화·가림 | `test_pii_encryption.py`, `test_masking.py` |
 | 기타 | `test_validation.py`, `test_kst.py`, `test_cumulative.py`, `test_database_url.py`, `test_local_app.py`, `test_integration_flow.py` |
 
-**현재 상태**: 279건 중 278건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
+**현재 상태**: 280건 중 279건이 통과합니다. PostgreSQL 드라이버 테스트 1건은 `psycopg2`가
 설치된 환경에서만 실행됩니다.
 
 - 해외부동산 필요서류 테스트(`test_end_to_end_real_estate_scenario`,
@@ -2271,3 +2271,4 @@ PC(1440px)·모바일(390px) 화면을 다시 점검했습니다.
   - 판정이 붙인 서류: "지급절차 판정 기준 서류 · 개별로 뺄 수 없음"
   - 조건부 서류: "조건부 · 체크하지 않아도 진행"
 - 무증빙으로 처리해 목록이 참고용이면 표시하지 않습니다. 심사 질문 답변을 29절(화면 4)에 넣었습니다.
+- 테스트: 버튼이 없는 이유 문구(`test_regulation_display.py`) 1건 추가, 전체 280건 통과.
