@@ -203,3 +203,38 @@ def test_customer_type_and_residence_are_sent_to_ai(judge):
                                   locations=_LOCATIONS, customer={"customer_type": "CORPORATE", "residence_status": "RESIDENT"})
 
     assert '"고객 유형": "법인"' in llm.last_user and '"거주자 구분": "거주자"' in llm.last_user
+
+
+_ARTICLE_4_5_FULL = (
+    "제4-5조(해외여행경비 지급절차) ① 해외여행자는 다음 각호의 1에 해당하는 해외여행경비를 지급할 수 있다.\n"
+    "1. 일반해외여행자의 해외여행경비 3. 외국에서의 치료비\n"
+    "② 해외체재자 및 해외유학생이 해외여행경비를 지급하고자 하는 경우에는 거래외국환은행을 지정하여야 하며,\n"
+    "해외체재 또는 해외유학을 입증할 수 있는 서류를 제출하여야 한다. 법제처   44   국가법령정보센터\n외국환거래규정\n"
+    "③ 일반해외여행자는 지정을 요하지 아니한다.\n"
+    "⑥ 해외여행자는 해외여행경비를 신용카드등으로 지급할 수 있다. 다만, 외국인거주자의 경우 지정거래외국환은행을\n"
+    "통하여 지급할 수 있다. <기획재정부고시 제2008-6호, 2008. 6. 2. 본문개정>\n"
+    "⑦ 법인은 소속 임직원에게 해외여행경비를 지급할 수 있다."
+)
+
+
+def test_only_the_referenced_paragraphs_are_sent(judge):
+    """후보 호가 가리키는 항(제4-5조 제2항·제6항)만 잘라 보낸다. 제1항의 일반 여행·치료비 목록은 보내지 않는다."""
+
+    llm = judge({"item": None, "reason": "일반 해외여행자"})
+
+    designation.judge_designation(
+        _STUDY, regulation_matches=[_match("제4-5조")], locations=_LOCATIONS,
+        article_lookup=lambda law, article: {"제10-11조": _ARTICLE_10_11, "제4-5조": _ARTICLE_4_5_FULL}.get(article),
+    )
+
+    assert "[외국환거래규정 제4-5조 제2항]" in llm.last_user and "[외국환거래규정 제4-5조 제6항]" in llm.last_user
+    assert "외국인거주자의 경우 지정거래외국환은행" in llm.last_user  # 제6항 단서까지 보낸다
+    assert "외국에서의 치료비" not in llm.last_user and "일반해외여행자는 지정을 요하지" not in llm.last_user
+    assert "법제처" not in llm.last_user and "<기획재정부고시" not in llm.last_user
+
+
+def test_paragraphs_are_split_by_circled_numbers():
+    paragraphs = designation._paragraphs(_ARTICLE_4_5_FULL)
+
+    assert sorted(paragraphs) == [1, 2, 3, 6, 7]  # 빠진 항(④·⑤)이 있어도 다음 항을 찾는다
+    assert paragraphs[2].startswith("② 해외체재자 및 해외유학생") and paragraphs[2].endswith("서류를 제출하여야 한다.")
