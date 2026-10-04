@@ -33,13 +33,23 @@ country만 예외로 ISO 2자리 국가 코드를 사용합니다.
 """
 
 
+def _recipient_line(data: TransactionAnalysisInput) -> str:
+    """법인 수취인은 이름(예: 대학·거래처)이 분석에 도움이 되어 보낸다.
+
+    개인이거나 구분이 없는 수취인의 이름은 개인정보라 외부 LLM에 보내지 않는다.
+    """
+    if (data.recipient_type or "").upper() == "CORPORATE":
+        return f"수취인: {data.recipient_name} (CORPORATE)"
+    return f"수취인: 이름 비공개 ({data.recipient_type or '구분 없음'})"
+
+
 def _build_user_prompt(data: TransactionAnalysisInput) -> str:
     return (
         "다음 거래 정보를 분석하세요.\n\n"
         f"송금 목적 원문: {data.raw_transaction_purpose}\n"
         f"송금 통화: {data.remittance_currency}\n"
         f"송금 금액: {data.remittance_amount}\n"
-        f"수취인: {data.recipient_name} ({data.recipient_type})\n"
+        f"{_recipient_line(data)}\n"
         f"수취 국가: {data.recipient_country}\n"
         f"수취은행: {data.beneficiary_bank_name}\n"
         f"고객 유형: {data.customer_type}\n"
