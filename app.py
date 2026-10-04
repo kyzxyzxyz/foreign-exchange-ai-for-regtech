@@ -91,6 +91,8 @@ def _init_state() -> None:
         "confirmed_reason_code": None,
         # 후보별 법령·필요서류 검색 결과(④에서 후보를 바꿨다가 돌아와도 다시 검색하지 않음).
         "regulation_views": {},
+        # 사유코드·검색 조건별 거래외국환은행 지정 대상 판단(제10-11조제1항, AI). 배포 화면은 법령 검색 응답에 함께 온다.
+        "designation_views": {},
         "regulation_matches": [],
         "regulation_matches_for_code": None,
         "regulation_embedding_backend": None,

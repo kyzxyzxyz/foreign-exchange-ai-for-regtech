@@ -373,6 +373,7 @@ def render() -> None:
             st.session_state.reason_code_viewing = None
             st.session_state.confirmed_reason_code = None
             st.session_state.regulation_views = {}
+            st.session_state.designation_views = {}
             st.session_state.regulation_matches = []
             st.session_state.required_documents = None
             st.session_state.swift_result = None

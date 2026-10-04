@@ -101,6 +101,7 @@
           <div class="section-title"><b>⑥</b><div><h2>외환거래 처리 요약</h2><p>전체 정보를 확인한 뒤 은행원이 처리를 완료합니다.</p></div></div>
           <div id="summaryGrid" class="summary-grid"></div><div id="unresolved"></div>
           <label id="ackWrap" class="ack" hidden><input type="checkbox" id="acknowledge"> 위 사항을 확인했으며, 은행원으로서 처리 완료 여부를 최종 판단합니다.</label>
+          <div id="completeDone" class="success" hidden></div>
           <div class="actions two-actions"><button class="btn primary" id="completeBtn">처리 완료</button><button class="btn" id="resetBtn">새 거래 시작</button></div>
         </div>
       </section>
@@ -112,6 +113,7 @@
     </main>
   </div>
   <div class="loading" id="loading" hidden><div class="spinner"></div><strong id="loadingText">처리 중입니다.</strong><small>응답이 오래 걸리면 취소하고 다시 시도할 수 있습니다.</small><button class="btn loading-cancel" id="loadingCancel" type="button">취소</button></div>
+  <dialog id="doneDialog" class="done-dialog" aria-labelledby="doneTitle"><div class="done-body"><button type="button" class="done-close" id="doneClose" aria-label="닫기">×</button><div class="done-icon" aria-hidden="true">✓</div><h2 id="doneTitle">처리가 완료되었습니다</h2><p id="doneSub" class="done-sub"></p><dl id="doneSummary" class="done-summary"></dl><div class="done-actions"><button type="button" class="btn" id="doneLogs">처리 로그 보기</button><button type="button" class="btn primary" id="doneNew">새 거래 시작</button></div></div></dialog>
   <dialog id="adminDialog" class="admin-dialog"><form method="dialog" class="admin-dialog-head"><div><strong id="adminTitle">관리자 수정</strong><small>인증 세션은 1시간 후 만료됩니다.</small></div><button class="btn" value="cancel" aria-label="닫기">닫기</button></form><div id="adminContent"></div></dialog>
   <script src="./config.js"></script>
   <script type="module" src="./js/app.js"></script>

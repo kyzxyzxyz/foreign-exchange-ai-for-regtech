@@ -57,7 +57,7 @@ def _add_transaction(get_session, *, ident, account=None, usd=None, exception=No
 
 
 def _evaluate(**overrides):
-    kwargs = dict(designated_bank_status="SELF", is_capital_transaction=False, is_documented=False,
+    kwargs = dict(designated_bank_status="SELF", designation_required=False, is_documented=False,
                   amount_usd=Decimal("30000"), accumulated_usd=Decimal("50000"), residence_status="RESIDENT")
     kwargs.update(overrides)
     return evaluate_payment_procedure(**kwargs)
