@@ -575,83 +575,6 @@ def _generic_evidence_document(matches: list[RegulationMatch] | None) -> _Extrac
     return None
 
 
-def _reason_text(reason_code: ReasonCode | None) -> str:
-    if reason_code is None:
-        return ""
-    return _compact(
-        " ".join(
-            [
-                reason_code.name,
-                reason_code.category,
-                reason_code.description,
-                *(reason_code.keywords or []),
-            ]
-        )
-    )
-
-
-def _filter_inapplicable_form_alternatives(
-    scope: str, reason_code: ReasonCode | None
-) -> str:
-    """대괄호 안의 조건부 대체서식이 현재 거래와 다르면 제거한다.
-
-    예: ``금전의 대차계약신고서[증권발행의 경우에는 증권발행신고서]``에서
-    일반 차입·대여 사유에는 앞 서식만 남기고, 실제 증권발행 사유에만 대괄호
-    안 서식을 남긴다.
-    """
-
-    query = _reason_text(reason_code)
-    if not query:
-        return scope
-
-    def replace(match: re.Match[str]) -> str:
-        value = match.group(1)
-        if not _FORM_REFERENCE_RE.search(value) or "경우" not in value:
-            return match.group(0)
-        condition = re.search(r"([가-힣A-Za-z0-9ㆍ·\s]{2,40}?)의\s*경우", value)
-        if condition is None:
-            return match.group(0)
-        condition_text = _compact(condition.group(1))
-        return match.group(0) if condition_text and condition_text in query else ""
-
-    return re.sub(r"\[([^\]]{1,240})\]", replace, scope)
-
-
-def _mapped_form_score(label: str, reason_code: ReasonCode | None) -> int:
-    """자본거래 공통 신고서 매핑 목록에서 현재 거래에 해당하는 행을 찾는다."""
-
-    query = _reason_text(reason_code)
-    compact_label = _compact(label)
-    if not query:
-        return 0
-
-    closing = any(cue in query for cue in ("상환", "회수", "매각", "매도", "처분", "청산", "이행"))
-    if "증권취득" in compact_label and any(
-        cue in query for cue in ("파생상품", "선물", "옵션", "스왑", "증거금")
-    ):
-        return 0
-    rules: tuple[tuple[tuple[str, ...], tuple[str, ...], bool], ...] = (
-        (("파생상품",), ("파생상품", "선물", "옵션", "스왑", "증거금"), False),
-        (("증권취득",), ("증권", "주식", "채권", "펀드", "ETF", "공모주", "청약"), True),
-        (("증권의발행", "증권발행"), ("증권발행", "채권발행", "주식발행"), False),
-        (("금전의대차", "금전대차"), ("금전대차", "차입", "대여", "대출", "신디케이트론"), True),
-        (("채무의보증", "보증계약"), ("채무보증", "보증계약", "보증"), True),
-        (("담보계약",), ("담보제공", "담보계약", "담보"), True),
-        (("임대차계약",), ("임대차", "임차", "임대"), False),
-        (("증권대차",), ("증권대차",), False),
-        (("예금", "신탁계약"), ("해외예금", "예금", "신탁"), False),
-    )
-    for label_cues, query_cues, reject_closing in rules:
-        if any(cue in compact_label for cue in label_cues) and any(
-            cue in query for cue in query_cues
-        ):
-            if reject_closing and closing:
-                return 0
-            direct = sum(1 for cue in query_cues if cue in compact_label and cue in query)
-            return 10 + direct
-    return 0
-
-
 def _mapped_form_extraction(
     match: RegulationMatch,
     text: str,
@@ -661,20 +584,27 @@ def _mapped_form_extraction(
 ) -> _Extraction | None:
     """제7-4조처럼 거래유형별 별지서식을 매핑한 목록에서 해당 서류를 찾는다."""
 
-    choices: list[tuple[int, str, str]] = []
+    choices: list[tuple[str, str]] = []
     for line in text.splitlines():
         item = _LIST_ITEM_RE.match(line)
         reference = _FORM_REFERENCE_RE.search(line)
         if item is None or reference is None:
             continue
-        label = item.group(1)[: reference.start()].strip(" ：:·")
-        score = _mapped_form_score(label, reason_code)
-        if score:
-            choices.append((score, label, reference.group(1)))
-    if not choices:
+        label = re.sub(r"[\s：:·]*별지\s*$", "", item.group(1)[: reference.start()]).strip(" ：:·")
+        choices.append((label, reference.group(1)))
+    if len(choices) < 2:
+        # 거래 유형별로 서식을 나눈 목록이 아니면(서식 하나뿐이면) 고를 것이 없다.
         return None
 
-    _, label, reference = max(choices, key=lambda value: value[0])
+    # 이 거래가 목록의 어느 거래 유형인지는 사유코드 이름의 단어가 아니라 AI가 목록 안에서 고른다.
+    from services.reason_code.applicability import choose_listed_form
+
+    chosen = choose_listed_form(
+        [label for label, _ in choices], reason_code=reason_code, law_name=match.law_name, article=match.article,
+    )
+    if chosen is None:
+        return None
+    label, reference = choices[chosen]
     resolved = form_resolver.resolve(reference, law_name=match.law_name)
     if not resolved:
         return None
@@ -837,8 +767,8 @@ def _extract_from_matches(
                 candidates.append((2, -rank, duty))
             continue
 
-        if strict_transaction_scope:
-            scope = _filter_inapplicable_form_alternatives(scope, reason_code)
+        # "금전의 대차계약신고서[증권발행의 경우에는 … 증권발행신고서]"처럼 대괄호 안의 대체 서식도 후보로 두고,
+        # 이 거래에 해당하는지는 AI 적용 판단이 원문의 조건 문구를 근거로 정한다(applicability.py).
 
         if reason_code is not None:
             query_scope = infer_query_scope(
