@@ -195,9 +195,10 @@ def _evaluate(
     #    무관하게 당행에서 사후관리 자체를 할 수 없다(제10-9조제1항).
     if designation_required and designated_bank_status != "SELF":
         if designated_bank_status == "OTHER":
-            action = "지정거래외국환은행 변경 절차(제10-11조제5항 - 현재 지정 은행을 경유해 당행의 확인을 받아야 함)"
+            # 조사까지 붙여 둔다(괄호로 끝나 "…(제10-11조제1항)가"처럼 조사가 어긋나지 않게).
+            action = "지정거래외국환은행 변경 절차(제10-11조제5항 - 현재 지정 은행을 경유해 당행의 확인을 받아야 함)가"
         else:
-            action = "당행으로 지정거래외국환은행 신규 지정(제10-11조제1항)"
+            action = "당행으로 지정거래외국환은행 신규 지정(제10-11조제1항)이"
         return PaymentProcedureResult(
             can_proceed_as_selected=False,
             requires_documents=is_documented,
@@ -206,7 +207,7 @@ def _evaluate(
             message=(
                 f"거래외국환은행 지정 대상일 수 있는 거래({designation_basis or '제10-11조제1항'})인데 "
                 f"지정거래은행이 {bank_label}입니다. 지정 대상이면 당행은 사후관리를 할 수 없으므로 "
-                f"{action}가 먼저 필요합니다. 그 호의 대상이 아니면(예: 취득이 아닌 처분대금 회수) 확인 후 진행하세요."
+                f"{action} 먼저 필요합니다. 그 호의 대상이 아니면(예: 취득이 아닌 처분대금 회수) 확인 후 진행하세요."
             ),
             citation="외국환거래규정 제10-9조제1항, 제10-11조제1항·제5항",
             citation_articles=("제10-9조", "제10-11조"),
