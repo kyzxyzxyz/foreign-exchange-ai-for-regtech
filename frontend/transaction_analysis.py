@@ -75,12 +75,13 @@ def _run_analysis() -> None:
         return
 
 
-def candidate_rank(candidate: ReasonCodeCandidate, index: int) -> str:
-    """후보 표시용 순위. 직접 찾아 고른 사유코드는 "직접 선택"으로 표시한다(④ 후보 바꿔 보기와 같은 표시)."""
+def candidate_label(candidate: ReasonCodeCandidate) -> str:
+    """후보 표시 이름. 유사도 숫자나 순위는 붙이지 않고, 직접 찾아 고른 사유코드에만 "(직접 선택)"을 붙인다."""
 
+    label = f"{candidate.reason_code.code} · {candidate.reason_code.name}"
     if candidate.reason_code.code in (st.session_state.get("reason_code_manual_codes") or []):
-        return "직접 선택"
-    return f"검색 {index + 1}순위"
+        label += " (직접 선택)"
+    return label
 
 
 def _render_direct_search(candidates: list[ReasonCodeCandidate]) -> None:
@@ -185,8 +186,8 @@ def render() -> None:
             _render_direct_search(candidates)
             return
 
-        # 유사도 숫자 대신 검색 순위만 보여 준다(코사인 유사도는 정답 확률이 아니라 0.6~0.8에 몰려 오해를 산다).
-        options = [f"{candidate_rank(c, i)} · {c.reason_code.code} · {c.reason_code.name}" for i, c in enumerate(candidates)]
+        # 유사도 숫자나 순위는 보여 주지 않는다(코사인 유사도는 정답 확률이 아니라 0.6~0.8에 몰려 오해를 산다).
+        options = [candidate_label(c) for c in candidates]
         # ③은 후보를 보여 주기만 한다. 사유코드는 ④에서 법령·필요서류를 비교한 뒤 '다음'으로 확정한다.
         viewing = st.session_state.get("reason_code_viewing")
         codes = [c.reason_code.code for c in candidates]
