@@ -32,6 +32,7 @@ _ARTICLE_10_11 = (
     "12. 제7-14조 및 제7-15조의 규정에 의하여 자금을 차입(현지금융은 포함하지 않는다)하고자 하는 자 법제처"
     "                111                국가법령정보센터\n외국환거래규정\n"
     "18. 제9-5조제1항 및 제2항의 규정에 의하여 해외직접투자를 하고자 하는 자\n"
+    "19. 제9장제2절의 규정에 의하여 해외지사를 설치ㆍ운영하고자 하는 자\n"
     "20. 기타 한국은행총재가 필요하다고 인정하는 자 <재정경제부고시 제2007-62호, 2007. 12. 17. 개정>\n"
     "② 제1항의 규정에 의하여 거래외국환은행으로 지정신청을 받은 외국환은행은 지정명부에 등록하여야 한다."
 )
@@ -42,6 +43,18 @@ _ARTICLE_4_5 = RegulationMatch(
 )
 _STUDY = ReasonCode(code="FX-0021", name="해외유학비(등록금)", category="경상거래", description="해외유학 등록금",
                     keywords=[], required_documents=[], regulation_tags=[])
+
+
+# 조문 → (장, 절). 실제로는 법령 원문 PDF의 장·절 제목으로 계산한다(designation.article_locations).
+_LOCATIONS = {"제4-5조": (4, None), "제9-18조": (9, 2), "제9-5조": (9, 1), "제7-14조": (7, 3), "제4-2조": (4, None)}
+
+
+def _match(article, content="원문"):
+    return RegulationMatch(law_name="외국환거래규정", article=article, file_name="regulation.pdf", content=content)
+
+
+def _judge(matches):
+    return designation.judge_designation(_STUDY, regulation_matches=matches, article_lookup=_lookup, locations=_LOCATIONS)
 
 
 def _lookup(law_name, article):
@@ -79,7 +92,7 @@ def judge(monkeypatch):
 def test_items_are_parsed_from_article_text():
     items = designation.parse_items(_ARTICLE_10_11)
 
-    assert sorted(items) == [1, 3, 4, 12, 18, 20]  # 삭제된 제5호는 뺀다
+    assert sorted(items) == [1, 3, 4, 12, 18, 19, 20]  # 삭제된 제5호는 뺀다
     assert items[4] == "제4-5조 제2항 및 제6항의 규정에 의하여 해외여행경비를 지급하고자 하는 자"
     assert "법제처" not in items[12] and "<" not in items[3]
 
@@ -87,36 +100,66 @@ def test_items_are_parsed_from_article_text():
 def test_study_abroad_is_designation_target_even_though_it_is_current_transaction(judge):
     llm = judge({"item": 4, "quote": "해외여행경비를 지급하고자 하는 자", "reason": "해외유학생의 유학경비 지급"})
 
-    result = designation.judge_designation(_STUDY, regulation_matches=[_ARTICLE_4_5], article_lookup=_lookup)
+    result = _judge([_ARTICLE_4_5, _match("제4-2조")])
 
     assert result.required is True and result.item == 4
     assert result.basis == "외국환거래규정 제10-11조제1항제4호: 제4-5조 제2항 및 제6항의 규정에 의하여 해외여행경비를 지급하고자 하는 자"
-    # AI에는 호 목록과 이 거래의 근거 조문 원문을 함께 보낸다.
-    assert '"item": 4' in llm.last_user and "해외체재자 및 해외유학생" in llm.last_user
-    designation.judge_designation(_STUDY, regulation_matches=[_ARTICLE_4_5], article_lookup=_lookup)
+    # AI에는 근거 조문과 관련된 후보 호(제4호)만 보내고, 근거 조문 원문을 함께 보낸다.
+    assert '"item": 4' in llm.last_user and '"item": 18' not in llm.last_user and '"item": 3' not in llm.last_user
+    assert "해외체재자 및 해외유학생" in llm.last_user
+    _judge([_ARTICLE_4_5, _match("제4-2조")])
     assert llm.calls == 1  # 같은 질문은 캐시를 쓴다
 
 
-def test_no_matching_item_means_not_designation_target(judge):
-    judge({"item": None, "reason": "열거된 거래가 아님"})
+@pytest.mark.parametrize(
+    ("articles", "expected"),
+    [(["제4-5조"], [4]), (["제9-18조"], [19]), (["제9-5조"], [18]), (["제7-14조"], [12]), (["제4-2조"], []),
+     (["제7-31조"], [])],
+    ids=["조문 참조(제4-5조)", "절 참조(제9장제2절)", "제9-5조", "제7-14조", "일반 지급(제4-2조)", "증권 취득"],
+)
+def test_candidates_come_from_article_and_section_references(articles, expected):
+    items = designation.parse_items(_ARTICLE_10_11)
+    assert designation.candidate_items(items, articles, _LOCATIONS) == expected
 
-    result = designation.judge_designation(_STUDY, regulation_matches=[], article_lookup=_lookup)
+
+def test_quote_from_the_cited_article_is_accepted(judge):
+    """호 원문 대신 근거 조문(제4-5조 제2항)의 대상 구절을 인용해도 인정한다."""
+
+    judge({"item": 4, "quote": "해외체재자 및 해외유학생이 해외여행경비를 지급하고자 하는 경우", "reason": "유학생"})
+
+    assert _judge([_ARTICLE_4_5]).required is True
+
+
+def test_no_candidate_means_not_designation_target_without_asking_ai(judge):
+    llm = judge({"item": 3, "quote": "지급하고자 하는 자"})
+
+    result = _judge([_match("제4-2조")])
 
     assert result.required is False and result.basis is None and result.notice is None
+    assert llm.calls == 0  # 후보가 없으면 AI에 묻지 않는다(관계없는 호를 고르는 일을 막음)
+
+
+def test_ai_can_say_candidate_does_not_apply(judge):
+    judge({"item": None, "reason": "일반 해외여행자라 제2항 대상이 아님"})
+
+    result = _judge([_ARTICLE_4_5])
+
+    assert result.required is False and result.notice is None
 
 
 @pytest.mark.parametrize(
     ("answer", "mode"),
-    [({"item": 4, "quote": "해외직접투자를 하고자 하는 자"}, "auto"), ({"item": 5, "quote": "삭제"}, "auto"),
+    [({"item": 4, "quote": "해외직접투자를 하고자 하는 자"}, "auto"), ({"item": 18, "quote": "해외직접투자를 하고자 하는 자"}, "auto"),
      (RuntimeError("응답 없음"), "auto"), ({"item": 4, "quote": "해외여행경비를 지급하고자 하는 자"}, "mock")],
-    ids=["다른 호를 인용", "삭제된 호", "AI 실패", "Mock 모드"],
+    ids=["근거에 없는 구절 인용", "후보에 없는 호", "AI 실패", "Mock 모드"],
 )
 def test_unverified_or_missing_judgement_is_not_guessed(judge, answer, mode):
     judge(answer, mode=mode)
 
-    result = designation.judge_designation(_STUDY, regulation_matches=[_ARTICLE_4_5], article_lookup=_lookup)
+    result = _judge([_ARTICLE_4_5])
 
-    assert result.required is None and result.notice == designation.NOT_JUDGED_NOTICE
+    # 지정 대상이 아닌 것으로 판정하되, 어느 호의 후보였는지 안내한다.
+    assert result.required is None and "제10-11조제1항 제4호" in result.notice
 
 
 def test_procedure_uses_designation_basis_and_notice():
