@@ -434,6 +434,7 @@ pytest
 
 | 파일 | 범위 |
 |---|---|
+| `test_llm_prompt.py` | ③ 외부 LLM에 보내는 내용: 개인 수취인 이름은 빼고, 법인 이름과 분석 항목은 보냄 |
 | `test_fallback.py` | API → 로컬 Ollama → Mock 대체 순서(LLM·OCR·법령 원문), 예전 모드 값, 실행 환경 표시 |
 | `test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 은행원 수정 |
 | `test_vision_ocr.py` | 로컬 Vision OCR의 PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
@@ -462,7 +463,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 264건 중 263건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 267건 중 266건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
@@ -694,7 +695,7 @@ tests/                      # pytest
 |---|---|---|
 | 업무 API 인증 | OCR·분석·거래 저장·처리 로그 API를 누구나 호출할 수 있습니다(관리자 수정만 인증). CORS는 브라우저만 제한하므로 호출 횟수 제한도 없습니다. | 은행 내부망 안에서만 서비스하고, 행내 SSO로 직원을 인증하며 역할별 권한과 접근 감사 로그를 둡니다. 게이트웨이에서 호출 횟수를 제한합니다. |
 | 개인정보 저장 | 앱에서 개인정보 컬럼을 암호화하지만, 키는 서버 환경변수 하나이고 키 교체 기능이 없습니다. | 키를 은행 KMS·HSM에서 관리하고 정기 교체하거나, 은행의 DB 암호화 솔루션으로 옮깁니다. 보관 기간·파기 정책을 적용합니다. |
-| 외부 AI 전송 | 신청서 이미지는 외부 Claude API(현재 SSAFY GMS 경유)로, 송금 목적 문장은 Ollama Cloud로 전송됩니다. | 은행 자체 AI 인프라(내부망에 설치한 OCR·LLM·임베딩 모델)를 씁니다. 모델 호출부는 환경변수로 교체할 수 있게 분리되어 있고, `LLM_MODE`·`OCR_MODE`·`EMBED_MODE`를 `local`로 두면 로컬 Ollama(qwen2.5·qwen2.5vl·bge-m3)만으로 외부 전송 없이 돌릴 수 있습니다. |
+| 외부 AI 전송 | 신청서 이미지는 외부 Claude API(현재 SSAFY GMS 경유)로 전송됩니다. ③ 거래 분석에는 송금 목적·통화·금액·수취 국가·수취은행·고객 유형·거주자 구분이 Ollama Cloud로 전송됩니다. 수취인 이름은 법인일 때만 보내고, 개인이거나 구분이 없으면 "이름 비공개"로 바꿔 보냅니다. | 은행 자체 AI 인프라(내부망에 설치한 OCR·LLM·임베딩 모델)를 씁니다. 모델 호출부는 환경변수로 교체할 수 있게 분리되어 있고, `LLM_MODE`·`OCR_MODE`·`EMBED_MODE`를 `local`로 두면 로컬 Ollama(qwen2.5·qwen2.5vl·bge-m3)만으로 외부 전송 없이 돌릴 수 있습니다. |
 
 내부망에 두는 것만으로 인증이 해결되지는 않습니다. 내부 직원이라도 담당 업무에
 맞는 권한만 갖고 조회 기록이 남아야 하므로, 행내 SSO·권한 관리와 함께 적용합니다.
