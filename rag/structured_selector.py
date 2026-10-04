@@ -797,7 +797,13 @@ def merge_vector_scores(
     vector_scores: dict[str, float] = {}
     pair_scores: dict[tuple[str, str], float] = {}
     for candidate in vector_candidates:
-        score = float(_candidate_value(candidate, "similarity", 0.0) or 0.0)
+        # Retriever.semantic_parent_candidates는 ``semantic_similarity``로 넘긴다
+        # (예전 키 ``similarity``도 받는다). 키가 어긋나면 의미 유사도가 항상 0이 된다.
+        score = float(
+            _candidate_value(candidate, "semantic_similarity", None)
+            or _candidate_value(candidate, "similarity", 0.0)
+            or 0.0
+        )
         parent_id = str(_candidate_value(candidate, "parent_id", ""))
         if parent_id:
             vector_scores[parent_id] = max(score, vector_scores.get(parent_id, 0.0))

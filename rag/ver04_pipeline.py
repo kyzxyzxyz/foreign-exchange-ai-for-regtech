@@ -38,6 +38,25 @@ class Ver04SearchResult:
     required_documents: RequiredDocumentsResult
     selection_decision: str
 
+    @property
+    def evidence_matches(self) -> list[RegulationMatch]:
+        """화면·AI 적용 판단에 넘길 조문: 1순위 핵심 조문과 필요서류를 뽑은 조문만.
+
+        ``matches``는 재선별 상위 후보라 거래와 약하게만 관련된 조문도 채워진다. 화면에는
+        빈 칸 채우기식 조문을 보여 주지 않는다는 기존 원칙(rag/retriever.py)을 따른다.
+        """
+
+        cited = {
+            _article_key(item.source_law_name, item.source_article)
+            for item in self.required_documents.items
+            if item.source_article
+        }
+        return [
+            match
+            for index, match in enumerate(self.matches)
+            if index == 0 or _article_key(match.law_name, match.article) in cited
+        ]
+
 
 def _compact(value: Any) -> str:
     return re.sub(r"\s+", "", str(value or "")).lower()
@@ -416,6 +435,20 @@ def search_required_documents_v4(
         specific_required,
         general_required,
     )
+    # 필요서류를 뽑은 조문이 상위 목록 밖이면 뒤에 붙인다. 화면의 법령 근거와 AI 적용 판단이
+    # 서류의 근거 조문을 함께 봐야 하기 때문이다.
+    shown = {_article_key(item.law_name, item.article) for item in matches}
+    for document in required.items:
+        key = _article_key(document.source_law_name, document.source_article)
+        if not all(key) or key in shown:
+            continue
+        source = next(
+            (item.as_regulation_match() for item in ranked_all if _article_key(item.law_name, item.article) == key),
+            None,
+        ) or next((item for item in legacy_matches if _article_key(item.law_name, item.article) == key), None)
+        if source is not None:
+            matches.append(source)
+            shown.add(key)
     return Ver04SearchResult(
         matches=matches,
         required_documents=required,

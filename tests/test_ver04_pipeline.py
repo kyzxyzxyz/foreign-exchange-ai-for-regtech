@@ -62,3 +62,21 @@ def test_semantic_parent_candidates_are_deduplicated(monkeypatch, tmp_path):
 
     assert candidates
     assert len(parent_ids) == len(set(parent_ids))
+
+
+def test_evidence_matches_keep_top_and_cited_articles_only():
+    from rag.ver04_pipeline import Ver04SearchResult
+    from schemas.analysis import RegulationMatch, RequiredDocumentItem, RequiredDocumentsResult
+
+    def match(article):
+        return RegulationMatch(law_name="외국환거래규정", article=article, file_name="f", content="c")
+
+    result = Ver04SearchResult(
+        matches=[match("제9-39조"), match("제2-37조"), match("제7-46조"), match("제4-2조")],
+        required_documents=RequiredDocumentsResult(items=[
+            RequiredDocumentItem(name="지급등의 사유와 금액을 입증하는 서류", source_article="제4-2조",
+                                 source_law_name="외국환거래규정"),
+        ]),
+        selection_decision="structured_only",
+    )
+    assert [m.article for m in result.evidence_matches] == ["제9-39조", "제4-2조"]

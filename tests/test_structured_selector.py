@@ -135,3 +135,16 @@ class StructuredSelectorTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+def test_merge_vector_scores_reads_retriever_similarity_key():
+    """Retriever.semantic_parent_candidates가 주는 semantic_similarity를 그대로 반영한다."""
+
+    from rag.structured_selector import merge_vector_scores
+
+    parents = [{"parent_id": "p1", "law_name": "외국환거래규정", "article": "제4-2조", "content": "c"}]
+    merged = merge_vector_scores(
+        parents,
+        [{"parent_id": "p1", "law_name": "외국환거래규정", "article": "제4-2조", "semantic_similarity": 0.73}],
+    )
+    assert merged[0]["semantic_similarity"] == 0.73
