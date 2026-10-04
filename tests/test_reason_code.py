@@ -446,7 +446,8 @@ def test_bracketed_alternative_form_is_left_for_ai_judgement():
     )
 
     names = [item.name for item in build_required_documents_result(reason_code, [match]).items]
-    assert any("대차계약신고서" in name for name in names), names
+    # 대괄호가 바로 붙어도 정식 서식명("금전의 …")을 그대로 뽑는다.
+    assert "금전의 대차계약신고서" in names and "대차계약신고서" not in names, names
     assert "증권발행신고서" in names, names
 
 
