@@ -210,6 +210,9 @@ class TransactionRequest(Base):
 
     # 은행원이 확인한 사유코드 (확정 시 채워짐)
     confirmed_reason_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # ③ 검색 후보(상위 5개)에 없어 은행원이 직접 찾아 고른 사유코드면 True. 처리 로그에
+    # "직접 선택"으로 보여 사유코드 검색 품질을 점검할 때 쓴다.
+    reason_code_manual: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
 
     # 필요서류 체크 상태: {"부동산 매매계약서": true, "자금 증빙서류": false, ...}
     required_documents_checked: Mapped[dict | None] = mapped_column(JSON, nullable=True)

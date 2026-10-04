@@ -83,6 +83,8 @@ def _init_state() -> None:
         "system_lookup": None,
         "analysis": None,
         "reason_code_candidates": [],
+        # ③ 검색 후보에 없어 은행원이 직접 찾아 고른 사유코드(처리 로그에 "직접 선택"으로 남는다).
+        "reason_code_manual_codes": [],
         "reason_code_embedding_backend": None,
         # ④에서 법령·필요서류를 비교 중인 사유코드와, ④ '다음'으로 확정한 사유코드.
         "reason_code_viewing": None,
