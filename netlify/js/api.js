@@ -33,7 +33,7 @@ export const api = {
   confirm: payload => request("/api/transactions/confirm", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   analyze: payload => request("/api/analysis", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   recommendReason: payload => request("/api/reason-codes/recommend", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
-  confirmReason: (id, code) => request(`/api/transactions/${id}/reason-code`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({code})}),
+  confirmReason: (id, code, manual = false) => request(`/api/transactions/${id}/reason-code`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({code, manual})}),
   regulation: payload => request("/api/regulations/search", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   procedure: payload => request("/api/payment-procedure", {method: "POST", headers: jsonHeaders, body: JSON.stringify(payload)}),
   documents: (id, checked, notApplicable = {}) => request(`/api/transactions/${id}/documents`, {method: "PUT", headers: jsonHeaders, body: JSON.stringify({checked, not_applicable: notApplicable})}),
