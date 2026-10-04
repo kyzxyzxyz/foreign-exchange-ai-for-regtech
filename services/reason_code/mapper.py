@@ -517,6 +517,18 @@ def _is_conditional_document(name: str) -> bool:
     )
 
 
+def _states_own_condition(name: str) -> bool:
+    """서류 이름 자체에 적용 조건이 적혀 있는지("합작인 경우 당해 사업에 관한 계약서").
+
+    법령 원문이 서류 이름 앞에 "○○인 경우"라고 조건을 붙인 서류는 그 경우에만 낸다. 사유코드
+    이름을 보는 것이 아니라 원문 문구만 본다. "청산보고서(금전대여의 경우 원리금회수내용을 포함한다)"
+    처럼 괄호 안에서 내용을 설명하는 "경우"는 조건이 아니므로 괄호 안은 보지 않는다.
+    """
+
+    outside = re.sub(r"\([^)]*\)|\[[^\]]*\]|（[^）]*）", "", name)
+    return bool(re.search(r"(?:인|한|는|은|의)\s*경우", outside))
+
+
 # "○○하고자 하는 경우에는 △△에게 신고(보고)하여야 한다" - 서식 이름 없이 신고 의무만 정한 문장.
 _REPORT_DUTY_RE = re.compile(
     r"(?P<clause>[^.。]{2,220}?)(?:하고자\s*하는|하려는)\s*경우(?P<mid>[^.。]{0,140}?)에는\s*"
@@ -695,7 +707,7 @@ def _mapped_form_extraction(
         documents.append(
             _ExtractedDocument(
                 name=name,
-                is_conditional=_is_conditional_document(name),
+                is_conditional=_is_conditional_document(name) or _states_own_condition(name),
                 form_reference=reference,
                 source_article=match.article,
                 source_law_name=match.law_name,
@@ -769,8 +781,10 @@ def _dedupe_extracted(
     documents: list[_ExtractedDocument] = []
     seen: set[str] = set()
     for name in names:
-        conditional = _is_conditional_document(name)
-        label = f"{name} (요구 시)" if conditional and "요구 시" not in name else name
+        requested = _is_conditional_document(name)
+        # '기타 … 요구하는 서류'에는 '(요구 시)'를 붙이고, 이름에 조건이 적힌 서류는 이름 그대로 둔다.
+        conditional = requested or _states_own_condition(name)
+        label = f"{name} (요구 시)" if requested and "요구 시" not in name else name
         key = re.sub(r"\s+", "", label).replace("운영계획", "운용계획")
         if not key or key in seen:
             continue
