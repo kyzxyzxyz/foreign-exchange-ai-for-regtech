@@ -38,7 +38,8 @@ from database.models import (
     TransactionRequest as TransactionORM,
     TransactionStatus,
 )
-from rag.retriever import RagRetriever, build_required_document_query
+from rag.retriever import RagRetriever
+from rag.ver04_pipeline import search_required_documents_v4
 from schemas.analysis import TransactionAnalysisInput
 from schemas.customer import CustomerProfile
 from schemas.reason_code import ReasonCode
@@ -48,7 +49,7 @@ from services.fx_rate import convert_to_usd
 from services.llm import get_llm_service
 from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
-from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
+from services.reason_code.mapper import ReasonCodeMapper
 from services.reason_code.applicability import judge_required_documents
 from services.reason_code.document_record import documents_record, documents_summary
 from services.swift.country_check import country_warnings
@@ -335,33 +336,21 @@ def regulations(payload:RegulationPayload):
     rc=payload.reason_code
     analysis=payload.analysis or {}
     tx=payload.transaction_request
-    # 필요서류 추출 품질을 위해 Streamlit(frontend/regulation.py)과 동일하게
-    # search_intent="required_documents"로 "신고서/신청서 + 제출/첨부" 패턴의
-    # Child를 우선 검색하고, 거래 문맥(정규화된 목적/거래 행위)까지 반영한
-    # Query를 만든다. 예전에는 f"{rc.name} {rc.description}"만 넘겨 일반
-    # 법령 검색과 구분이 없었다.
-    query_text=build_required_document_query(
-        reason_name=rc.name,
-        reason_category=rc.category,
-        reason_description=rc.description,
-        reason_keywords=rc.keywords,
-        normalized_purpose=analysis.get("normalized_purpose"),
-        raw_purpose=tx.raw_transaction_purpose if tx else None,
-    )
     retriever=RagRetriever()
-    matches=retriever.search(
-        query_text,
+    # ver04(rag/ver04_pipeline.py): 기존 계층형 검색을 1차 후보로 쓰고, 거래 목적·주체·대상·행위·
+    # 법적 절차로 조문을 다시 고른 뒤 거래별 서류와 공통 지급증빙을 따로 추출해 합친다.
+    # Streamlit(frontend/regulation.py)과 같은 함수를 쓴다.
+    result=search_required_documents_v4(
+        retriever,rc,
+        normalized_purpose=analysis.get("normalized_purpose") or "",
+        raw_purpose=(tx.raw_transaction_purpose if tx else "") or "",
+        transaction_action=analysis.get("transaction_action") or "",
         top_k=5,
-        regulation_tags=rc.regulation_tags,
-        search_intent="required_documents",
-        focus_terms=[rc.name,rc.category,rc.description,*(rc.keywords or []),analysis.get("normalized_purpose") or ""],
-        action_terms=[rc.name,analysis.get("transaction_action") or ""],
     )
-    # 필요서류는 반드시 위에서 검색한 matches를 근거로 추출해야 한다 - matches를
-    # 안 넘기면 build_required_documents_result가 법령 원문을 아예 못 보고
-    # 항상 빈 결과만 반환한다(사유코드 CSV 예시로 대체하지 않는 설계이므로).
+    # 1순위 핵심 조문과 필요서류를 뽑은 조문만 보여 준다(재선별 상위 후보를 빈 칸 채우듯 보여 주지 않음).
+    matches=result.evidence_matches
     # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다(services/reason_code/applicability.py).
-    required=judge_required_documents(build_required_documents_result(rc,matches),reason_code=rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text)
+    required=judge_required_documents(result.required_documents,reason_code=rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text)
     return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend}
 
 @app.post("/api/payment-procedure")

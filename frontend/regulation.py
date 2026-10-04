@@ -16,7 +16,8 @@ import streamlit as st
 from database.connection import get_session
 from database.models import TransactionRequest as TransactionORM
 from schemas.analysis import RequiredDocumentItem, RequiredDocumentsResult
-from rag.retriever import RagRetriever, build_required_document_query
+from rag.retriever import RagRetriever
+from rag.ver04_pipeline import PIPELINE_VERSION, search_required_documents_v4
 from services.fx_rate import convert_to_usd
 from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.applicability import judge_required_documents
@@ -173,6 +174,7 @@ def render() -> None:
                 analysis.transaction_action if analysis else "",
                 transaction.raw_transaction_purpose if transaction else "",
                 retriever.index_version,
+                PIPELINE_VERSION,
             ]
         )
         # regulation_matches/required_documents는 확정된 사유코드 기준으로 만들어진다.
@@ -195,47 +197,33 @@ def render() -> None:
             # 새 거래문맥 검색이 실패하더라도 이전 사유의 결과가 화면에 남지 않게
             # 먼저 stale 결과를 비운다.
             st.session_state.regulation_matches = []
+            st.session_state.rag_required_documents = None
             st.session_state.required_documents = None
             st.session_state.pop("payment_procedure_forced_reason", None)
         if not st.session_state.regulation_matches or stale_cache:
-            # 해외직접투자 같은 특정 사유에 고정하지 않고, 현재 확정된 사유코드의
-            # 이름/카테고리/키워드/거래문맥을 이용해 범용 필요서류 Query를 만든다.
-            # 화면 구성은 그대로 두고 Retrieval 입력만 바뀐다.
-            query_text = build_required_document_query(
-                reason_name=reason_code.name,
-                reason_category=reason_code.category,
-                reason_description=reason_code.description,
-                reason_keywords=reason_code.keywords,
-                normalized_purpose=analysis.normalized_purpose if analysis else None,
-                raw_purpose=transaction.raw_transaction_purpose if transaction else None,
-            )
+            # ver04(rag/ver04_pipeline.py): 기존 계층형 검색을 1차 후보로 쓰고, 거래 목적·주체·
+            # 대상·행위·법적 절차로 조문을 다시 고른 뒤 거래별 서류와 공통 지급증빙을 따로 추출한다.
+            # 배포 API(render_api.py)와 같은 함수를 쓴다.
             try:
                 with st.spinner("관련 법령/규정을 검색하는 중입니다..."):
-                    st.session_state.regulation_matches = retriever.search(
-                        query_text,
-                        # UI는 결과 개수만큼 expander를 자동 생성한다. 최대 5개까지
-                        # 허용하되 Retriever의 Parent 검증/상대점수 기준을 통과한
-                        # 조문만 반환하므로 빈 칸 채우기식 결과는 만들지 않는다.
+                    rag_result = search_required_documents_v4(
+                        retriever,
+                        reason_code,
+                        normalized_purpose=analysis.normalized_purpose if analysis else "",
+                        raw_purpose=(transaction.raw_transaction_purpose if transaction else "") or "",
+                        transaction_action=analysis.transaction_action if analysis else "",
                         top_k=5,
-                        regulation_tags=reason_code.regulation_tags,
-                        search_intent="required_documents",
-                        focus_terms=[
-                            reason_code.name,
-                            reason_code.category,
-                            reason_code.description,
-                            *(reason_code.keywords or []),
-                            analysis.normalized_purpose if analysis else "",
-                        ],
-                        action_terms=[
-                            reason_code.name,
-                            analysis.transaction_action if analysis else "",
-                        ],
                     )
+                # 1순위 핵심 조문과 필요서류를 뽑은 조문만 보여 준다(배포 화면과 같음).
+                st.session_state.regulation_matches = rag_result.evidence_matches
+                # 아래 AI 적용 판단에 넘길 추출 결과(ver04가 거래별 서류와 공통 증빙을 합친 것).
+                st.session_state.rag_required_documents = rag_result.required_documents
                 st.session_state.regulation_matches_for_code = rag_cache_key
                 st.session_state.regulation_embedding_backend = retriever.embedding_backend
             except Exception:
                 logger.exception("법령 RAG 검색 중 예기치 못한 오류")
                 st.session_state.regulation_matches = []
+                st.session_state.rag_required_documents = None
                 st.session_state.required_documents = None
                 st.session_state.regulation_matches_for_code = rag_cache_key
                 st.error("법령/규정 검색 중 오류가 발생했습니다. 새로고침 후 다시 시도해주세요.")
@@ -477,11 +465,15 @@ def render() -> None:
                     # UI는 그대로 유지하되, 체크박스 데이터는 우선 RAG로 검색된
                     # 관련 법령 원문에서만 추출한다. 예시 정답 목록은 사용하지 않는다.
                     # 원문에서 찾은 서류 후보가 이 거래에 해당하는지 LLM이 후보 안에서만 판단한다.
-                    st.session_state.required_documents = judge_required_documents(
-                        build_required_documents_result(
+                    extracted = st.session_state.get("rag_required_documents")
+                    if extracted is None or st.session_state.get("regulation_matches_for_code") != rag_cache_key:
+                        # 검색 실패 등으로 ver04 결과가 없으면 검색된 조문에서 바로 추출한다.
+                        extracted = build_required_documents_result(
                             reason_code,
                             regulation_matches=st.session_state.regulation_matches,
-                        ),
+                        )
+                    st.session_state.required_documents = judge_required_documents(
+                        extracted,
                         reason_code=reason_code,
                         regulation_matches=st.session_state.regulation_matches,
                         analysis=analysis.model_dump() if analysis else None,

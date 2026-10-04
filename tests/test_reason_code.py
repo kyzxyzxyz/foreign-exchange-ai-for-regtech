@@ -6,6 +6,8 @@ Embedding 유사도 기반 Top-K 검색이 그럴듯한 후보를 반환하는�
 
 from __future__ import annotations
 
+import pytest
+
 import config.settings as config_settings
 from services.reason_code import mapper as mapper_module
 from services.reason_code.mapper import ReasonCodeMapper, build_required_documents_result
@@ -572,3 +574,176 @@ def test_duty_cue_matches_even_when_pdf_splits_the_words():
     import rag.retriever as retriever_module
 
     assert retriever_module._duty_cue_hits("지정거래외국환은행의 장에게 신고\n하여야 한다") == 1
+
+
+def test_specific_documents_are_kept_before_general_payment_evidence():
+    """거래별 서류가 있으면 제4-2조 공통 증빙이 이를 대체하지 않고 뒤에 붙는다."""
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+    from services.reason_code.mapper import (
+        build_required_documents_result,
+        merge_required_documents_results,
+    )
+
+    reason_code = ReasonCode(
+        code="FX-0054",
+        name="해외직접투자(법인설립)",
+        category="자본거래",
+        description="해외직접투자 법인설립",
+        required_documents=[],
+    )
+    specific = build_required_documents_result(
+        reason_code,
+        [
+            RegulationMatch(
+                law_name="외국환거래규정",
+                article="제9-5조",
+                file_name="regulation.pdf",
+                content=(
+                    "해외직접투자를 하고자 하는 자는 해외직접투자신고서에 "
+                    "다음 각 호의 서류를 첨부하여 제출하여야 한다.\n"
+                    "1. 사업계획서\n"
+                    "2. 조세체납이 없음을 입증하는 서류"
+                ),
+            )
+        ],
+    )
+    general = build_required_documents_result(
+        reason_code,
+        [
+            RegulationMatch(
+                law_name="외국환거래규정",
+                article="제4-2조",
+                file_name="regulation.pdf",
+                content=(
+                    "지급등을 하고자 하는 자는 외국환은행의 장에게 지급등의 "
+                    "사유와 금액을 입증하는 서류를 제출하여야 한다."
+                ),
+            )
+        ],
+    )
+
+    result = merge_required_documents_results(specific, general)
+
+    assert result.extraction_status == "COMPLETE"
+    assert all(item.source_article == "제9-5조" for item in result.items[:-1])
+    assert result.items[-1].source_article == "제4-2조"
+    assert result.items[-1].name == "지급등의 사유와 금액을 입증하는 서류"
+
+
+def test_general_payment_evidence_is_partial_when_no_specific_documents_exist():
+    """거래별 서류가 없으면 포괄조문을 반환하되 완전 목록으로 과장하지 않는다."""
+
+    from schemas.analysis import RegulationMatch, RequiredDocumentsResult
+    from schemas.reason_code import ReasonCode
+    from services.reason_code.mapper import (
+        build_required_documents_result,
+        merge_required_documents_results,
+    )
+
+    reason_code = ReasonCode(
+        code="FX-GENERAL",
+        name="기타 송금",
+        category="기타",
+        description="구체 서류 조문이 없는 지급",
+        required_documents=[],
+    )
+    general = build_required_documents_result(
+        reason_code,
+        [
+            RegulationMatch(
+                law_name="외국환거래규정",
+                article="제4-2조",
+                file_name="regulation.pdf",
+                content=(
+                    "지급등을 하고자 하는 자는 외국환은행의 장에게 지급등의 "
+                    "사유와 금액을 입증하는 서류를 제출하여야 한다."
+                ),
+            )
+        ],
+    )
+
+    result = merge_required_documents_results(RequiredDocumentsResult(), general)
+
+    assert result.extraction_status == "PARTIAL"
+    assert [item.source_article for item in result.items] == ["제4-2조"]
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "keywords", "tags", "article", "content", "expected"),
+    [
+        (
+            "해외지사 운영자금", "이미 운영 중인 해외지사의 일상 운영자금 지급", ["해외지사", "운영자금"],
+            ["BRANCH", "CAPITAL_TRANSACTION"], "제9-18조",
+            "비금융기관이 해외지사를 설치하고자 하는 경우에는 지정거래외국환은행의 장에게 신고하여야 한다.",
+            "해외지사 설치 신고",
+        ),
+        (
+            "해외부동산 리모델링비용", "보유 중인 해외부동산의 공사비 지급", ["해외부동산", "리모델링"],
+            ["REAL_ESTATE", "CAPITAL_TRANSACTION"], "제9-39조",
+            "거주자가 해외부동산을 취득하려는 경우 별지 제9-12호 서식의 부동산취득신고(수리)서에 "
+            "다음 각 호의 서류를 첨부하여 제출하여야 한다.\n1. 부동산매매계약서\n2. 부동산감정서",
+            "부동산매매계약서",
+        ),
+        (
+            "해외직접투자 청산대금 회수", "현지법인 청산 후 대금을 회수", ["해외직접투자", "청산", "회수"],
+            ["FDI", "CAPITAL_TRANSACTION"], "제9-9조",
+            "해외직접투자자는 다음 각호의 1의 보고서 또는 서류를 신고기관의 장에게 제출하여야 한다.\n"
+            "1. 외화증권(채권)취득보고서\n4. 송금(투자)보고서\n5. 연간사업실적보고서\n6. 청산보고서",
+            "청산보고서",
+        ),
+    ],
+)
+def test_extraction_keeps_candidates_for_ai_judgement(name, description, keywords, tags, article, content, expected):
+    """거래 단계·대상이 다를 수 있는 서류도 추출 단계에서 규칙으로 빼지 않는다.
+
+    사유코드 이름의 단어로 서류를 빼면 같은 거래라도 이름에 따라 결과가 달라진다
+    (예: '해외출장 체재비'와 '해외출장 항공/숙박비'). 이 거래에 해당하는지는 AI 적용 판단이
+    조문 원문 근거로 정하고(services/reason_code/applicability.py), 남은 것은 은행원이 해당 없음으로
+    처리한다. '다음 각 호의 1의 보고서 또는 서류' 목록도 서류 후보로 읽는다.
+    """
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+
+    reason_code = ReasonCode(
+        code="FX-TEST", name=name, category="자본거래", description=description,
+        keywords=keywords, regulation_tags=tags,
+    )
+    result = build_required_documents_result(
+        reason_code,
+        [RegulationMatch(law_name="외국환거래규정", article=article, file_name="규정.pdf", content=content)],
+    )
+
+    names = [item.name for item in result.items]
+    assert any(expected in item for item in names), names
+
+
+
+def test_pdf_page_footer_is_removed_from_document_names():
+    """쪽이 넘어가는 서류 목록에 끼어든 PDF 꼬리말이 서류 이름에 붙지 않는다."""
+
+    from schemas.analysis import RegulationMatch
+    from schemas.reason_code import ReasonCode
+
+    reason_code = ReasonCode(
+        code="FX-TEST", name="해외직접투자 청산대금 회수", category="자본거래", description="청산대금 회수",
+        keywords=["해외직접투자", "청산"], regulation_tags=["FDI", "CAPITAL_TRANSACTION"],
+    )
+    result = build_required_documents_result(
+        reason_code,
+        [
+            RegulationMatch(
+                law_name="외국환거래규정", article="제9-9조", file_name="규정.pdf",
+                content=(
+                    "해외직접투자자는 다음 각호의 1의 보고서 또는 서류를 신고기관의 장에게 제출하여야 한다.\n"
+                    "4. 송금(투자)보고서 : 송금 또는 투자 즉시 법제처 95 국가법령정보센터\n외국환거래규정\n"
+                    "6. 청산보고서"
+                ),
+            )
+        ],
+    )
+
+    names = [item.name for item in result.items]
+    assert names and not any("법제처" in name or "국가법령정보센터" in name for name in names), names
