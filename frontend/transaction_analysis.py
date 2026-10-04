@@ -57,6 +57,7 @@ def _run_analysis() -> None:
     st.session_state.reason_code_viewing = None
     st.session_state.confirmed_reason_code = None
     st.session_state.regulation_views = {}
+    st.session_state.designation_views = {}
     st.session_state.reason_code_manual_codes = []
 
     query_text = " ".join(

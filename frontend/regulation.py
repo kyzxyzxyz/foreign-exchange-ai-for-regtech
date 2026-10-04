@@ -21,6 +21,7 @@ from rag.ver04_pipeline import PIPELINE_VERSION, search_required_documents_v4
 from services.fx_rate import convert_to_usd
 from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.applicability import judge_required_documents
+from services.reason_code.designation import judge_designation
 from services.reason_code.document_record import (
     MAX_REASON_LENGTH,
     NOT_APPLICABLE_REASONS,
@@ -346,7 +347,19 @@ def render() -> None:
                     key="payment_procedure_is_documented",
                 )
 
-                is_capital = reason_code.category == "자본거래"
+                # 거래외국환은행 지정 대상(제10-11조제1항의 어느 호)인지 AI가 원문 인용과 함께 고른다.
+                # 사유코드 구분("자본거래")으로 짐작하지 않는다(해외유학·체재 경비 같은 경상거래도 지정 대상).
+                designation_views = st.session_state.setdefault("designation_views", {})
+                designation = designation_views.get(rag_cache_key)
+                if designation is None:
+                    with st.spinner("거래외국환은행 지정 대상인지 확인하는 중입니다..."):
+                        designation = judge_designation(
+                            reason_code,
+                            regulation_matches=st.session_state.regulation_matches,
+                            analysis=analysis.model_dump() if analysis else None,
+                            article_lookup=_get_rag_retriever().article_text,
+                        )
+                    designation_views[rag_cache_key] = designation
                 bank_status_pp = getattr(system_lookup, "designated_bank_status", "NONE") if system_lookup else "NONE"
                 accumulated_usd = system_lookup.annual_accumulated_usd if system_lookup else Decimal("0")
                 amount_usd = None
@@ -379,7 +392,9 @@ def render() -> None:
                 residence = customer.residence_status if customer is not None else None
                 result = evaluate_payment_procedure(
                     designated_bank_status=bank_status_pp,
-                    is_capital_transaction=is_capital,
+                    designation_required=bool(designation.required),
+                    designation_basis=designation.basis,
+                    designation_notice=designation.notice,
                     is_documented=is_documented,
                     amount_usd=amount_usd,
                     accumulated_usd=accumulated_usd,
@@ -407,11 +422,12 @@ def render() -> None:
                 small_amount_exception = result.small_amount_exception
                 if cumulative_added_usd is not None:
                     st.caption(f"처리를 완료하면 이 송금액(USD {cumulative_added_usd:,.2f})이 연간 누계액에 더해집니다.")
-                st.caption(
-                    f"근거: {result.citation}. (사후관리 필요 여부는 사유코드 대분류가 "
-                    "\"자본거래\"인지로 근사한 것이라, 실제 제10-11조 해당 여부는 은행원이 "
-                    "재확인하세요.)"
-                )
+                st.caption(f"근거: {result.citation}.")
+                if designation.required:
+                    st.caption(
+                        f"거래외국환은행 지정 대상 · {designation.basis}"
+                        + (f" — {designation.reason}" if designation.reason else "")
+                    )
 
                 with st.expander("📖 관련 조문 원문 확인 (RAG 검색)", expanded=False):
                     citation_key = "|".join(result.citation_articles)
