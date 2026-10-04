@@ -13,12 +13,12 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import chromadb
 from sqlalchemy import select
 
 from config.settings import get_settings
 from database.connection import get_session
 from database.models import ReasonCode as ReasonCodeORM
+from rag.chroma_client import get_chroma_client
 from rag.form_resolver import FormResolver
 from rag.legal_scope import assess_scope, classify_article_scope, infer_query_scope
 from schemas.analysis import RegulationMatch, RequiredDocumentItem, RequiredDocumentsResult
@@ -72,7 +72,7 @@ class ReasonCodeMapper:
     def __init__(self) -> None:
         settings = get_settings()
         self._embedder = EmbeddingClient()
-        chroma_client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
+        chroma_client = get_chroma_client(settings.chroma_persist_dir)
         self._collection = chroma_client.get_or_create_collection(
             name=f"reason_codes_{self._embedder.backend_name}",
             metadata={"hnsw:space": "cosine"},

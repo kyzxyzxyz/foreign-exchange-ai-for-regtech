@@ -16,12 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-import chromadb
-
 from config.settings import get_settings
 from database.connection import get_session
 from database.models import RagChunk, RagDocument
 from schemas.analysis import RegulationMatch
+from rag.chroma_client import get_chroma_client
 from rag.chunker import chunk_pages
 from rag.document_loader import load_all_regulation_pdfs
 from rag.embedder import ChunkEmbedder
@@ -414,7 +413,7 @@ class RagRetriever:
         settings = get_settings()
         self._settings = settings
         self._embedder = ChunkEmbedder()
-        chroma_client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
+        chroma_client = get_chroma_client(settings.chroma_persist_dir)
         self._collection = chroma_client.get_or_create_collection(
             # 기존 고정-window 인덱스와 섞이지 않도록 실험 버전을 별도 collection으로 둔다.
             # v2: chapter/section 구조 metadata를 함께 저장해, '해외부동산' 검색이
