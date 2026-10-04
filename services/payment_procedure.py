@@ -175,7 +175,7 @@ def _evaluate(
 
     Args:
         designated_bank_status: "SELF"(당행) / "OTHER"(타행) / "NONE"(미지정).
-        designation_required: 거래외국환은행을 지정해야 하는 거래(제10-11조제1항 열거)인지.
+        designation_required: 거래외국환은행 지정 대상일 수 있는 거래(근거 조문이 제10-11조제1항 열거 호의 조문)인지.
         designation_basis: 그 근거(예: "외국환거래규정 제10-11조제1항제4호: …"). 판정 문구에 넣는다.
         is_documented: 은행원이 이 거래에 대해 증빙서류(비거주자·외국인거주자는
             취득경위 입증서류)를 제출/확인받기로 했는지(참) 아니면 무증빙으로
@@ -204,9 +204,9 @@ def _evaluate(
             counts_toward_cumulative=False,
             projected_cumulative_usd=None,
             message=(
-                f"거래외국환은행을 지정해야 하는 거래({designation_basis or '제10-11조제1항'})인데 "
-                f"지정거래은행이 {bank_label}입니다. "
-                f"당행은 사후관리를 할 수 없으므로 이 거래를 처리하려면 {action}가 먼저 필요합니다."
+                f"거래외국환은행 지정 대상일 수 있는 거래({designation_basis or '제10-11조제1항'})인데 "
+                f"지정거래은행이 {bank_label}입니다. 지정 대상이면 당행은 사후관리를 할 수 없으므로 "
+                f"{action}가 먼저 필요합니다. 그 호의 대상이 아니면(예: 취득이 아닌 처분대금 회수) 확인 후 진행하세요."
             ),
             citation="외국환거래규정 제10-9조제1항, 제10-11조제1항·제5항",
             citation_articles=("제10-9조", "제10-11조"),

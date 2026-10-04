@@ -347,23 +347,15 @@ def render() -> None:
                     key="payment_procedure_is_documented",
                 )
 
-                # 거래외국환은행 지정 대상(제10-11조제1항의 어느 호)인지 AI가 원문 인용과 함께 고른다.
+                # 거래외국환은행 지정 대상일 수 있는지(근거 조문이 제10-11조제1항 어느 호의 조문인지) 원문 참조 관계로 찾는다.
                 # 사유코드 구분("자본거래")으로 짐작하지 않는다(해외유학·체재 경비 같은 경상거래도 지정 대상).
                 designation_views = st.session_state.setdefault("designation_views", {})
                 designation = designation_views.get(rag_cache_key)
                 if designation is None:
-                    with st.spinner("거래외국환은행 지정 대상인지 확인하는 중입니다..."):
-                        profile = st.session_state.customer_profile
-                        designation = judge_designation(
-                            reason_code,
-                            regulation_matches=st.session_state.regulation_matches,
-                            analysis=analysis.model_dump() if analysis else None,
-                            article_lookup=_get_rag_retriever().article_text,
-                            customer={
-                                "customer_type": getattr(profile.customer_type, "value", profile.customer_type),
-                                "residence_status": getattr(profile.residence_status, "value", profile.residence_status),
-                            } if profile is not None else None,
-                        )
+                    designation = judge_designation(
+                        regulation_matches=st.session_state.regulation_matches,
+                        article_lookup=_get_rag_retriever().article_text,
+                    )
                     designation_views[rag_cache_key] = designation
                 bank_status_pp = getattr(system_lookup, "designated_bank_status", "NONE") if system_lookup else "NONE"
                 accumulated_usd = system_lookup.annual_accumulated_usd if system_lookup else Decimal("0")
@@ -430,7 +422,7 @@ def render() -> None:
                 st.caption(f"근거: {result.citation}.")
                 if designation.required:
                     st.caption(
-                        f"거래외국환은행 지정 대상 · {designation.basis}"
+                        f"거래외국환은행 지정 대상일 수 있음 · {designation.basis}"
                         + (f" — {designation.reason}" if designation.reason else "")
                     )
 
