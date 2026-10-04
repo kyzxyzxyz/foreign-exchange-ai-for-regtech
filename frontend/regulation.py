@@ -353,11 +353,16 @@ def render() -> None:
                 designation = designation_views.get(rag_cache_key)
                 if designation is None:
                     with st.spinner("거래외국환은행 지정 대상인지 확인하는 중입니다..."):
+                        profile = st.session_state.customer_profile
                         designation = judge_designation(
                             reason_code,
                             regulation_matches=st.session_state.regulation_matches,
                             analysis=analysis.model_dump() if analysis else None,
                             article_lookup=_get_rag_retriever().article_text,
+                            customer={
+                                "customer_type": getattr(profile.customer_type, "value", profile.customer_type),
+                                "residence_status": getattr(profile.residence_status, "value", profile.residence_status),
+                            } if profile is not None else None,
                         )
                     designation_views[rag_cache_key] = designation
                 bank_status_pp = getattr(system_lookup, "designated_bank_status", "NONE") if system_lookup else "NONE"

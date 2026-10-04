@@ -32,6 +32,7 @@ from schemas.analysis import RegulationMatch
 from schemas.reason_code import ReasonCode
 from services import fallback
 from services.reason_code.applicability import ArticleLookup, _judge_tiers, _quote_in
+from utils.labels import CUSTOMER_TYPE_LABELS, RESIDENCE_STATUS_LABELS, label
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -47,9 +48,13 @@ _SYSTEM_PROMPT = """\
 
 규칙:
 - 호에 항이 적혀 있으면(예: "제4-5조 제2항") 그 항이 정한 대상(예: 해외체재자·해외유학생)에 이 거래가
-  해당할 때만 고릅니다. 같은 조문의 다른 항 대상(예: 일반 해외여행자)이면 고르지 않습니다.
+  해당할 때만 고릅니다. 근거 조문의 다른 항(예: 제1항)에 나오는 대상이나 경비(예: 일반 해외여행자의 경비,
+  외국에서의 치료비)이면 고르지 않습니다.
 - 호가 정한 행위(예: 차입, 부동산 취득, 해외직접투자, 지사 설치·운영)를 이 거래의 고객이 할 때만 고릅니다.
   반대 방향의 거래(예: 차입금 상환, 처분대금 회수, 청산대금 회수)나 그 행위에 딸린 비용 지급이면 고르지 않습니다.
+- 거래 정보의 고객 유형·거주자 구분은 은행원이 확정한 사실이니 그대로 씁니다. 그 밖의 세부 사항(예: 법인의
+  종류, 체재 기간)을 알 수 없다는 이유만으로 빼지 말고, 호가 정한 대상·행위에 해당하는 거래인지로 판단합니다.
+  세부 요건은 은행원이 확인합니다.
 - 후보 호에 해당하지 않으면 item을 null로 둡니다. 후보에 없는 호는 고르지 마세요.
 - quote에는 판단 근거가 되는 구절을 고른 호 또는 근거 조문 원문에서 글자 그대로 복사합니다(10~60자).
 - reason에는 판단 이유를 한국어 한 문장으로 짧게 적습니다.
@@ -215,8 +220,12 @@ def judge_designation(
     analysis: dict[str, Any] | None = None,
     article_lookup: ArticleLookup | None = None,
     locations: dict[str, tuple[int | None, int | None]] | None = None,
+    customer: dict[str, Any] | None = None,
 ) -> DesignationResult:
-    """이 거래가 제10-11조제1항의 어느 호(거래외국환은행 지정 대상)에 해당하는지 판단한다."""
+    """이 거래가 제10-11조제1항의 어느 호(거래외국환은행 지정 대상)에 해당하는지 판단한다.
+
+    ``customer``는 ②에서 확정한 고객 유형·거주자 구분(``customer_type``·``residence_status``)이다.
+    """
 
     article_text = article_lookup(LAW_NAME, ARTICLE) if article_lookup else None
     items = parse_items(article_text or "")
@@ -246,6 +255,8 @@ def judge_designation(
         "거래 유형": analysis.get("transaction_category"),
         "거래 행위": analysis.get("transaction_action"),
         "정규화 목적": analysis.get("normalized_purpose"),
+        "고객 유형": label(CUSTOMER_TYPE_LABELS, (customer or {}).get("customer_type")) if (customer or {}).get("customer_type") else None,
+        "거주자 구분": label(RESIDENCE_STATUS_LABELS, (customer or {}).get("residence_status")) if (customer or {}).get("residence_status") else None,
     }
     user_prompt = (
         "거래 정보:\n" + json.dumps({k: v for k, v in transaction.items() if v}, ensure_ascii=False)
