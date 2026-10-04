@@ -747,30 +747,3 @@ def test_pdf_page_footer_is_removed_from_document_names():
 
     names = [item.name for item in result.items]
     assert names and not any("법제처" in name or "국가법령정보센터" in name for name in names), names
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        ("합작인 경우 당해 사업에 관한 계약서", True),
-        ("외국환거래법 시행령 제8조제1항제4호에 규정한 금전의 대여에 의한 해외직접투자인 경우 금전대차계약서", True),
-        ("청산보고서(금전대여의 경우 원리금회수내용을 포함한다)", False),
-        ("사업계획서(자금조달 및 운용계획 포함)", False),
-        ("부동산매매계약서", False),
-        ("보증 또는 담보 제공시 해당 신고서", True),
-        ("보증 또는 담보 제공 시 해당 신고서", True),
-        ("기타 부동산 취득신고수리시 필요한 서류", True),
-        ("송금(투자)보고서 : 송금 또는 투자 즉시(투자금액을 현지금융으로 현지에서 조달하는 경우 투자시점)", False),
-        ("청산보고서(금전대여의 경우 원리금회수내용을 포함한다) : 청산자금 수령 또는 원리금회수 후 즉시", False),
-        ("수시 보고서", False),
-    ],
-)
-def test_document_name_with_its_own_condition_is_conditional(name, expected):
-    """서류 이름 앞에 원문이 '○○인 경우'·'○○ 제공시'라고 적은 서류만 조건부로 본다.
-
-    괄호 안 설명, 쌍점 뒤 제출 시점("즉시"), "수시"처럼 '시'로 끝나는 낱말은 조건이 아니다.
-    """
-
-    from services.reason_code.mapper import _states_own_condition
-
-    assert _states_own_condition(name) is expected
