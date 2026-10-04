@@ -209,6 +209,35 @@ def test_loosening_without_verifiable_quote_is_ignored(judge):
     assert kept.ai_suggestion == "conditional" and kept.ai_reason == "조건부"
 
 
+def test_requested_document_judged_conditional_needs_no_quote(judge):
+    """이미 조건부('(요구 시)')인 서류를 AI도 조건부라 하면 근거 구절 확인 없이 조건부로 두고 안내를 겹치지 않는다."""
+
+    requested = "기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)"
+    items = [
+        RequiredDocumentItem(name="해외체재 또는 해외유학을 입증할 수 있는 서류", source_article="제4-5조",
+                             source_law_name="외국환거래규정"),
+        RequiredDocumentItem(name=requested, is_conditional=True, source_article="제4-5조",
+                             source_law_name="외국환거래규정"),
+    ]
+    result = RequiredDocumentsResult(items=items, extraction_status="COMPLETE")
+    judge({"documents": [
+        {"id": 0, "applicability": "required", "quote": "", "reason": "필요"},
+        {"id": 1, "applicability": "conditional", "quote": requested, "reason": "요구 시에만 제출"},
+    ]})
+
+    kept = next(item for item in _judge(result).items if item.name == requested)
+    assert kept.applicability == "conditional" and kept.is_conditional
+    assert kept.ai_suggestion is None and kept.ai_reason is None
+    assert kept.applicability_note == "서류 이름에 적힌 대로 요구할 때만 냅니다."
+
+    # 근거 없이 '해당 없음'이라 한 판단은 그대로 따르지 않고 안내로만 남긴다.
+    applicability.reset_cache()
+    judge({"documents": [{"id": 1, "applicability": "not_applicable", "quote": "지어낸 문장", "reason": "해당 없음"}]})
+    judged = _judge(result)
+    kept = next(item for item in judged.items if item.name == requested)
+    assert judged.excluded_items == [] and kept.ai_suggestion == "not_applicable"
+
+
 def test_wrong_article_number_is_replaced_by_the_article_containing_the_quote(judge):
     result = _candidates()
     school = next(i for i, item in enumerate(result.items) if item.name.startswith("재학증명서"))
