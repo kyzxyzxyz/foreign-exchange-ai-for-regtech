@@ -53,7 +53,6 @@ def _load_active_reason_codes(session) -> list[ReasonCodeORM]:
         .all()
     )
 
-
 def _to_schema(rc: ReasonCodeORM) -> ReasonCode:
     return ReasonCode(
         code=rc.code,
@@ -200,7 +199,7 @@ _DOCUMENT_NAME_CUES = (
 )
 _LIST_ITEM_RE = re.compile(r"^\s*(?:\d+\s*[.)]|[가-하]\s*[.)]|[①-⑳])\s*(.*)$")
 _SUBMISSION_CUE_RE = re.compile(
-    r"(?:다음\s*각\s*호의\s*서류|서류를\s*첨부|첨부하여\s*제출|"
+    r"(?:다음\s*각\s*호(?:의\s*1)?의\s*(?:보고서\s*또는\s*)?서류|서류를\s*첨부|첨부하여\s*제출|"
     r"신고서.{0,100}제출|신청서.{0,100}제출|"
     r"별지\s*제[^\s]+\s*서식의.{0,120}?(?:작성|제출|신고)|"
     r"구비서류|증빙서류|입증서류|입증.{0,40}?서류|확인.{0,40}?서류)"
@@ -272,8 +271,16 @@ def _unwrap_lines(value: str) -> str:
     return "\n".join(out)
 
 
+# 국가법령정보센터 PDF의 쪽 머리말·꼬리말("법제처 95 국가법령정보센터 외국환거래규정"). 쪽이 넘어가는
+# 서류 목록에서는 서류 이름 중간에 끼어들어 이름이 깨지므로 추출 전에 지운다.
+_PDF_PAGE_FOOTER_RE = re.compile(
+    r"법제처\s*\d+\s*국가법령정보센터\s*(?:외국환거래\s*(?:법\s*시행령|법|규정))?"
+)
+
+
 def _normalize_text(value: str) -> str:
     value = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    value = _PDF_PAGE_FOOTER_RE.sub(" ", value)
     value = re.sub(r"[ \t]+", " ", value).strip()
     return _unwrap_lines(value)
 
@@ -448,11 +455,20 @@ def _form_reference_for_name(scope: str, name: str) -> str | None:
     return matches[-1].group(1) if matches else None
 
 
-def _extract_numbered_document_items(text: str) -> list[str]:
-    """'다음 각 호의 서류' 뒤에 이어지는 번호 목록에서 문서명만 추출한다."""
+def _extract_numbered_document_items(
+    text: str,
+    *,
+    include_report_lists: bool = True,
+) -> list[str]:
+    """'다음 각 호의 서류/보고서' 뒤 번호 목록에서 문서명만 추출한다."""
 
     compact = re.sub(r"[ \t]+", " ", text or "")
-    anchor = re.search(r"다음\s*각\s*호의\s*서류", compact)
+    anchor_pattern = (
+        r"다음\s*각\s*호(?:의\s*1)?의\s*(?:보고서\s*또는\s*)?서류"
+        if include_report_lists
+        else r"다음\s*각\s*호의\s*서류"
+    )
+    anchor = re.search(anchor_pattern, compact)
     if not anchor:
         # 강한 anchor가 없으면 번호 목록 전체를 문서목록으로 오인하기 쉬우므로
         # 여기서는 추출하지 않고 신고서/신청서 직접 명칭만 사용한다.
@@ -559,8 +575,145 @@ def _generic_evidence_document(matches: list[RegulationMatch] | None) -> _Extrac
     return None
 
 
+def _reason_text(reason_code: ReasonCode | None) -> str:
+    if reason_code is None:
+        return ""
+    return _compact(
+        " ".join(
+            [
+                reason_code.name,
+                reason_code.category,
+                reason_code.description,
+                *(reason_code.keywords or []),
+            ]
+        )
+    )
+
+
+def _filter_inapplicable_form_alternatives(
+    scope: str, reason_code: ReasonCode | None
+) -> str:
+    """대괄호 안의 조건부 대체서식이 현재 거래와 다르면 제거한다.
+
+    예: ``금전의 대차계약신고서[증권발행의 경우에는 증권발행신고서]``에서
+    일반 차입·대여 사유에는 앞 서식만 남기고, 실제 증권발행 사유에만 대괄호
+    안 서식을 남긴다.
+    """
+
+    query = _reason_text(reason_code)
+    if not query:
+        return scope
+
+    def replace(match: re.Match[str]) -> str:
+        value = match.group(1)
+        if not _FORM_REFERENCE_RE.search(value) or "경우" not in value:
+            return match.group(0)
+        condition = re.search(r"([가-힣A-Za-z0-9ㆍ·\s]{2,40}?)의\s*경우", value)
+        if condition is None:
+            return match.group(0)
+        condition_text = _compact(condition.group(1))
+        return match.group(0) if condition_text and condition_text in query else ""
+
+    return re.sub(r"\[([^\]]{1,240})\]", replace, scope)
+
+
+def _mapped_form_score(label: str, reason_code: ReasonCode | None) -> int:
+    """자본거래 공통 신고서 매핑 목록에서 현재 거래에 해당하는 행을 찾는다."""
+
+    query = _reason_text(reason_code)
+    compact_label = _compact(label)
+    if not query:
+        return 0
+
+    closing = any(cue in query for cue in ("상환", "회수", "매각", "매도", "처분", "청산", "이행"))
+    if "증권취득" in compact_label and any(
+        cue in query for cue in ("파생상품", "선물", "옵션", "스왑", "증거금")
+    ):
+        return 0
+    rules: tuple[tuple[tuple[str, ...], tuple[str, ...], bool], ...] = (
+        (("파생상품",), ("파생상품", "선물", "옵션", "스왑", "증거금"), False),
+        (("증권취득",), ("증권", "주식", "채권", "펀드", "ETF", "공모주", "청약"), True),
+        (("증권의발행", "증권발행"), ("증권발행", "채권발행", "주식발행"), False),
+        (("금전의대차", "금전대차"), ("금전대차", "차입", "대여", "대출", "신디케이트론"), True),
+        (("채무의보증", "보증계약"), ("채무보증", "보증계약", "보증"), True),
+        (("담보계약",), ("담보제공", "담보계약", "담보"), True),
+        (("임대차계약",), ("임대차", "임차", "임대"), False),
+        (("증권대차",), ("증권대차",), False),
+        (("예금", "신탁계약"), ("해외예금", "예금", "신탁"), False),
+    )
+    for label_cues, query_cues, reject_closing in rules:
+        if any(cue in compact_label for cue in label_cues) and any(
+            cue in query for cue in query_cues
+        ):
+            if reject_closing and closing:
+                return 0
+            direct = sum(1 for cue in query_cues if cue in compact_label and cue in query)
+            return 10 + direct
+    return 0
+
+
+def _mapped_form_extraction(
+    match: RegulationMatch,
+    text: str,
+    reason_code: ReasonCode | None,
+    form_resolver: FormResolver,
+    max_documents: int,
+) -> _Extraction | None:
+    """제7-4조처럼 거래유형별 별지서식을 매핑한 목록에서 해당 서류를 찾는다."""
+
+    choices: list[tuple[int, str, str]] = []
+    for line in text.splitlines():
+        item = _LIST_ITEM_RE.match(line)
+        reference = _FORM_REFERENCE_RE.search(line)
+        if item is None or reference is None:
+            continue
+        label = item.group(1)[: reference.start()].strip(" ：:·")
+        score = _mapped_form_score(label, reason_code)
+        if score:
+            choices.append((score, label, reference.group(1)))
+    if not choices:
+        return None
+
+    _, label, reference = max(choices, key=lambda value: value[0])
+    resolved = form_resolver.resolve(reference, law_name=match.law_name)
+    if not resolved:
+        return None
+
+    form = resolved[0]
+    title = form.title.strip() or f"{label} 신고서"
+    documents = [
+        _ExtractedDocument(
+            name=title,
+            form_reference=reference,
+            source_article=match.article,
+            source_law_name=match.law_name,
+        )
+    ]
+    for name in form.attachment_documents:
+        if len(documents) >= max_documents:
+            break
+        documents.append(
+            _ExtractedDocument(
+                name=name,
+                is_conditional=_is_conditional_document(name),
+                form_reference=reference,
+                source_article=match.article,
+                source_law_name=match.law_name,
+                attachment_of=title,
+            )
+        )
+    return _Extraction(
+        documents=documents,
+        article=match.article,
+        status="COMPLETE" if form.attachment_documents else "PARTIAL",
+        evidence_level="SPECIFIC_LIST" if form.attachment_documents else "SPECIFIC_DESCRIPTION",
+    )
+
+
 def _report_duty_extraction(
-    match: RegulationMatch, text: str, reason_code: ReasonCode | None
+    match: RegulationMatch,
+    text: str,
+    reason_code: ReasonCode | None,
 ) -> _Extraction | None:
     duties = _extract_report_duties(text)
     if not duties:
@@ -618,13 +771,14 @@ def _dedupe_extracted(
     for name in names:
         conditional = _is_conditional_document(name)
         label = f"{name} (요구 시)" if conditional and "요구 시" not in name else name
-        key = re.sub(r"\s+", "", label)
+        key = re.sub(r"\s+", "", label).replace("운영계획", "운용계획")
         if not key or key in seen:
             continue
         # 괄호가 붙은 정식 서식명이 이미 있으면 그 부분명칭은 중복 추가하지 않는다.
         if any(
             existing.name.startswith(name)
-            or re.sub(r"\s+", "", existing.name) in re.sub(r"\s+", "", label)
+            or re.sub(r"\s+", "", existing.name).replace("운영계획", "운용계획") in key
+            or key in re.sub(r"\s+", "", existing.name).replace("운영계획", "운용계획")
             for existing in documents
         ):
             continue
@@ -648,6 +802,8 @@ def _extract_from_matches(
     *,
     max_documents: int = 15,
     reason_code: ReasonCode | None = None,
+    strict_transaction_scope: bool = True,
+    include_report_lists: bool = True,
 ) -> _Extraction:
     saw_ambiguous = False
     form_resolver = _load_form_resolver()
@@ -661,11 +817,25 @@ def _extract_from_matches(
         scope, ambiguous = _find_party_submission_scope(text)
         saw_ambiguous = saw_ambiguous or ambiguous
         if not scope:
+            if strict_transaction_scope:
+                mapped_form = _mapped_form_extraction(
+                    match,
+                    text,
+                    reason_code,
+                    form_resolver,
+                    max_documents,
+                )
+                if mapped_form is not None:
+                    candidates.append((3, -rank, mapped_form))
+                    continue
             # 제출서류 문장은 없지만 "…에게 신고하여야 한다"만 정한 조문은 신고 의무를 항목으로 남긴다.
             duty = _report_duty_extraction(match, text, reason_code)
             if duty is not None:
                 candidates.append((2, -rank, duty))
             continue
+
+        if strict_transaction_scope:
+            scope = _filter_inapplicable_form_alternatives(scope, reason_code)
 
         if reason_code is not None:
             query_scope = infer_query_scope(
@@ -683,7 +853,10 @@ def _extract_from_matches(
                 continue
 
         named = _extract_named_forms(scope)
-        numbered = _extract_numbered_document_items(scope)
+        numbered = _extract_numbered_document_items(
+            scope,
+            include_report_lists=include_report_lists,
+        )
         descriptive = _extract_descriptive_documents(scope)
         documents = _dedupe_extracted(
             named + numbered + descriptive, scope, max_documents, match.article, match.law_name
@@ -691,16 +864,28 @@ def _extract_from_matches(
 
         form_documents: list[str] = []
         attachment_reference: dict[str, str] = {}
-        has_anchor = bool(re.search(r"다음\s*각\s*호의\s*서류", scope))
+        has_anchor = bool(numbered)
         # 조문 자체에 완전한 번호 목록이 있으면 그 목록이 우선이다. 신고서의
         # 뒷부분까지 다시 읽어 사후보고 서식을 초기 신고서류로 섞지 않는다.
-        if not (has_anchor and numbered):
-            for reference_match in _FORM_REFERENCE_RE.finditer(scope):
-                reference = reference_match.group(1)
-                for form in form_resolver.resolve(reference, law_name=match.law_name):
-                    form_documents.extend(form.attachment_documents)
-                    for attachment in form.attachment_documents:
-                        attachment_reference.setdefault(attachment, reference)
+        # 다만 현재 제출문장에 직접 연결된 신고서의 공식 첨부목록은 함께 본다.
+        if has_anchor and numbered:
+            references = {
+                reference
+                for name in named
+                if (reference := _form_reference_for_name(scope, name))
+            }
+        else:
+            references = {
+                reference_match.group(1)
+                for reference_match in _FORM_REFERENCE_RE.finditer(scope)
+            }
+        for reference in references:
+            # 첨부서류가 이 거래에 해당하는지는 규칙으로 거르지 않고 AI 적용 판단에 맡긴다
+            # (첨부서류는 그 서식으로 내는 신고서의 판단을 따른다, applicability.py).
+            for form in form_resolver.resolve(reference, law_name=match.law_name):
+                form_documents.extend(form.attachment_documents)
+                for attachment in form.attachment_documents:
+                    attachment_reference.setdefault(attachment, reference)
         if form_documents:
             documents = _dedupe_extracted(
                 [item.name for item in documents] + form_documents,
@@ -778,6 +963,9 @@ def extract_required_documents_from_regulations(
 def build_required_documents_result(
     reason_code: ReasonCode,
     regulation_matches: list[RegulationMatch] | None = None,
+    *,
+    strict_transaction_scope: bool = True,
+    include_report_lists: bool = True,
 ) -> RequiredDocumentsResult:
     """필요서류 체크리스트를 만든다.
 
@@ -788,12 +976,28 @@ def build_required_documents_result(
     두었다. UI 구성/체크박스 동작은 변경하지 않는다.
     """
 
-    extraction = _extract_from_matches(regulation_matches, reason_code=reason_code)
+    extraction = _extract_from_matches(
+        regulation_matches,
+        reason_code=reason_code,
+        strict_transaction_scope=strict_transaction_scope,
+        include_report_lists=include_report_lists,
+    )
     if extraction.evidence_level == "REPORT_DUTY":
         # 신고 의무와 함께 지급 자체의 증빙(제4-2조제1항)도 필요하다. 검색된 제4-2조 원문에 있을 때만 붙인다.
         generic = _generic_evidence_document(regulation_matches)
         if generic is not None:
             extraction = replace(extraction, documents=[*extraction.documents, generic])
+    elif not extraction.documents:
+        # 거래별 근거를 찾지 못했더라도 제4-2조와 같은 공통 지급증빙이 실제
+        # 후보에 포함되어 있으면 빈 결과 대신 포괄 근거를 반환한다.
+        generic = _generic_evidence_document(regulation_matches)
+        if generic is not None:
+            extraction = _Extraction(
+                documents=[generic],
+                article=generic.source_article,
+                status="PARTIAL",
+                evidence_level="GENERIC",
+            )
     if extraction.documents:
         article_note = f" ({extraction.article})" if extraction.article else ""
         status_note = (
@@ -845,4 +1049,72 @@ def build_required_documents_result(
             f"외국환거래규정 검색 결과에서 {reason_code.code} ({reason_code.name})의 "
             "필요서류 근거를 추출하지 못했습니다. 예시 데이터는 반환하지 않습니다."
         ),
+    )
+
+
+def merge_required_documents_results(
+    specific: RequiredDocumentsResult,
+    general: RequiredDocumentsResult,
+) -> RequiredDocumentsResult:
+    """거래별 서류와 공통 지급증빙을 우선순위를 보존해 합친다.
+
+    ``specific``은 해당 거래를 직접 규율하는 조문에서 추출한 결과이고,
+    ``general``은 지급등의 절차처럼 여러 거래에 공통으로 적용되는 조문에서
+    추출한 결과다. 거래별 서류가 있으면 먼저 표시하고 공통 증빙을 보충하며,
+    거래별 서류가 없을 때에는 공통 증빙만 반환한다.
+
+    공통 조문만으로는 거래별 체크리스트가 완성됐다고 볼 수 없으므로 상태는
+    ``PARTIAL``로 유지한다. 같은 이름의 서류는 거래별 근거를 우선해 한 번만
+    표시한다.
+    """
+
+    items: list[RequiredDocumentItem] = []
+    seen: set[str] = set()
+    for item in [*specific.items, *general.items]:
+        key = re.sub(r"\s+", "", item.name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
+
+    if specific.items:
+        status = specific.extraction_status
+        source_note = specific.source_note or ""
+        if general.items:
+            source_note = (
+                f"{source_note} 공통 지급·수령 절차에서 요구하는 증빙도 "
+                "별도 보충 항목으로 함께 표시했습니다."
+            ).strip()
+    elif general.items:
+        status = "PARTIAL"
+        source_note = (
+            "거래별로 명시된 구체 서류는 확인되지 않아 공통 지급·수령 절차의 "
+            "증빙 근거를 표시했습니다. 실제 서류명은 거래은행 지침과 원문을 "
+            "함께 확인하세요."
+        )
+    else:
+        status = (
+            specific.extraction_status
+            if specific.extraction_status != "FAILED"
+            else general.extraction_status
+        )
+        source_note = specific.source_note or general.source_note
+
+    excluded: list[RequiredDocumentItem] = []
+    excluded_seen: set[str] = set()
+    for item in [*specific.excluded_items, *general.excluded_items]:
+        key = re.sub(r"\s+", "", item.name)
+        if not key or key in excluded_seen:
+            continue
+        excluded_seen.add(key)
+        excluded.append(item)
+
+    return RequiredDocumentsResult(
+        items=items,
+        is_sample=specific.is_sample and general.is_sample,
+        extraction_status=status,
+        source_note=source_note,
+        excluded_items=excluded,
+        judged_by=specific.judged_by or general.judged_by,
+        judge_notice=specific.judge_notice or general.judge_notice,
     )

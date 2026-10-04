@@ -511,6 +511,78 @@ class RagRetriever:
 
         return f"{self.INDEX_VERSION}:{self._settings.rag_mode}:{self._embedder.backend_name}"
 
+    @property
+    def parent_records(self) -> dict[str, dict]:
+        """구조화 재검증에 사용할 조문 단위 Parent 원문을 반환한다.
+
+        ver04 선별기는 임베딩 Top-K 밖에 있는 직접 조문도 거래 구조로 다시
+        검토한다. 호출자가 Retriever의 private 속성에 의존하지 않도록 읽기용
+        복사본을 공개한다.
+        """
+
+        if self._collection.count() == 0 or not self._parents:
+            self.build_index()
+        return {parent_id: dict(parent) for parent_id, parent in self._parents.items()}
+
+    def semantic_parent_candidates(
+        self,
+        query_text: str,
+        *,
+        top_k: int = 60,
+    ) -> list[dict]:
+        """의미 유사도 후보를 조문(Parent) 단위로 중복 제거해 반환한다.
+
+        이 결과는 사용자에게 바로 노출하는 최종 순위가 아니라 ver04의
+        거래 목적·주체·대상·행위·법적 절차 재검증에 들어가는 1단계 후보다.
+        """
+
+        if self._collection.count() == 0:
+            self.build_index()
+        count = self._collection.count()
+        if count == 0:
+            return []
+
+        embedding = self._embedder.embed([query_text])[0]
+        result = self._collection.query(
+            query_embeddings=[embedding],
+            n_results=min(count, max(top_k * 12, 60)),
+        )
+        candidates: list[dict] = []
+        seen: set[str] = set()
+        for distance, metadata, document in zip(
+            result.get("distances", [[]])[0],
+            result.get("metadatas", [[]])[0],
+            result.get("documents", [[]])[0],
+        ):
+            source_role = metadata.get("source_role") or "regulation_article"
+            if source_role not in {"regulation_article", "sample"}:
+                continue
+            parent_id = str(metadata.get("parent_id") or "")
+            parent_key = parent_id or f"{metadata.get('law_name')}:{metadata.get('article')}"
+            if parent_key in seen:
+                continue
+            seen.add(parent_key)
+            parent = self._parents.get(parent_id, {})
+            candidates.append(
+                {
+                    "law_name": metadata.get("law_name") or parent.get("law_name") or "",
+                    "article": metadata.get("article") or parent.get("article") or "",
+                    "content": parent.get("content") or document or "",
+                    "file_name": metadata.get("file_name") or parent.get("file_name") or "",
+                    "source_role": source_role,
+                    "source_url": metadata.get("source_url") or parent.get("source_url") or "",
+                    "parent_id": parent_id,
+                    "chapter": metadata.get("chapter") or parent.get("chapter") or "",
+                    "section": metadata.get("section") or parent.get("section") or "",
+                    "semantic_similarity": round(
+                        max(0.0, min(1.0, 1.0 - float(distance))), 4
+                    ),
+                }
+            )
+            if len(candidates) >= top_k:
+                break
+        return candidates
+
     def _load_parent_store(self) -> dict[str, dict]:
         if not self._parent_store_path.is_file():
             return {}
