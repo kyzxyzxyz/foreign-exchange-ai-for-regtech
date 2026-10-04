@@ -18,7 +18,7 @@ from services.payment_procedure import (
 def test_capital_transaction_blocked_when_other_bank_designated():
     result = evaluate_payment_procedure(
         designated_bank_status="OTHER",
-        is_capital_transaction=True,
+        designation_required=True,
         is_documented=True,
         amount_usd=Decimal("1000"),
         accumulated_usd=Decimal("0"),
@@ -30,7 +30,7 @@ def test_capital_transaction_blocked_when_other_bank_designated():
 def test_capital_transaction_blocked_when_no_bank_designated():
     result = evaluate_payment_procedure(
         designated_bank_status="NONE",
-        is_capital_transaction=True,
+        designation_required=True,
         is_documented=False,
         amount_usd=Decimal("1000"),
         accumulated_usd=Decimal("0"),
@@ -42,7 +42,7 @@ def test_capital_transaction_blocked_when_no_bank_designated():
 def test_capital_transaction_allowed_when_self_designated():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=True,
+        designation_required=True,
         is_documented=True,
         amount_usd=Decimal("50000"),
         accumulated_usd=Decimal("0"),
@@ -53,7 +53,7 @@ def test_capital_transaction_allowed_when_self_designated():
 def test_documented_never_counts_toward_cumulative_regardless_of_amount():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=True,
         amount_usd=Decimal("999999"),
         accumulated_usd=Decimal("50000"),
@@ -66,7 +66,7 @@ def test_documented_never_counts_toward_cumulative_regardless_of_amount():
 def test_self_undocumented_within_cumulative_limit_ok():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("30000"),
         accumulated_usd=Decimal("50000"),
@@ -79,7 +79,7 @@ def test_self_undocumented_within_cumulative_limit_ok():
 def test_self_undocumented_exactly_at_limit_ok():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("30000"),
         accumulated_usd=Decimal("70000"),
@@ -93,7 +93,7 @@ def test_resident_undocumented_ignores_designated_bank():
     for status in ("OTHER", "NONE"):
         result = evaluate_payment_procedure(
             designated_bank_status=status,
-            is_capital_transaction=False,
+            designation_required=False,
             is_documented=False,
             amount_usd=Decimal("30000"),
             accumulated_usd=Decimal("50000"),
@@ -107,7 +107,7 @@ def test_resident_small_amount_over_cumulative_limit_ok_with_split_notice():
     """제4-3조제1항제2호가목 - 누계 10만불을 넘어도 건당 5천불 이내면 무증빙 가능."""
     result = evaluate_payment_procedure(
         designated_bank_status="NONE",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("5000"),
         accumulated_usd=Decimal("98000"),
@@ -124,7 +124,7 @@ def test_resident_small_amount_within_limit_has_no_notice():
     """한도 안의 송금에는 반복 송금 제재 안내를 붙이지 않는다."""
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("3000"),
         accumulated_usd=Decimal("0"),
@@ -139,7 +139,7 @@ def test_non_resident_small_amount_without_designation_ok_with_notice():
     for residence in ("NON_RESIDENT", "FOREIGN_RESIDENT"):
         result = evaluate_payment_procedure(
             designated_bank_status="NONE",
-            is_capital_transaction=False,
+            designation_required=False,
             is_documented=False,
             amount_usd=Decimal("5000"),
             accumulated_usd=Decimal("0"),
@@ -153,7 +153,7 @@ def test_non_resident_small_amount_without_designation_ok_with_notice():
 def test_non_resident_undocumented_within_50000_via_self_ok():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("20000"),
         accumulated_usd=Decimal("30000"),
@@ -170,7 +170,7 @@ def test_non_resident_over_50000_small_amount_ok_with_notice():
     """지정은행에서 5만불을 넘어도 건당 5천불 이하는 1~2회까지 가능."""
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("3000"),
         accumulated_usd=Decimal("49000"),
@@ -183,7 +183,7 @@ def test_non_resident_over_50000_small_amount_ok_with_notice():
 def test_non_resident_documented_cites_acquisition_documents():
     result = evaluate_payment_procedure(
         designated_bank_status="NONE",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=True,
         amount_usd=Decimal("80000"),
         accumulated_usd=Decimal("0"),
@@ -198,7 +198,7 @@ def test_non_resident_documented_cites_acquisition_documents():
 def test_resident_documented_has_no_additional_documents():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=True,
         amount_usd=Decimal("80000"),
         accumulated_usd=Decimal("0"),
@@ -210,7 +210,7 @@ def test_resident_over_limit_and_over_5000_is_forced_to_documented():
     """사용자가 직접 든 예시: 누계 7만불 + 3.5만불 = 10.5만불 > 10만불, 건당 5천불 초과 → 증빙 처리."""
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("35000"),
         accumulated_usd=Decimal("70000"),
@@ -227,7 +227,7 @@ def test_resident_over_limit_and_over_5000_is_forced_to_documented():
 def test_resident_over_limit_5001_is_forced_to_documented():
     result = evaluate_payment_procedure(
         designated_bank_status="NONE",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("5001"),
         accumulated_usd=Decimal("98000"),
@@ -239,7 +239,7 @@ def test_resident_over_limit_5001_is_forced_to_documented():
 def test_non_resident_without_designation_over_5000_is_forced_to_acquisition_documents():
     result = evaluate_payment_procedure(
         designated_bank_status="OTHER",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("5001"),
         accumulated_usd=Decimal("0"),
@@ -255,7 +255,7 @@ def test_non_resident_without_designation_over_5000_is_forced_to_acquisition_doc
 def test_non_resident_over_50000_and_over_5000_is_forced_to_documented():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=Decimal("20000"),
         accumulated_usd=Decimal("40000"),
@@ -268,7 +268,7 @@ def test_non_resident_over_50000_and_over_5000_is_forced_to_documented():
 def test_documented_selection_is_never_marked_forced():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=True,
         amount_usd=Decimal("35000"),
         accumulated_usd=Decimal("70000"),
@@ -280,7 +280,7 @@ def test_capital_block_is_not_forced():
     """사후관리 대상 거래의 지정은행 요건은 증빙으로 바꿔도 해결되지 않으므로 불가 판정 그대로."""
     result = evaluate_payment_procedure(
         designated_bank_status="OTHER",
-        is_capital_transaction=True,
+        designation_required=True,
         is_documented=False,
         amount_usd=Decimal("35000"),
         accumulated_usd=Decimal("70000"),
@@ -292,7 +292,7 @@ def test_capital_block_is_not_forced():
 def test_amount_unknown_cannot_be_evaluated():
     result = evaluate_payment_procedure(
         designated_bank_status="SELF",
-        is_capital_transaction=False,
+        designation_required=False,
         is_documented=False,
         amount_usd=None,
         accumulated_usd=Decimal("0"),
@@ -311,7 +311,7 @@ def test_forced_reason_wording_reads_naturally():
     ]
     for case in cases:
         reason = evaluate_payment_procedure(
-            is_capital_transaction=False, is_documented=False, amount_usd=Decimal("30000"), **case
+            designation_required=False, is_documented=False, amount_usd=Decimal("30000"), **case
         ).forced_documented_reason
         assert reason is not None
         assert "지만" not in reason

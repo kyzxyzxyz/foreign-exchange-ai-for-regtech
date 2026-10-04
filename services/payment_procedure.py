@@ -25,10 +25,11 @@
       사후관리 대상 거래와 제4-4조제2항 지급은 거래외국환은행을 지정해야 한다.
       ⑤: 지정된 은행을 변경하려면 현재 지정 은행을 경유해야 한다("변경 절차").
 
-이 프로젝트의 사유코드 마스터(data/reason_codes.csv)는 제10-11조가 열거하는
-"사후관리 필요" 항목을 개별 사유코드 단위로 태깅하지 않으므로, `category ==
-"자본거래"`로 근사한다(정확한 해당 여부는 은행원의 최종 확인이 필요하다는 점을
-화면에 함께 안내한다).
+거래외국환은행 지정 대상인지는 사유코드 구분("자본거래")으로 짐작하지 않는다. 제10-11조제1항은
+해외유학·해외체재 경비(제4호, 제4-5조) 같은 경상거래도 열거하기 때문이다. AI가 제10-11조제1항의
+어느 호에 해당하는지 원문 인용과 함께 고르고(services/reason_code/designation.py), 그 결과를
+``designation_required``·``designation_basis``로 받는다. 판단하지 못했으면 지정 대상이 아닌 것으로
+보고 ``designation_notice``로 원문 대조를 안내한다.
 
 무증빙을 골랐는데 한도(거주자 10만불, 그 외 5만불)를 넘고 건당 5천불도 넘으면 무증빙으로
 처리할 수 없으므로, 불가 판정 대신 증빙 기준으로 다시 판정해 돌려준다
@@ -118,7 +119,9 @@ class PaymentProcedureResult:
     이번 송금액). 증빙이거나 처리할 수 없으면 None."""
 
 
-def evaluate_payment_procedure(*, prior_small_exception_count: int = 0, **kwargs) -> PaymentProcedureResult:
+def evaluate_payment_procedure(
+    *, prior_small_exception_count: int = 0, designation_notice: str | None = None, **kwargs
+) -> PaymentProcedureResult:
     """지급 절차를 판정한다(인자는 ``_evaluate`` 참고).
 
     무증빙을 골랐는데 한도를 넘고 건당 5천불도 넘으면 무증빙으로 처리할 수 없으므로,
@@ -141,6 +144,9 @@ def evaluate_payment_procedure(*, prior_small_exception_count: int = 0, **kwargs
         result = replace(result, cumulative_added_usd=kwargs.get("amount_usd"))
     if result.small_amount_exception and prior_small_exception_count > 0:
         result = replace(result, notice=f"{result.notice} {_prior_exception_notice(prior_small_exception_count)}")
+    if designation_notice:
+        # 거래외국환은행 지정 대상인지 판단하지 못했으면 원문 대조를 안내한다.
+        result = replace(result, notice=f"{result.notice} {designation_notice}" if result.notice else designation_notice)
     return result
 
 
@@ -158,7 +164,8 @@ def _prior_exception_notice(count: int) -> str:
 def _evaluate(
     *,
     designated_bank_status: str,
-    is_capital_transaction: bool,
+    designation_required: bool,
+    designation_basis: str | None = None,
     is_documented: bool,
     amount_usd: Decimal | None,
     accumulated_usd: Decimal,
@@ -168,8 +175,8 @@ def _evaluate(
 
     Args:
         designated_bank_status: "SELF"(당행) / "OTHER"(타행) / "NONE"(미지정).
-        is_capital_transaction: 사유코드가 자본거래(제10-11조 사후관리 대상
-            추정)인지 - ``ReasonCode.category == "자본거래"``.
+        designation_required: 거래외국환은행을 지정해야 하는 거래(제10-11조제1항 열거)인지.
+        designation_basis: 그 근거(예: "외국환거래규정 제10-11조제1항제4호: …"). 판정 문구에 넣는다.
         is_documented: 은행원이 이 거래에 대해 증빙서류(비거주자·외국인거주자는
             취득경위 입증서류)를 제출/확인받기로 했는지(참) 아니면 무증빙으로
             처리하려는지(거짓).
@@ -186,7 +193,7 @@ def _evaluate(
 
     # 1. 사후관리가 필요한 거래인데 당행이 지정거래은행이 아니면, 증빙 여부와
     #    무관하게 당행에서 사후관리 자체를 할 수 없다(제10-9조제1항).
-    if is_capital_transaction and designated_bank_status != "SELF":
+    if designation_required and designated_bank_status != "SELF":
         if designated_bank_status == "OTHER":
             action = "지정거래외국환은행 변경 절차(제10-11조제5항 - 현재 지정 은행을 경유해 당행의 확인을 받아야 함)"
         else:
@@ -197,7 +204,8 @@ def _evaluate(
             counts_toward_cumulative=False,
             projected_cumulative_usd=None,
             message=(
-                f"사후관리가 필요한 거래(자본거래)로 추정되는데 지정거래은행이 {bank_label}입니다. "
+                f"거래외국환은행을 지정해야 하는 거래({designation_basis or '제10-11조제1항'})인데 "
+                f"지정거래은행이 {bank_label}입니다. "
                 f"당행은 사후관리를 할 수 없으므로 이 거래를 처리하려면 {action}가 먼저 필요합니다."
             ),
             citation="외국환거래규정 제10-9조제1항, 제10-11조제1항·제5항",
