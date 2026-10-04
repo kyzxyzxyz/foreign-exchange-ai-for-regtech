@@ -453,6 +453,7 @@ pytest
 | `test_cloudflare_embed_client.py` | Cloudflare 임베딩 배치·오류 처리 |
 | `test_llm.py` | Mock LLM 거래 문맥 구조화 |
 | `test_reason_code.py` | 사유코드 Vector Search, 일치 키워드(띄어쓰기 무시), 필요서류 추출(규칙으로 서류를 빼지 않음, PDF 꼬리말 제거) |
+| `test_chroma_client.py` | ChromaDB 클라이언트를 동시에 처음 만들어도 실패하지 않음(배포 직후 동시 요청 500 방지) |
 | `test_applicability.py` | 필요서류 적용 판단(해당·조건부·해당 없음, 근거 구절 확인, 제4-2조 일반 증빙 유지, 판단 실패 시 안내, 근거 미확인 AI 판단 남김, 서식 첨부서류 이름에 적힌 조건은 AI가 옮긴 문구로 확인, 제7-4조 신고서 서식은 AI가 목록에서 선택) |
 | `test_country_check.py` | 전체 국가 목록, 수취 국가 필수, 국가 단위 제재·수취은행 국가 불일치 경고 |
 | `test_structured_selector.py` | ver04 거래 구조 분해, 항목별 적합도·충돌, 제출 방향, 의미 유사도 반영 |
@@ -473,7 +474,7 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 275건 중 274건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
+현재 276건 중 275건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
 환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
 
 ---
