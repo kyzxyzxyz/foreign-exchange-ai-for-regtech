@@ -24,7 +24,8 @@ def test_serves_deployed_frontend_files():
     client = _client()
     index = client.get("/")
     assert index.status_code == 200
-    assert index.text == (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    # read_text는 CRLF를 LF로 바꿔 읽으므로, 줄바꿈과 관계없이 실제 파일 바이트 그대로 비교한다.
+    assert index.content == (FRONTEND_DIR / "index.html").read_bytes()
     script = client.get("/js/app.js")
     assert script.status_code == 200
     assert script.headers["content-type"].startswith("application/javascript")  # 모듈 스크립트가 막히지 않게
