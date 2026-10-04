@@ -192,3 +192,14 @@ def test_procedure_api_accepts_designation(extra, blocked):
     response = TestClient(render_api.app).post("/api/payment-procedure", json=body)
     assert response.status_code == 200, response.text
     assert response.json()["can_proceed_as_selected"] is (not blocked)
+
+
+def test_customer_type_and_residence_are_sent_to_ai(judge):
+    """②에서 확정한 고객 유형·거주자 구분을 함께 보낸다(“거주자인지 몰라 뺐다”는 오판을 줄임)."""
+
+    llm = judge({"item": None, "reason": "해당 없음"})
+
+    designation.judge_designation(_STUDY, regulation_matches=[_ARTICLE_4_5], article_lookup=_lookup,
+                                  locations=_LOCATIONS, customer={"customer_type": "CORPORATE", "residence_status": "RESIDENT"})
+
+    assert '"고객 유형": "법인"' in llm.last_user and '"거주자 구분": "거주자"' in llm.last_user
