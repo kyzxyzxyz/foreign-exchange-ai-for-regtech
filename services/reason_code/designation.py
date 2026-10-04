@@ -43,7 +43,7 @@ ARTICLE = "제10-11조"
 _SYSTEM_PROMPT = """\
 당신은 은행 외환 창구 업무를 돕는 보조 도구입니다.
 외국환거래규정 제10-11조제1항은 거래외국환은행을 지정해야 하는 거래당사자를 호별로 정합니다.
-이 거래의 근거 조문과 관련된 후보 호, 거래 정보, 근거 조문 원문을 받습니다. 이 거래의 고객이 후보 호의
+이 거래의 근거 조문과 관련된 후보 호, 거래 정보, 후보 호가 가리키는 조문·항 원문을 받습니다. 이 거래의 고객이 후보 호의
 대상에 해당하는지 법령 원문만 근거로 판단하세요. 법률적 최종 판단은 은행원이 합니다.
 
 규칙:
@@ -179,6 +179,71 @@ def candidate_items(
     return candidates
 
 
+_CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+# "제4-5조 제2항 및 제6항", "제9-39조제2항", "제9-5조제1항 및 제2항", "제7-14조 및 제7-15조"
+_PARAGRAPH_REF_RE = re.compile(r"(제\d+-\d+조(?:의\d+)?)((?:\s*(?:및|,)?\s*제\d+항)*)")
+_MAX_PARAGRAPH_CHARS = 2500
+
+
+def _paragraphs(article_text: str) -> dict[int, str]:
+    """조문 전문을 항(①, ②, …)별로 나눈다. 항 표시가 없으면 비운다."""
+
+    text = _AMENDMENT_RE.sub(" ", _PAGE_FOOTER_RE.sub(" ", article_text or ""))
+    positions: list[tuple[int, int]] = []
+    start = 0
+    for number, mark in enumerate(_CIRCLED, start=1):
+        found = text.find(mark, start)
+        if found < 0:
+            continue  # 삭제되어 빠진 항이 있어도 다음 항을 찾는다
+        positions.append((number, found))
+        start = found + 1
+    return {
+        number: re.sub(r"\s+", " ", text[pos:(positions[i + 1][1] if i + 1 < len(positions) else len(text))]).strip()
+        for i, (number, pos) in enumerate(positions)
+    }
+
+
+def _referenced_text(
+    candidate_text: dict[int, str], matches: list[RegulationMatch], article_lookup: ArticleLookup | None,
+    locations: dict[str, tuple[int | None, int | None]],
+) -> str:
+    """후보 호가 가리키는 조문·항의 원문만 잘라 보낸다.
+
+    조문 전체를 앞에서부터 잘라 보내면 긴 조문(제9-39조)은 정작 지정 근거인 항이 빠지거나 제1항의 예외 목록과
+    헷갈렸다. 항이 적혀 있으면 그 항만, 항 없이 조문만 적혀 있으면 조문 앞부분을, 장·절만 적혀 있으면 그 장·절에
+    속하는 근거 조문의 앞부분을 보낸다.
+    """
+
+    if article_lookup is None:
+        return ""
+    matched = list(dict.fromkeys(m.article for m in matches if m.article))
+    pieces: list[str] = []
+    seen: set[str] = set()
+
+    def add(label: str, text: str) -> None:
+        if label not in seen and text:
+            seen.add(label)
+            pieces.append(f"[{LAW_NAME} {label}]\n{text[:_MAX_PARAGRAPH_CHARS]}")
+
+    for item_text in candidate_text.values():
+        for article, paragraph_refs in _PARAGRAPH_REF_RE.findall(item_text):
+            if article not in matched:
+                continue
+            full = article_lookup(LAW_NAME, article) or ""
+            numbers = [int(n) for n in re.findall(r"제(\d+)항", paragraph_refs)]
+            paragraphs = _paragraphs(full)
+            if numbers and paragraphs:
+                for number in numbers:
+                    add(f"{article} 제{number}항", paragraphs.get(number, ""))
+            else:
+                add(article, re.sub(r"\s+", " ", _AMENDMENT_RE.sub(" ", full)).strip())
+        for chapter, section in _SECTION_REF_RE.findall(item_text):
+            for article in matched:
+                if _location(article, locations) == (int(chapter), int(section)):
+                    add(article, re.sub(r"\s+", " ", _AMENDMENT_RE.sub(" ", article_lookup(LAW_NAME, article) or "")).strip())
+    return "\n\n".join(pieces)
+
+
 def _context(matches: list[RegulationMatch], article_lookup: ArticleLookup | None) -> str:
     parts: list[str] = []
     total = 0
@@ -247,7 +312,12 @@ def judge_designation(
         return DesignationResult(required=None, notice=_candidate_notice(candidates))
 
     analysis = analysis or {}
-    context = _context(matches, article_lookup)
+    # AI에는 후보 호가 가리키는 항의 원문을 보내고, 인용 확인은 근거 조문 전체로도 한다.
+    referenced = _referenced_text(
+        candidate_text, matches, article_lookup, article_locations() if locations is None else locations
+    )
+    context = referenced or _context(matches, article_lookup)
+    quote_context = referenced + "\n\n" + _context(matches, article_lookup)
     transaction = {
         "사유코드": f"{reason_code.code} {reason_code.name}",
         "사유코드 구분": reason_code.category,
@@ -262,7 +332,7 @@ def judge_designation(
         "거래 정보:\n" + json.dumps({k: v for k, v in transaction.items() if v}, ensure_ascii=False)
         + f"\n\n{LAW_NAME} {ARTICLE}제1항 후보 호:\n"
         + json.dumps([{"item": n, "text": t} for n, t in candidate_text.items()], ensure_ascii=False)
-        + "\n\n이 거래의 근거로 검색된 조문 원문:\n" + (context or "(없음)")
+        + "\n\n후보 호가 가리키는 조문·항 원문:\n" + (context or "(없음)")
     )
     key = hashlib.sha256((user_prompt + "|" + "|".join(t.label for t in selected)).encode("utf-8")).hexdigest()
     with _cache_lock:
@@ -273,7 +343,7 @@ def judge_designation(
         try:
             (number, reason), attempt = fallback.run(
                 mode, tiers,
-                lambda svc: _parse(svc.chat_json(_SYSTEM_PROMPT, user_prompt), candidate_text, context),
+                lambda svc: _parse(svc.chat_json(_SYSTEM_PROMPT, user_prompt), candidate_text, quote_context),
                 what="거래외국환은행 지정 대상 판단",
             )
         except fallback.AllTiersFailed as exc:
