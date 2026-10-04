@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 import render_api
 from database.models import TransactionRequest
 from services.reason_code.document_record import (
+    MAX_REASON_LENGTH,
+    ai_suggestion_reason,
     cascaded_reason,
     documents_record,
     documents_summary,
@@ -88,3 +90,14 @@ def test_api_saves_not_applicable_and_logs_show_count(isolated_db):  # noqa: F81
     assert client.post(f"/api/transactions/{transaction_id}/complete").status_code == 200
     log = next(item for item in client.get("/api/logs").json() if item["id"] == transaction_id)
     assert log["documents_summary"] == "1/2 · 해당 없음 1"
+
+
+def test_ai_suggestion_reason_keeps_the_ai_reason_within_the_limit():
+    """AI 제안을 확인해 해당 없음으로 처리하면 사유에 제안의 이유를 남기되, 저장 한도(200자)를 넘기지 않는다."""
+
+    assert ai_suggestion_reason("해외유학생만 해당") == "AI 제안 확인: 해외유학생만 해당"
+    assert ai_suggestion_reason(None) == ai_suggestion_reason("  ") == "AI 제안 확인"
+    long = ai_suggestion_reason("가" * 500)
+    assert len(long) == MAX_REASON_LENGTH and long.startswith("AI 제안 확인: ")
+    # 이 사유는 그대로 저장할 수 있다.
+    assert documents_record({}, {"재학증명서": long}) == {"재학증명서": {"not_applicable": long}}

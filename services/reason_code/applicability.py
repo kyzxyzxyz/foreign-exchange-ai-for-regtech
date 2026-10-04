@@ -11,14 +11,18 @@
 이 단계에서 LLM은 **후보 안에서만** 해당 / 조건부 / 해당 없음을 고르고, 근거를 원문 표현으로
 적는다. 새 서류를 더하지 않는다. 사유코드마다 정답 서류를 코드에 적어 두지 않는다.
 
+LLM의 조건부·해당 없음 판단은 체크리스트를 바꾸지 않고 서류 옆 **제안**(``ai_suggestion``)으로만 붙인다.
+같은 질문에도 실행마다 판단이 달라져 필수 서류가 빠졌다 들어왔다 했기 때문이다(41.127). 체크리스트는
+법령 원문에서 뽑은 후보 그대로이고, 은행원이 제안과 근거 구절을 보고 "해당 없음"으로 확정한다.
+
 - 처리 순서는 거래 문맥 분석과 같다(1순위 Ollama Cloud → 2순위 로컬 Ollama). Mock 규칙으로는
   판단하지 않고, 판단하지 못하면 후보를 모두 그대로 보여 주며 안내를 붙인다.
 - 제4-2조제1항의 "지급등의 사유와 금액을 입증하는 서류"는 증빙 거래 전체에 적용되는 일반 원칙이라
-  해당 없음으로 빼지 않는다. 판단 뒤 필수 서류가 하나도 남지 않으면 검색된 제4-2조에서 이 서류를 붙인다.
+  해당 없음을 제안하지 않는다. 필수 서류가 하나도 없으면 검색된 제4-2조에서 이 서류를 붙인다.
 - 개인정보가 섞일 수 있는 송금 목적 원문·수취인명은 보내지 않고, 사유코드와 거래 분석 결과만 보낸다.
 - 서식 첨부서류는 따로 판단하지 않고 그 신고서를 따르지만, 이름 자체에 조건이 적힌 첨부서류("○○인 경우
   △△계약서")는 LLM이 그 조건 부분을 이름에서 그대로 옮겨 적게 한다. 옮긴 문구가 실제로 서류 이름에 있을 때만
-  조건부로 바꾼다(문구 목록을 코드에 두지 않는다). 첨부서류가 아닌 후보는 원문 구절로 조건부를 판단한다.
+  조건부로 제안한다(문구 목록을 코드에 두지 않는다). 첨부서류가 아닌 후보는 원문 구절로 조건부를 판단한다.
 - 조문이 거래 유형별 신고서 서식을 목록으로 정한 경우(제7-4조), 이 거래의 유형도 LLM이 목록 안에서 고른다
   (``choose_listed_form``). 사유코드 이름의 단어로 고르지 않는다.
 """
@@ -77,7 +81,6 @@ _SYSTEM_PROMPT = """\
  "attachments": [{"id": "a0", "name_condition": ""}]}
 """
 
-_UNVERIFIED_LOOSENING = "AI 판단 근거 구절을 법령 원문에서 확인하지 못해 원래대로 둡니다. 원문과 대조하세요."
 _REQUESTED_NOTE = "서류 이름에 적힌 대로 요구할 때만 냅니다."
 
 _MAX_ARTICLE_CHARS = 4000
@@ -93,7 +96,8 @@ _NOT_JUDGED_NOTICE = (
 )
 
 _CACHE_SIZE = 256
-_Decisions = dict[int, tuple[str, str | None]]
+# id → (판단, 이유, 근거 구절을 원문에서 확인했는지)
+_Decisions = dict[int, tuple[str, str | None, bool]]
 _cache: OrderedDict[str, tuple[_Decisions, dict[str, str], str]] = OrderedDict()
 _cache_lock = threading.Lock()
 
@@ -265,7 +269,7 @@ def _parse(
     rows = payload.get("documents")
     if not isinstance(rows, list):
         raise ValueError("documents 목록이 없습니다.")
-    decisions: dict[int, tuple[str, str | None]] = {}
+    decisions: _Decisions = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -278,12 +282,8 @@ def _parse(
             note, verified = _verified_note(row, articles)
             if verified and value != "required" and _quotes_only_the_name(str(row.get("quote") or ""), names[index]):
                 verified = False
-            if value != "required" and not verified:
-                # 필수 서류를 조건부로 낮추거나 빼는 판단은 원문 근거 구절을 확인했을 때만 따른다.
-                # 따르지 않은 판단과 이유는 은행원이 "해당 없음" 처리를 판단할 때 참고하도록 남긴다.
-                decisions[index] = (f"unverified:{value}", note)
-                continue
-            decisions[index] = (value, note)
+            # 근거 구절을 확인하지 못한 제안은 화면에 "근거 미확인"으로 구분해 보여 준다.
+            decisions[index] = (value, note, verified)
     if not decisions:
         raise ValueError("판단 결과가 비어 있습니다.")
     for row in payload.get("attachments") or []:
@@ -375,74 +375,37 @@ def judge_required_documents(
     else:
         decisions, conditions, judged_by = cached
 
-    by_name: dict[str, tuple[str, str | None]] = {}
-    for index, item in enumerate(judged_items):
-        if index in decisions:
-            value, note = decisions[index]
-            # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 빼거나 조건부로 낮추지 않는다.
-            # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
-            if _is_generic(item.name) and value != "required":
-                value, note = "required", None
-            by_name[item.name] = (value, note)
-
+    # AI 판단은 체크리스트(서류 목록·필수·조건부)를 바꾸지 않고 서류 옆 제안으로만 붙인다(41.127).
+    # 같은 질문에도 실행마다 판단이 달라져 필수 서류가 빠졌다 들어왔다 했기 때문이다. 은행원이 제안과 근거를
+    # 보고 "해당 없음"으로 확정한다(신고서를 해당 없음으로 하면 그 서식의 첨부서류도 함께 처리된다).
+    by_name = {item.name: decisions[index] for index, item in enumerate(judged_items) if index in decisions}
     kept: list[RequiredDocumentItem] = []
-    excluded: list[RequiredDocumentItem] = []
     for item in items:
         if item.attachment_of:
-            parent = by_name.get(item.attachment_of)
+            # 이름에 조건이 적힌 첨부서류("○○인 경우 △△계약서")는 AI가 이름에서 옮긴 조건을 제안으로 붙인다.
+            update: dict[str, Any] = {
+                "applicability_note": f"{item.attachment_of}의 서식({item.form_reference or '별지 서식'}) 첨부서류입니다.",
+            }
             condition = conditions.get(item.name)
-            if parent is None or parent[0].startswith("unverified"):
-                if condition:
-                    item = item.model_copy(update={
-                        "applicability": "conditional", "is_conditional": True,
-                        "applicability_note": _named_condition_note(condition),
-                    })
-                kept.append(item)
-                continue
-            value = parent[0]
-            note = (
-                f"{item.attachment_of}이(가) 이 거래에 해당하지 않아 그 서식의 첨부서류도 함께 뺐습니다."
-                if value == "not_applicable"
-                else f"{item.attachment_of}의 서식({item.form_reference or '별지 서식'}) 첨부서류입니다."
-                + (f" 조건: {parent[1]}" if value == "conditional" and parent[1] else "")
-            )
-            # 신고서가 필요해도, 이름에 조건이 적힌 첨부서류("○○인 경우 …")와 '(요구 시)' 서류는
-            # 그 경우에만 내는 조건부 서류로 둔다. 이름의 조건은 AI가 이름에서 옮긴 문구로 확인한다.
-            if value == "required" and condition:
-                value = "conditional"
-                note = _named_condition_note(condition) + " " + note
-            elif value == "required" and item.is_conditional:
-                value = "conditional"
-                note = "서류 이름에 적힌 경우에만 냅니다. " + note
-        elif item.name not in by_name:
+            if condition and not item.is_conditional:
+                update |= {"ai_suggestion": "conditional", "ai_reason": _named_condition_note(condition), "ai_verified": True}
+            kept.append(item.model_copy(update=update))
+            continue
+        decision = by_name.get(item.name)
+        if decision is None:
             # AI가 판단하지 않고 빠뜨린 후보는 그대로 둔다(판단 결과 없음).
             kept.append(item)
             continue
+        value, note, verified = decision
+        # 제4-2조제1항의 일반 증빙서류는 증빙 거래 전체에 적용되므로 해당 없음·조건부를 제안하지 않는다.
+        # 무증빙 처리(제4-3조) 여부는 지급절차 판정이 정한다.
+        if value == "required" or _is_generic(item.name):
+            kept.append(item.model_copy(update={"applicability": "required", "applicability_note": note}))
+        elif value == "conditional" and item.is_conditional:
+            # 이미 조건부('(요구 시)')인 서류를 AI도 조건부라 하면 바뀌는 것이 없으므로 제안을 겹치지 않는다.
+            kept.append(item.model_copy(update={"applicability": "conditional", "applicability_note": _REQUESTED_NOTE}))
         else:
-            value, note = by_name[item.name]
-            if value == "unverified:conditional" and item.is_conditional:
-                # 이미 조건부('(요구 시)')인 서류를 AI도 조건부라 하면 바뀌는 것이 없으므로 근거 구절 확인 없이
-                # 조건부로 두고, 같은 말을 "근거 미확인" 안내로 한 번 더 보여 주지 않는다.
-                value, note = "conditional", _REQUESTED_NOTE
-            elif value.startswith("unverified"):
-                kept.append(
-                    item.model_copy(
-                        update={
-                            "applicability_note": _UNVERIFIED_LOOSENING,
-                            "ai_suggestion": value.split(":", 1)[1],
-                            "ai_reason": note,
-                        }
-                    )
-                )
-                continue
-        updated = item.model_copy(
-            update={
-                "applicability": value,
-                "applicability_note": note,
-                "is_conditional": item.is_conditional or value == "conditional",
-            }
-        )
-        (excluded if value == "not_applicable" else kept).append(updated)
+            kept.append(item.model_copy(update={"ai_suggestion": value, "ai_reason": note, "ai_verified": verified}))
 
     if not any(not item.is_conditional for item in kept):
         generic = _generic_item(matches)
@@ -452,7 +415,7 @@ def judge_required_documents(
     # 필수 서류를 앞에, 조건부 서류를 뒤에 둔다(안정 정렬).
     kept.sort(key=lambda item: item.is_conditional)
     return result.model_copy(
-        update={"items": kept, "excluded_items": excluded, "judged_by": judged_by, "judge_notice": notice}
+        update={"items": kept, "judged_by": judged_by, "judge_notice": notice}
     )
 
 
