@@ -83,6 +83,22 @@ def _can_mark_not_applicable(
     )
 
 
+def _not_applicable_lock_reason(
+    item: RequiredDocumentItem, reason_docs_required: bool, procedure_documents: list[str]
+) -> str | None:
+    """'해당 없음'으로 처리할 수 없는 서류에 그 이유를 적는다(배포 화면과 같은 문구)."""
+
+    if item.name in procedure_documents:
+        return "지급절차 판정 기준 서류 · 개별로 뺄 수 없음"
+    if not reason_docs_required:
+        return None
+    if is_generic_evidence(item.name):
+        return "제4-2조 공통 증빙 · 필요 없으면 위 지급절차 판정에서 '무증빙' 선택"
+    if item.is_conditional:
+        return "조건부 · 체크하지 않아도 진행"
+    return None
+
+
 def _not_applicable_reason(prefix: str, name: str) -> str | None:
     """세션에 남은 해당 없음 토글·사유 위젯 값으로 확정된 사유를 돌려준다(없으면 None)."""
 
@@ -550,6 +566,12 @@ def render() -> None:
                             disabled=na_on,
                         )
                     reason = None
+                    lock_reason = (
+                        None if eligible
+                        else _not_applicable_lock_reason(item, reason_docs_required, procedure_documents)
+                    )
+                    if lock_reason:
+                        st.caption(f"🔒 {lock_reason}")
                     if na_on:
                         reason = _not_applicable_form(doc_key_prefix, item.name)
                     elif item.ai_suggestion:
