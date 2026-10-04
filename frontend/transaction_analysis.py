@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import streamlit as st
 
+from database.connection import get_session
 from schemas.customer import CustomerProfile
+from schemas.reason_code import ReasonCodeCandidate
 from schemas.transaction import TransactionRequest
 from schemas.analysis import TransactionAnalysisInput
 from services.llm import get_llm_service
 from services.llm.base import LLMServiceError
-from services.reason_code.mapper import ReasonCodeMapper
+from services.reason_code.mapper import ReasonCodeMapper, _load_active_reason_codes, _to_schema
 from frontend import theme
 from utils.countries import country_label
 from utils.logging import get_logger
@@ -55,6 +57,7 @@ def _run_analysis() -> None:
     st.session_state.reason_code_viewing = None
     st.session_state.confirmed_reason_code = None
     st.session_state.regulation_views = {}
+    st.session_state.reason_code_manual_codes = []
 
     query_text = " ".join(
         filter(
@@ -70,6 +73,50 @@ def _run_analysis() -> None:
         logger.exception("사유코드 Vector Search 중 예기치 못한 오류")
         st.error("사유코드 검색 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
         return
+
+
+def candidate_rank(candidate: ReasonCodeCandidate, index: int) -> str:
+    """후보 표시용 순위. 직접 찾아 고른 사유코드는 "직접 선택"으로 표시한다(④ 후보 바꿔 보기와 같은 표시)."""
+
+    if candidate.reason_code.code in (st.session_state.get("reason_code_manual_codes") or []):
+        return "직접 선택"
+    return f"검색 {index + 1}순위"
+
+
+def _render_direct_search(candidates: list[ReasonCodeCandidate]) -> None:
+    """③ 검색 후보(상위 5개)에 맞는 사유코드가 없으면 사유코드 마스터에서 직접 찾아 고른다.
+
+    고른 사유코드는 후보 끝에 "직접 선택"으로 붙어 ④에서 같은 방식으로 비교·확정되고, 처리 로그에
+    "직접 선택"으로 남는다(배포 화면과 같음).
+    """
+
+    with get_session() as session:
+        reason_codes = sorted((_to_schema(rc) for rc in _load_active_reason_codes(session)), key=lambda rc: rc.code)
+    by_code = {rc.code: rc for rc in reason_codes}
+    picked = st.selectbox(
+        "목록에 없는 사유코드 직접 찾기",
+        list(by_code),
+        index=None,
+        format_func=lambda code: f"{code} · {by_code[code].name} ({by_code[code].category})",
+        placeholder="코드나 이름을 입력해 찾으세요 (예: FX-0021, 유학)",
+        key="fx_reason_direct_search",
+    )
+    if picked is None:
+        return
+    reason_code = by_code[picked]
+    if not any(c.reason_code.code == picked for c in candidates):
+        st.session_state.reason_code_candidates = [
+            *candidates, ReasonCodeCandidate(reason_code=reason_code, score=0.0, matched_keywords=[])
+        ]
+        st.session_state.reason_code_manual_codes = [*(st.session_state.reason_code_manual_codes or []), picked]
+    # 고르면 배포 화면처럼 바로 ④에서 그 사유코드의 법령·필요서류를 비교한다.
+    st.session_state.reason_code_viewing = next(
+        c.reason_code for c in st.session_state.reason_code_candidates if c.reason_code.code == picked
+    )
+    del st.session_state["fx_reason_direct_search"]
+    st.session_state.step = 4
+    st.session_state.max_step_reached = max(st.session_state.max_step_reached, 4)
+    st.rerun()
 
 
 def render() -> None:
@@ -134,10 +181,12 @@ def render() -> None:
             )
         candidates = st.session_state.reason_code_candidates
         if not candidates:
-            st.warning("일치하는 사유코드 후보를 찾지 못했습니다. 사유코드 DB를 확인하세요.")
+            st.warning("일치하는 사유코드 후보를 찾지 못했습니다. 아래 '직접 찾기'에서 사유코드를 고르세요.")
+            _render_direct_search(candidates)
             return
 
-        options = [f"{c.reason_code.code} · {c.reason_code.name} (유사도 {c.score:.0%})" for c in candidates]
+        # 유사도 숫자 대신 검색 순위만 보여 준다(코사인 유사도는 정답 확률이 아니라 0.6~0.8에 몰려 오해를 산다).
+        options = [f"{candidate_rank(c, i)} · {c.reason_code.code} · {c.reason_code.name}" for i, c in enumerate(candidates)]
         # ③은 후보를 보여 주기만 한다. 사유코드는 ④에서 법령·필요서류를 비교한 뒤 '다음'으로 확정한다.
         viewing = st.session_state.get("reason_code_viewing")
         codes = [c.reason_code.code for c in candidates]
@@ -151,8 +200,12 @@ def render() -> None:
         with st.container(border=True, key="fx_card_analysis_selected"):
             st.write(f"**{selected.reason_code.code} · {selected.reason_code.name}**  ({selected.reason_code.category})")
             st.caption(selected.reason_code.description)
-            if selected.matched_keywords:
+            if selected.reason_code.code in (st.session_state.get("reason_code_manual_codes") or []):
+                st.caption("검색 후보에 없어 직접 찾아 고른 사유코드입니다.")
+            elif selected.matched_keywords:
                 st.caption("일치 키워드: " + " / ".join(selected.matched_keywords))
+
+        _render_direct_search(candidates)
 
         st.caption("사유코드는 ④에서 법령·필요서류를 비교한 뒤 '다음'을 누르면 확정됩니다.")
         next_clicked = st.button("다음", type="primary")

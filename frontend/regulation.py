@@ -129,6 +129,7 @@ def _render_reason_switch(reason_code) -> None:
         if len(candidates) < 2:
             return
         views = st.session_state.regulation_views
+        manual_codes = st.session_state.get("reason_code_manual_codes") or []
         labels = {
             c.reason_code.code: (
                 "✓ "
@@ -136,7 +137,8 @@ def _render_reason_switch(reason_code) -> None:
                 and any(key.startswith(f"{c.reason_code.code}|") for key in views)
                 else ""
             )
-            + f"{c.reason_code.code} · {c.reason_code.name} {c.score:.0%}"
+            + f"{c.reason_code.code} · {c.reason_code.name}"
+            + (" (직접 선택)" if c.reason_code.code in manual_codes else "")
             for c in candidates
         }
         picked = st.pills(
@@ -435,7 +437,7 @@ def render() -> None:
                             st.markdown(f"**{m.law_name} {m.article or ''}{badge}**")
                             st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
-                            st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
+                            st.caption(f"출처: {m.file_name}{page_info}")
                             st.divider()
 
         if reason_code is None:
@@ -621,7 +623,7 @@ def render() -> None:
                         with st.expander(f"{m.law_name} {m.article or ''}{badge}", expanded=False):
                             st.write(_format_law_text_for_display(m.content))
                             page_info = f", p.{m.page_number}" if m.page_number else ""
-                            st.caption(f"출처: {m.file_name}{page_info} (유사도 참고값 {m.score:.0%})")
+                            st.caption(f"출처: {m.file_name}{page_info}")
                     if any(m.is_sample for m in matches):
                         st.caption(
                             "샘플 데이터로 표시된 항목은 실제 국가법령정보센터 PDF가 아닌 시연용 예시입니다. "
@@ -669,6 +671,7 @@ def render() -> None:
                 row = session.get(TransactionORM, st.session_state.db_transaction_id)
                 if row is not None:
                     row.confirmed_reason_code = reason_code.code
+                    row.reason_code_manual = reason_code.code in (st.session_state.get("reason_code_manual_codes") or [])
                     if required is not None:
                         row.required_documents_checked = documents_record(
                             {i.name: i.checked for i in updated_items if not i.not_applicable_reason},
