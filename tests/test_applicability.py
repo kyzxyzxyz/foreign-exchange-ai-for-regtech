@@ -53,6 +53,7 @@ class _FakeLLM:
 
     def chat_json(self, system, user):
         self.calls += 1
+        self.last_user = user
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -370,28 +371,102 @@ def test_generic_evidence_is_never_made_conditional(judge):
 
 
 
-def test_attachment_with_condition_in_its_name_stays_conditional(judge):
-    """신고서가 필요해도 '합작인 경우 …' 첨부서류는 조건부로 남아 진행을 막지 않는다."""
+_FDI_PARENT = "해외직접투자신고서(보고서)"
 
-    result = RequiredDocumentsResult(
+
+def _fdi_result(*attachments, parent_conditional=False):
+    return RequiredDocumentsResult(
         items=[
-            RequiredDocumentItem(name="해외직접투자신고서(보고서)", source_article="제9-5조", source_law_name="외국환거래규정"),
-            RequiredDocumentItem(name="사업계획서", attachment_of="해외직접투자신고서(보고서)",
-                                 source_article="제9-5조", source_law_name="외국환거래규정"),
-            RequiredDocumentItem(name="합작인 경우 당해 사업에 관한 계약서", is_conditional=True,
-                                 attachment_of="해외직접투자신고서(보고서)", source_article="제9-5조",
-                                 source_law_name="외국환거래규정"),
+            RequiredDocumentItem(name=_FDI_PARENT, source_article="제9-5조", source_law_name="외국환거래규정"),
+            *[
+                RequiredDocumentItem(name=name, is_conditional=conditional, attachment_of=_FDI_PARENT,
+                                     source_article="제9-5조", source_law_name="외국환거래규정")
+                for name, conditional in attachments
+            ],
         ],
         extraction_status="COMPLETE",
     )
-    judge({"documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상"}]})
 
-    judged = applicability.judge_required_documents(
+
+def _judge_fdi(result):
+    return applicability.judge_required_documents(
         result, reason_code=_TRIP, regulation_matches=[_ARTICLE_4_2],
         analysis={"transaction_category": "해외직접투자", "transaction_action": "지급", "normalized_purpose": "법인 설립"},
     )
+
+
+def test_attachment_with_condition_in_its_name_becomes_conditional(judge):
+    """신고서가 필요해도 AI가 이름에서 조건을 옮겨 적은 첨부서류는 조건부로 남아 진행을 막지 않는다."""
+
+    result = _fdi_result(
+        ("사업계획서", False),
+        ("합작인 경우 당해 사업에 관한 계약서", False),
+        ("보증 또는 담보 제공시 해당 신고서", False),
+        ("기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)", True),
+    )
+    llm = judge({
+        "documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상", "name_condition": ""}],
+        "attachments": [
+            {"id": "a0", "name_condition": ""},
+            {"id": "a1", "name_condition": "합작인 경우"},
+            {"id": "a2", "name_condition": "보증 또는 담보 제공시"},
+            {"id": "a3", "name_condition": ""},
+        ],
+    })
+
+    judged = _judge_fdi(result)
     by_name = {item.name: item for item in judged.items}
-    assert not by_name["사업계획서"].is_conditional
+    assert not by_name["사업계획서"].is_conditional and by_name["사업계획서"].applicability == "required"
     joint = by_name["합작인 경우 당해 사업에 관한 계약서"]
     assert joint.is_conditional and joint.applicability == "conditional"
-    assert "서류 이름에 적힌 경우에만" in joint.applicability_note
+    assert joint.applicability_note.startswith("서류 이름에 적힌 조건(“합작인 경우”)에 해당할 때만 냅니다.")
+    assert by_name["보증 또는 담보 제공시 해당 신고서"].applicability == "conditional"
+    # '(요구 시)' 서류는 원래대로 조건부로 남는다.
+    assert by_name["기타 신고기관의 장이 필요하다고 인정하는 서류 (요구 시)"].applicability == "conditional"
+    # AI에는 첨부서류마다 id를 붙여 보낸다.
+    assert '"id": "a1", "name": "합작인 경우 당해 사업에 관한 계약서"' in llm.last_user
+
+
+@pytest.mark.parametrize(
+    "name_condition",
+    ["금전대여인 경우", "사업계획서", ""],
+    ids=["이름에 없는 문구", "이름 전체", "빈 문자열"],
+)
+def test_name_condition_not_in_the_name_is_ignored(judge, name_condition):
+    """서류 이름에 없는 문구를 지어내거나 이름 전체를 옮기면 조건으로 보지 않는다."""
+
+    judge({
+        "documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상"}],
+        "attachments": [{"id": "a0", "name_condition": name_condition}],
+    })
+
+    judged = _judge_fdi(_fdi_result(("사업계획서", False)))
+    plan = next(item for item in judged.items if item.name == "사업계획서")
+    assert plan.applicability == "required" and not plan.is_conditional
+
+
+def test_judged_document_with_condition_in_its_name_becomes_conditional(judge):
+    """첨부서류가 아닌 후보도 이름에 조건이 적혀 있으면, 원문 구절 확인 없이 그 조건으로 조건부가 된다."""
+
+    result = RequiredDocumentsResult(
+        items=[RequiredDocumentItem(name="금전대여인 경우 금전대차계약서", source_article="제9-5조",
+                                    source_law_name="외국환거래규정")],
+        extraction_status="COMPLETE",
+    )
+    judge({"documents": [{"id": 0, "applicability": "required", "quote": "", "reason": "신고 대상",
+                          "name_condition": "금전대여인 경우"}]})
+
+    item = next(item for item in _judge_fdi(result).items if item.name == "금전대여인 경우 금전대차계약서")
+    assert item.applicability == "conditional" and item.is_conditional
+    assert "“금전대여인 경우”" in item.applicability_note
+
+
+def test_name_condition_without_ai_judgement_is_not_guessed(judge):
+    """AI 판단이 없으면 이름의 조건을 코드 규칙으로 짐작하지 않고 후보를 그대로 둔다."""
+
+    judge(RuntimeError("응답 없음"))
+
+    judged = _judge_fdi(_fdi_result(("합작인 경우 당해 사업에 관한 계약서", False)))
+    joint = next(item for item in judged.items if item.attachment_of)
+    assert not joint.is_conditional
+    assert judged.judge_notice
