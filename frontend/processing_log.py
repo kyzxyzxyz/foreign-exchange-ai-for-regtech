@@ -83,6 +83,10 @@ def render() -> None:
         theme.section_title("📋", "처리 로그", "처리 완료된 외환송금 거래 이력을 확인합니다.")
 
         records = _load_completed_transactions()
+        done = st.session_state.get("completed_transaction")
+        if done and any(record["id"] == done["id"] for record in records):
+            # ⑥ 처리 완료 알림에서 넘어왔으면 방금 완료한 거래를 알려 준다(목록은 처리일시 최신순).
+            st.success(f"방금 처리 완료한 거래(처리 번호 #{done['id']}, {done['at']})가 목록 맨 위에 있습니다.")
 
         if not records:
             st.info(
