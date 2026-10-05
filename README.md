@@ -492,8 +492,8 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-현재 317건 중 316건이 통과하고, `test_database_url.py`의 1건은 `psycopg2`가 설치된
-환경(배포용 `requirements-render.txt`)에서만 실행되어 로컬에서는 건너뜁니다.
+배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 317건이 모두 통과합니다. 로컬 기본 패키지
+(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 316건이 통과합니다.
 
 ---
 
