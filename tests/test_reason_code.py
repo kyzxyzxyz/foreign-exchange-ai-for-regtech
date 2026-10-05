@@ -774,3 +774,18 @@ def test_pdf_page_footer_is_removed_from_document_names():
 
     names = [item.name for item in result.items]
     assert names and not any("법제처" in name or "국가법령정보센터" in name for name in names), names
+
+
+def test_form_references_keep_the_order_of_the_article_text():
+    """서식 번호는 원문에 나온 순서대로 본다. 집합으로 모으면 서버를 다시 띄울 때마다 첨부서류 순서가 바뀐다."""
+
+    from services.reason_code.mapper import _ordered_form_references
+
+    scope = (
+        "별지 제7-2호 서식의 금전의 대차계약신고서[증권발행의 경우에는 별지 제7-5호 서식의 증권발행신고서]를 "
+        "제출하여야 한다. 별지 제7-2호 서식을 다시 참조한다."
+    )
+    assert _ordered_form_references(scope) == ["별지 제7-2호 서식", "별지 제7-5호 서식"]
+    assert _ordered_form_references(scope, ["증권발행신고서", "금전의 대차계약신고서"]) == [
+        "별지 제7-5호 서식", "별지 제7-2호 서식",
+    ]
