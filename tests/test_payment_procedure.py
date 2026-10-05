@@ -24,7 +24,8 @@ def test_capital_transaction_blocked_when_other_bank_designated():
         accumulated_usd=Decimal("0"),
     )
     assert result.can_proceed_as_selected is False
-    assert "변경" in result.message
+    assert result.message.startswith("지정거래은행이 타행입니다.")
+    assert "먼저 지정거래외국환은행 변경 절차(제10-11조제5항 - 현재 지정 은행을 거쳐 당행의 확인을 받아야 함)를 밟아야 합니다." in result.message
 
 
 def test_capital_transaction_blocked_when_no_bank_designated():
@@ -36,7 +37,7 @@ def test_capital_transaction_blocked_when_no_bank_designated():
         accumulated_usd=Decimal("0"),
     )
     assert result.can_proceed_as_selected is False
-    assert "신규" in result.message
+    assert "당행을 지정거래외국환은행으로 지정" in result.message
 
 
 def test_capital_transaction_allowed_when_self_designated():
