@@ -40,7 +40,7 @@ function renderNav(){
   const nav=$("#stepNav");nav.innerHTML="";
   STEPS.forEach(([n,label])=>{if(n===7){const hr=document.createElement("hr");hr.className="nav-separator";nav.append(hr)}const b=document.createElement("button");b.className=`nav-btn ${n===state.step?"active":""} ${n<state.maxReached&&n<=6?"done":""}`;b.textContent=n<=6?`${n}. ${label}`:label;b.onclick=()=>go(n);nav.append(b)});
 }
-function go(step){state.step=step;updateRestartButton();$$('.view').forEach(v=>v.hidden=Number(v.dataset.step)!==step);const meta=STEPS.find(x=>x[0]===step);$("#eyebrow").textContent=meta[1];$("#pageTitle").textContent=meta[2];renderNav();$("#sidebar").classList.remove("open");$("#mobileNav").setAttribute("aria-expanded","false");window.scrollTo({top:0,behavior:"smooth"});if(step===3){markCandidates();updateAnalyzeGate();updateReasonNext()}if(step===4)loadRegulation();if(step===6)renderSummary();if(step===7)loadLogs();if(step===8)loadCustomers();if(step===9)loadReasons();if(step===10)loadPurposes()}
+function go(step){state.step=step;updateRestartButton();$$('.view').forEach(v=>v.hidden=Number(v.dataset.step)!==step);const meta=STEPS.find(x=>x[0]===step);$("#eyebrow").textContent=meta[1];$("#pageTitle").textContent=meta[2];renderNav();setNavOpen(false);window.scrollTo({top:0,behavior:"smooth"});if(step===3){markCandidates();updateAnalyzeGate();updateReasonNext()}if(step===4)loadRegulation();if(step===6)renderSummary();if(step===7)loadLogs();if(step===8)loadCustomers();if(step===9)loadReasons();if(step===10)loadPurposes()}
 function advance(step){state.maxReached=Math.max(state.maxReached,step);go(step)}
 function setForm(form,obj){Object.entries(obj||{}).forEach(([k,v])=>{const input=form.elements[k];if(input)input.value=v??""})}
 // 식별번호·계좌번호는 처음에 가려서 보여 주고, 눈 버튼을 눌러야 전체를 보고 고칠 수 있다.
@@ -315,7 +315,11 @@ async function loadCustomers(){const rows=await api.customers($("#customerSearch
 async function loadReasons(){const rows=await api.reasons($("#reasonSearch").value);$("#reasonsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.category)}</td><td title="${esc(x.description)}">${esc(x.description)}</td><td>${esc(x.required_documents.join(", "))}</td></tr>`).join("")}
 async function loadPurposes(){const rows=await api.purposes($("#purposeSearch").value);$("#purposesBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc(x.major_name)}</td><td>${esc(x.middle_name)}</td><td>${esc(x.minor_seq)}</td></tr>`).join("")}
 let debounce;[["#logSearch",loadLogs],["#customerSearch",loadCustomers],["#customerTypeFilter",loadCustomers],["#reasonSearch",loadReasons],["#purposeSearch",loadPurposes]].forEach(([s,fn])=>$(s).addEventListener("input",()=>{clearTimeout(debounce);debounce=setTimeout(fn,250)}));
-$$('[data-go]').forEach(b=>b.onclick=()=>go(Number(b.dataset.go)));$("#mobileNav").onclick=()=>{const side=$("#sidebar");side.classList.toggle("open");$("#mobileNav").setAttribute("aria-expanded",String(side.classList.contains("open")))};
+$$('[data-go]').forEach(b=>b.onclick=()=>go(Number(b.dataset.go)));// 휴대폰·태블릿 메뉴: 메뉴 버튼이 열린 메뉴에 가려지므로 바깥(어두운 배경)을 누르거나 Esc로도 닫는다.
+function setNavOpen(open){$("#sidebar").classList.toggle("open",open);$("#navBackdrop").classList.toggle("open",open);$("#mobileNav").setAttribute("aria-expanded",String(open))}
+$("#mobileNav").onclick=()=>setNavOpen(!$("#sidebar").classList.contains("open"));
+$("#navBackdrop").onclick=()=>setNavOpen(false);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#sidebar").classList.contains("open"))setNavOpen(false)});
 // 모바일에서 메뉴를 열면 메뉴 버튼이 가려지므로, 메뉴 밖을 누르면 닫는다.
 document.addEventListener("click",e=>{const side=$("#sidebar");if(side.classList.contains("open")&&!side.contains(e.target)&&!e.target.closest("#mobileNav")){side.classList.remove("open");$("#mobileNav").setAttribute("aria-expanded","false")}});
 window.addEventListener("fixar:admin-message",event=>toast(event.detail));
