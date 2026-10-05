@@ -15,7 +15,8 @@ from database.connection import get_session
 from database.models import ReasonCode as ReasonCodeORM
 from frontend import theme
 
-_COLUMNS = ["사유코드", "명칭", "대분류", "설명", "키워드", "필요서류"]
+_COLUMNS = ["사유코드", "명칭", "대분류", "적용 고객", "설명", "키워드", "필요서류"]
+_SCOPE_LABELS = {"ALL": "공통", "INDIVIDUAL": "개인", "CORPORATE": "법인"}
 
 
 def _load_reason_codes() -> list[dict]:
@@ -28,6 +29,7 @@ def _load_reason_codes() -> list[dict]:
                 "사유코드": row.code,
                 "명칭": row.name,
                 "대분류": row.category,
+                "적용 고객": _SCOPE_LABELS.get(row.customer_scope or "ALL", "공통"),
                 "설명": row.description,
                 "키워드": ", ".join(row.keywords or []),
                 "필요서류": ", ".join(row.required_documents or []),

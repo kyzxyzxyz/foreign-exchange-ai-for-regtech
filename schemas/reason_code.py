@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +15,9 @@ class ReasonCode(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     required_documents: list[str] = Field(default_factory=list)
     regulation_tags: list[str] = Field(default_factory=list)
+    customer_scope: Literal["ALL", "INDIVIDUAL", "CORPORATE"] = Field(
+        default="ALL", description="적용 고객(공통/개인 고객용/법인 고객용). 고객유형과 어긋나면 ④에서 확인한다"
+    )
     is_active: bool = True
 
 
