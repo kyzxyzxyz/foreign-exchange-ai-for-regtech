@@ -174,7 +174,7 @@ def test_api_complete_without_body_adds_nothing(isolated_db):
 
 def test_api_procedure_passes_prior_exception_count(isolated_db):
     client = TestClient(render_api.app)
-    body = {"designated_bank_status": "SELF", "is_capital_transaction": False, "is_documented": False,
+    body = {"designated_bank_status": "SELF", "is_documented": False,
             "amount_usd": "4000", "accumulated_usd": "99000", "residence_status": "RESIDENT",
             "prior_small_exception_count": 2}
     result = client.post("/api/payment-procedure", json=body).json()

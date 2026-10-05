@@ -161,11 +161,9 @@ class RegulationPayload(BaseModel):
 class ProcedurePayload(BaseModel):
     designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
     # 거래외국환은행 지정 대상(제10-11조제1항)인지와 그 근거·안내. ④ 법령 검색 응답의 designation을 그대로 넘긴다.
-    designation_required: bool | None = None
+    designation_required: bool = False
     designation_basis: str | None = Field(default=None, max_length=500)
     designation_notice: str | None = Field(default=None, max_length=500)
-    # 예전 화면이 보내던 값(사유코드 구분이 자본거래인지). designation_required가 없을 때만 쓴다.
-    is_capital_transaction: bool | None = None
     is_documented: bool
     # 은행원이 직접 입력한 USD 환산액. 있으면 자동 환산보다 우선한다.
     amount_usd: Decimal | None = None
@@ -386,8 +384,7 @@ def procedure(payload:ProcedurePayload):
                         "rate_date":converted.rate_date.isoformat() if converted.rate_date else None}
         else:
             conversion={"source":None,"error":error}
-    designation=payload.designation_required if payload.designation_required is not None else bool(payload.is_capital_transaction)
-    result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,designation_required=designation,
+    result=evaluate_payment_procedure(designated_bank_status=payload.designated_bank_status,designation_required=payload.designation_required,
                                       designation_basis=payload.designation_basis,designation_notice=payload.designation_notice,
                                       is_documented=payload.is_documented,amount_usd=amount_usd,accumulated_usd=payload.accumulated_usd,
                                       residence_status=payload.residence_status,prior_small_exception_count=payload.prior_small_exception_count)

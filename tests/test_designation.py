@@ -100,8 +100,8 @@ def test_procedure_uses_designation_basis_and_notice():
     ("extra", "blocked"),
     [({"designation_required": True, "designation_basis": "제10-11조제1항제4호"}, True),
      ({"designation_required": False}, False),
-     ({"is_capital_transaction": True}, True)],
-    ids=["지정 대상", "지정 대상 아님", "예전 화면 요청"],
+     ({}, False)],
+    ids=["지정 대상", "지정 대상 아님", "지정 정보 없음"],
 )
 def test_procedure_api_accepts_designation(extra, blocked):
     body = {"designated_bank_status": "NONE", "is_documented": True, "amount_usd": "3000",
