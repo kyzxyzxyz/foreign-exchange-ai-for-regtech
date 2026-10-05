@@ -553,34 +553,6 @@ def parse_admrul_articles(
     ]
 
 
-def parse_law_detail(payload: Any) -> str:
-    """이전 테스트/호출부 호환용 법령 전체 텍스트 parser."""
-
-    articles = parse_law_articles(
-        payload,
-        law_name="",
-        target="law",
-        source_role="higher_law",
-        source_url="",
-        identifier="",
-    )
-    return "\n\n".join(article.text for article in articles)
-
-
-def parse_admrul_detail(payload: Any) -> str:
-    """이전 테스트/호출부 호환용 행정규칙 전체 텍스트 parser."""
-
-    articles = parse_admrul_articles(
-        payload,
-        law_name="",
-        target="admrul",
-        source_role="regulation_article",
-        source_url="",
-        identifier="",
-    )
-    return "\n\n".join(article.text for article in articles)
-
-
 class LawApiClient:
     def __init__(self, session: requests.Session | None = None) -> None:
         settings = get_settings()

@@ -24,7 +24,7 @@ from rag.chroma_client import get_chroma_client
 from rag.chunker import chunk_pages
 from rag.document_loader import load_all_regulation_pdfs
 from rag.embedder import ChunkEmbedder
-from rag.form_resolver import FormResolver, normalize_form_reference
+from rag.form_resolver import FormResolver
 from rag.law_api import load_target_regulations
 from rag.legal_scope import (
     PAYMENT_GENERAL,
@@ -1203,25 +1203,6 @@ class RagRetriever:
                 )
             )
         return matches
-
-    def get_forms_by_reference(
-        self, reference: str, *, law_name: str | None = None
-    ) -> list[dict]:
-        """'별지 제9-1호' 같은 참조번호로 별표/서식을 정확 조회한다."""
-
-        wanted = normalize_form_reference(reference)
-        if not wanted:
-            return []
-        results: list[dict] = []
-        for form in self._forms:
-            if law_name and form.get("law_name") != law_name:
-                continue
-            stored = normalize_form_reference(
-                str(form.get("form_number") or ""), str(form.get("branch_number") or "")
-            )
-            if stored == wanted:
-                results.append(form)
-        return results
 
     def article_text(self, law_name: str, article: str | None) -> str | None:
         """색인에 저장한 조문 전문(Parent). 검색 결과(content)는 조문 일부일 수 있어 판단용으로 쓴다."""

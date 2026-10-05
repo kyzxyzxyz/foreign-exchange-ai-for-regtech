@@ -23,14 +23,6 @@ def _compact(value: str) -> str:
     return re.sub(r"\s+", "", str(value or "")).lower()
 
 
-def _normal(value: str) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip().lower()
-
-
-def _contains(text: str, phrase: str) -> bool:
-    return _compact(phrase) in _compact(text)
-
-
 def _extract_signals(text: str, vocabulary: Mapping[str, Sequence[str]]) -> frozenset[str]:
     compact = _compact(text)
     return frozenset(
