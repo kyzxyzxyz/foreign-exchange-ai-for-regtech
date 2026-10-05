@@ -410,6 +410,20 @@ def _extract_descriptive_documents(text: str) -> list[str]:
     return results
 
 
+def _ordered_form_references(scope: str, named: list[str] | None = None) -> list[str]:
+    """조문이 가리키는 서식 번호를 원문에 나온 순서대로(중복 없이)돌려준다.
+
+    ``named``가 있으면 그 서식 이름에 붙은 번호만 본다. 예전에는 집합으로 모아 서버 프로세스마다 순서가
+    달라졌고, 그 순서대로 첨부서류를 붙여 재시작할 때마다 체크리스트 순서가 바뀌었다(41.132).
+    """
+
+    if named is not None:
+        found = [_form_reference_for_name(scope, name) for name in named]
+    else:
+        found = [match.group(1) for match in _FORM_REFERENCE_RE.finditer(scope)]
+    return list(dict.fromkeys(reference for reference in found if reference))
+
+
 def _load_form_resolver() -> FormResolver:
     """Retriever가 색인 시 저장한 공식 서식을 UI 변경 없이 재사용한다."""
 
@@ -783,17 +797,7 @@ def _extract_from_matches(
         # 조문 자체에 완전한 번호 목록이 있으면 그 목록이 우선이다. 신고서의
         # 뒷부분까지 다시 읽어 사후보고 서식을 초기 신고서류로 섞지 않는다.
         # 다만 현재 제출문장에 직접 연결된 신고서의 공식 첨부목록은 함께 본다.
-        if has_anchor and numbered:
-            references = {
-                reference
-                for name in named
-                if (reference := _form_reference_for_name(scope, name))
-            }
-        else:
-            references = {
-                reference_match.group(1)
-                for reference_match in _FORM_REFERENCE_RE.finditer(scope)
-            }
+        references = _ordered_form_references(scope, named if has_anchor and numbered else None)
         for reference in references:
             # 첨부서류가 이 거래에 해당하는지는 규칙으로 거르지 않고 AI 적용 판단에 맡긴다
             # (첨부서류는 그 서식으로 내는 신고서의 판단을 따른다, applicability.py).
