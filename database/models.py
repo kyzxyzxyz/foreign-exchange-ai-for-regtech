@@ -255,6 +255,9 @@ class ReasonCode(Base):
     keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
     required_documents: Mapped[list[str]] = mapped_column(JSON, default=list)
     regulation_tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # 적용 고객: "ALL"(공통) / "INDIVIDUAL"(개인 고객용) / "CORPORATE"(법인 고객용). 고객유형과 어긋나면 ④에서
+    # 사유코드를 다시 확인하게 한다(막지 않음, 41.133). 예전 DB에서 새로 생긴 칸은 비어 있으면 공통으로 본다.
+    customer_scope: Mapped[str | None] = mapped_column(String(20), default="ALL", nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 

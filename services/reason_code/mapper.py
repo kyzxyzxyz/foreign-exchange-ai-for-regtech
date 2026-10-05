@@ -62,6 +62,7 @@ def _to_schema(rc: ReasonCodeORM) -> ReasonCode:
         keywords=rc.keywords,
         required_documents=rc.required_documents,
         regulation_tags=rc.regulation_tags,
+        customer_scope=rc.customer_scope or "ALL",
         is_active=rc.is_active,
     )
 

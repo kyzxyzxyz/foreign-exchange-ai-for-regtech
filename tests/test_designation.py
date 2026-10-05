@@ -83,9 +83,10 @@ def test_procedure_uses_designation_basis_and_notice():
         is_documented=True, amount_usd=Decimal("3000"), accumulated_usd=Decimal("0"),
     )
     assert not blocked.can_proceed_as_selected
-    assert "거래외국환은행 지정 대상일 수 있는 거래(외국환거래규정 제10-11조제1항제4호" in blocked.message
+    # 결론(지정거래은행 상태)부터 말하고, 근거 호를 괄호로 붙인다(41.133).
+    assert blocked.message.startswith("지정거래은행이 없습니다. 이 거래는 거래외국환은행 지정 대상일 수 있습니다(외국환거래규정 제10-11조제1항제4호")
+    assert "먼저 당행을 지정거래외국환은행으로 지정(제10-11조제1항)해야 합니다." in blocked.message
     assert "확인 후 진행하세요" in blocked.message
-    assert "신규 지정(제10-11조제1항)이 먼저 필요합니다" in blocked.message  # 괄호 뒤 조사가 어긋나지 않는다
     assert "자본거래" not in blocked.message
 
     unknown = evaluate_payment_procedure(

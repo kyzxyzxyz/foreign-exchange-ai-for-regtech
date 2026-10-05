@@ -62,12 +62,39 @@ def seed_reason_codes(reset: bool = False) -> int:
                         keywords=_split_list(row["keywords"]),
                         required_documents=_split_list(row["required_documents"]),
                         regulation_tags=_split_list(row["regulation_tags"]),
+                        customer_scope=_customer_scope(row),
                         is_active=_to_bool(row["is_active"]),
                     )
                 )
                 count += 1
         logger.info("사유코드 %d건 적재 완료", count)
         return count
+
+
+def _customer_scope(row: dict[str, str]) -> str:
+    value = (row.get("customer_scope") or "").strip().upper()
+    return value if value in {"ALL", "INDIVIDUAL", "CORPORATE"} else "ALL"
+
+
+def fill_reason_customer_scope() -> int:
+    """이미 적재된 사유코드 중 적용 고객이 비어 있는 것(41.133에서 새로 생긴 칸)을 CSV 값으로 채운다.
+
+    관리자 화면에서 정한 값은 비어 있지 않으므로 건드리지 않는다. CSV에 없는 사유코드는 공통으로 둔다.
+    """
+
+    csv_path = Path(get_settings().data_dir) / "reason_codes.csv"
+    scopes: dict[str, str] = {}
+    if csv_path.exists():
+        with csv_path.open(encoding="utf-8") as f:
+            scopes = {row["code"]: _customer_scope(row) for row in csv.DictReader(f)}
+    filled = 0
+    with get_session() as session:
+        for row in session.execute(select(ReasonCode).where(ReasonCode.customer_scope.is_(None))).scalars():
+            row.customer_scope = scopes.get(row.code, "ALL")
+            filled += 1
+    if filled:
+        logger.info("사유코드 적용 고객 %d건을 채웠습니다.", filled)
+    return filled
 
 
 _REASON_FIELDS = ("name", "category", "description", "keywords", "required_documents", "regulation_tags")
@@ -238,6 +265,7 @@ def run(reset: bool = False) -> None:
     init_db()
     n_reason = seed_reason_codes(reset=reset)
     upgrade_reason_codes()
+    fill_reason_customer_scope()
     n_swift = seed_swift_master(reset=reset)
     n_customers = seed_registered_customers(reset=reset)
     logger.info(
