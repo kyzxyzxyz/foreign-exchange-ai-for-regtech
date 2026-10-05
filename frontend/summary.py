@@ -184,9 +184,11 @@ def render() -> None:
         reason_missing = reason_code is None
         reason_changed = reason_code is not None and viewing is not None and viewing.code != reason_code.code
         procedure_blocked = st.session_state.get("payment_procedure_blocked_message")
+        # ④에서 확정할 때 사유코드의 적용 고객과 고객유형이 어긋났다는 안내(41.133).
+        scope_warning = st.session_state.get("reason_scope_warning") if not reason_missing else None
         needs_ack = (
             sanction_flag or swift_not_queried or swift_not_found or docs_incomplete or reason_missing
-            or reason_changed or bool(procedure_blocked) or bool(country_issues)
+            or reason_changed or bool(procedure_blocked) or bool(country_issues) or bool(scope_warning)
         )
 
         ack = True
@@ -197,6 +199,8 @@ def render() -> None:
             unresolved.extend(country_issues)
             if procedure_blocked:
                 unresolved.append(f"**지급절차 판정**: {procedure_blocked}")
+            if scope_warning:
+                unresolved.append(f"**사유코드**: {scope_warning}")
             if swift_not_found:
                 unresolved.append("**등록되지 않은 SWIFT BIC**입니다. ⑤에서 등록된 BIC로 다시 조회해야 처리를 완료할 수 있습니다.")
             if swift_not_queried:

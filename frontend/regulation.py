@@ -21,6 +21,7 @@ from rag.ver04_pipeline import PIPELINE_VERSION, search_required_documents_v4
 from services.fx_rate import convert_to_usd
 from services.payment_procedure import ACQUISITION_DOCUMENT, evaluate_payment_procedure
 from services.reason_code.applicability import judge_required_documents
+from services.reason_code.customer_scope import customer_scope_warning, stored_customer_scope
 from services.reason_code.designation import judge_designation
 from services.reason_code.document_record import (
     AI_SUGGESTION_REASON,
@@ -289,8 +290,22 @@ def render() -> None:
             "④", "사유코드 확정 · 법령 · 필요서류",
             "후보를 바꿔 가며 법령·필요서류를 비교하고, '다음'을 누르면 보고 있는 사유코드로 확정합니다.",
         )
+        scope_ok = True
+        scope_warning = None
         if reason_code is not None:
             _render_reason_switch(reason_code)
+            # 사유코드의 적용 고객(개인 고객용 등)과 고객유형이 어긋나면 안내하고 확인 체크를 받는다(막지 않음, 41.133).
+            customer = st.session_state.get("customer_profile")
+            scope_warning = customer_scope_warning(
+                code=reason_code.code, name=reason_code.name, scope=stored_customer_scope(reason_code.code),
+                customer_type=customer.customer_type if customer else None,
+            )
+            if scope_warning:
+                st.warning(scope_warning)
+                scope_ok = st.checkbox(
+                    "위 사유코드 안내를 확인했으며, 사유코드는 은행원이 최종 판단합니다.",
+                    key=f"fx_scope_ack_{reason_code.code}",
+                )
 
         # ②단계 거래정보 확정 시 이미 조회해둔 system_lookup(당행 등록
         # 고객 마스터 또는 미등록 시 해시 Mock)을 그대로 재사용한다 - DB를
@@ -685,6 +700,8 @@ def render() -> None:
         st.divider()
         if reason_code is None:
             st.caption("⚠️ ③에서 분석을 마치고 사유코드 후보를 고르세요.")
+        elif not scope_ok:
+            st.caption("⚠️ 사유코드 안내 확인 체크 후 진행할 수 있습니다.")
         elif require_doc_check and not all_checked:
             # 무엇을 해야 넘어갈 수 있는지 남은 건수와 함께 알려 준다(배포 화면과 같음).
             if any(
@@ -703,7 +720,7 @@ def render() -> None:
             # CSS로 이 버튼의 wrapper만 오른쪽 끝에 붙인다.
             next_clicked = st.button(
                 "다음", type="primary", key="fx_reg_next",
-                disabled=reason_code is None or not all_checked,
+                disabled=reason_code is None or not all_checked or not scope_ok,
             )
 
     if next_clicked:
@@ -713,6 +730,7 @@ def render() -> None:
         st.session_state.payment_procedure_blocked_message = procedure_blocked_message
         st.session_state.payment_cumulative_added_usd = cumulative_added_usd
         st.session_state.payment_small_amount_exception = small_amount_exception
+        st.session_state.reason_scope_warning = scope_warning
         # 지금 보고 있는 사유코드를 이 신청서의 사유코드로 확정하고, 그 기준의 필요서류 확인 내역을 함께 저장한다.
         st.session_state.confirmed_reason_code = reason_code
         if st.session_state.db_transaction_id:

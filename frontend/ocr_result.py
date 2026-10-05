@@ -381,6 +381,7 @@ def render() -> None:
             st.session_state.payment_procedure_blocked_message = None
             st.session_state.payment_cumulative_added_usd = None
             st.session_state.payment_small_amount_exception = False
+            st.session_state.reason_scope_warning = None
             st.session_state.pop("payment_procedure_forced_reason", None)
 
             st.session_state.step = 3

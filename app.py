@@ -104,6 +104,7 @@ def _init_state() -> None:
         "payment_procedure_blocked_message": None,
         "payment_cumulative_added_usd": None,
         "payment_small_amount_exception": False,
+        "reason_scope_warning": None,
         "swift_result": None,
         "swift_queried_code": None,
         "db_transaction_id": None,

@@ -102,6 +102,13 @@ def _ensure_new_columns() -> None:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE transaction_request ADD COLUMN {column} {sql_type}"))
 
+    # 사유코드의 적용 고객(41.133). 값은 seed가 CSV에서 채우고, 비어 있으면 공통으로 본다.
+    if "reason_codes" in table_names:
+        existing_columns = {c["name"] for c in inspector.get_columns("reason_codes")}
+        if "customer_scope" not in existing_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE reason_codes ADD COLUMN customer_scope VARCHAR(20)"))
+
     # designated_bank_status("SELF"=당행 지정/"OTHER"=타행 지정/"NONE"=미지정) -
     # 기존 불리언 is_bank_designated를 대체하는 3단계 컬럼. 기존 행은 당행/타행을
     # 구분할 수 없어 True -> "SELF", False -> "NONE"으로 보수적으로 채운다

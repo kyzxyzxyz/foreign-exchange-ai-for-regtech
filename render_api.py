@@ -51,6 +51,7 @@ from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
 from services.reason_code.mapper import ReasonCodeMapper
 from services.reason_code.applicability import judge_required_documents
+from services.reason_code.customer_scope import customer_scope_warning, stored_customer_scope
 from services.reason_code.designation import judge_designation
 from services.reason_code.document_record import documents_record, documents_summary
 from services.swift.country_check import country_warnings
@@ -118,6 +119,7 @@ class AdminReasonPayload(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     required_documents: list[str] = Field(default_factory=list)
     regulation_tags: list[str] = Field(default_factory=list)
+    customer_scope: str = Field(default="ALL", pattern=r"^(ALL|INDIVIDUAL|CORPORATE)$")
     is_active: bool = True
 
 class AdminPurposePayload(BaseModel):
@@ -153,6 +155,8 @@ class RegulationPayload(BaseModel):
     reason_code: ReasonCode
     analysis: dict[str, Any] | None = None
     transaction_request: TransactionRequest | None = None
+    # ②에서 확정한 고객유형. 사유코드의 적용 고객과 어긋나면 확인 문구를 돌려준다(41.133).
+    customer_type: str | None = Field(default=None, max_length=20)
 
 class ProcedurePayload(BaseModel):
     designated_bank_status: str = Field(pattern=r"^(SELF|OTHER|NONE)$")
@@ -361,7 +365,9 @@ def regulations(payload:RegulationPayload):
     required=judge_required_documents(result.required_documents,reason_code=rc,regulation_matches=matches,analysis=analysis,article_lookup=retriever.article_text)
     # 거래외국환은행 지정 대상일 수 있는지(근거 조문이 제10-11조제1항 어느 호의 조문인지) 원문 참조 관계로 찾는다.
     designation=judge_designation(regulation_matches=matches,article_lookup=retriever.article_text)
-    return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend,"designation":designation.as_dict()}
+    # 사유코드의 적용 고객(마스터 값)과 고객유형이 어긋나면 확인 문구를 붙인다. 막지 않는다.
+    scope_warning=customer_scope_warning(code=rc.code,name=rc.name,scope=stored_customer_scope(rc.code),customer_type=payload.customer_type)
+    return {"matches":matches,"required_documents":required,"embedding_backend":retriever.embedding_backend,"designation":designation.as_dict(),"customer_scope_warning":scope_warning}
 
 @app.post("/api/payment-procedure")
 def procedure(payload:ProcedurePayload):
@@ -456,7 +462,7 @@ def customers(q:str="",customer_type:str=""):
 @app.get("/api/reason-codes")
 def reason_codes(q:str=""):
     with get_session() as session:
-        rows=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)).order_by(ReasonCodeORM.code)).scalars().all();term=q.lower().strip();return [{"id":r.id,**jsonable_encoder(ReasonCode(code=r.code,name=r.name,category=r.category,description=r.description,keywords=r.keywords,required_documents=r.required_documents,regulation_tags=r.regulation_tags,is_active=r.is_active))} for r in rows if not term or term in f"{r.code} {r.name} {r.category} {r.description} {' '.join(r.keywords)}".lower()]
+        rows=session.execute(select(ReasonCodeORM).where(ReasonCodeORM.is_active.is_(True)).order_by(ReasonCodeORM.code)).scalars().all();term=q.lower().strip();return [{"id":r.id,**jsonable_encoder(ReasonCode(code=r.code,name=r.name,category=r.category,description=r.description,keywords=r.keywords,required_documents=r.required_documents,regulation_tags=r.regulation_tags,customer_scope=r.customer_scope or "ALL",is_active=r.is_active))} for r in rows if not term or term in f"{r.code} {r.name} {r.category} {r.description} {' '.join(r.keywords)}".lower()]
 
 @app.get("/api/purpose-codes")
 def purpose_codes(q:str=""):
@@ -523,7 +529,7 @@ def admin_customer_update(item_id:int,payload:AdminCustomerPayload):
     return {"ok":True}
 
 def _admin_reason_row(r:ReasonCodeORM):
-    return {"id":r.id,"code":r.code,"name":r.name,"category":r.category,"description":r.description,"keywords":r.keywords or [],"required_documents":r.required_documents or [],"regulation_tags":r.regulation_tags or [],"is_active":r.is_active}
+    return {"id":r.id,"code":r.code,"name":r.name,"category":r.category,"description":r.description,"keywords":r.keywords or [],"required_documents":r.required_documents or [],"regulation_tags":r.regulation_tags or [],"customer_scope":r.customer_scope or "ALL","is_active":r.is_active}
 
 @app.get("/api/admin/reason-codes",dependencies=[Depends(require_admin)])
 def admin_reasons():

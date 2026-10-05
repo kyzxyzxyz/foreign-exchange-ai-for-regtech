@@ -264,6 +264,20 @@ _CATEGORY_TAG = {
     "기타": "OTHER",
 }
 
+# 적용 고객(customer_scope): 개인만 하는 거래는 "INDIVIDUAL", 그 밖은 "ALL"(공통).
+# 고객유형과 어긋나면 ④에서 사유코드를 다시 확인하게 할 뿐 막지는 않는다(41.133). 법인도 쓰는 거래는 공통으로 둔다
+# (예: 해외출장 체재비·항공/숙박비는 외국환거래규정 제4-5조제7항에 따라 법인이 임직원 경비를 지급할 수 있음,
+# 기부금·회비·벌금·소송비용·해외카드대금). 법인만 하는 거래로 둘 만한 항목은 없다(무역·해외직접투자는 개인사업자·개인도 함).
+_INDIVIDUAL_ONLY = {
+    # 가족·개인
+    "개인간 소액송금", "경조사비 송금", "생활비 지원(가족)", "의료비 지원(가족)", "증여성 송금(가족)", "위자료 송금",
+    "양육비/자녀 유학비 송금", "보험료(개인 해외보험)",
+    # 이주·상속
+    "해외이주비 송금", "재외동포 국내재산 반출", "상속재산 반출", "이민 정착지원금",
+    # 유학·여행
+    "해외유학비(등록금)", "해외유학 생활비", "어학연수비", "교환학생 체재비", "해외여행경비",
+}
+
 _PAREN_RE = re.compile(r"[()/]")
 
 
@@ -292,6 +306,7 @@ def build_rows() -> list[dict[str, str]]:
                     "keywords": "|".join(keywords),
                     "required_documents": "|".join(override.get("docs", group_docs)),
                     "regulation_tags": "|".join([tag, _CATEGORY_TAG[category]]),
+                    "customer_scope": "INDIVIDUAL" if name in _INDIVIDUAL_ONLY else "ALL",
                     "is_active": "true",
                 }
             )
@@ -301,6 +316,9 @@ def build_rows() -> list[dict[str, str]]:
 
 def main() -> None:
     rows = build_rows()
+    unknown = _INDIVIDUAL_ONLY - {row["name"] for row in rows}
+    if unknown:
+        raise SystemExit(f"_INDIVIDUAL_ONLY에 없는 사유코드 이름: {sorted(unknown)}")
     fieldnames = [
         "code",
         "name",
@@ -309,6 +327,7 @@ def main() -> None:
         "keywords",
         "required_documents",
         "regulation_tags",
+        "customer_scope",
         "is_active",
     ]
     with OUT_PATH.open("w", newline="", encoding="utf-8") as f:
