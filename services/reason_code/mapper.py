@@ -285,25 +285,6 @@ def _normalize_text(value: str) -> str:
     return _unwrap_lines(value)
 
 
-def _looks_like_party_submission(text: str) -> bool:
-    """기관 자체 보고의무가 아니라 거래 당사자의 제출 문맥인지 판단한다.
-
-    법령 문체가 다양하므로 거래 당사자 주어를 반드시 요구하지는 않는다. 대신
-    강한 제출서류 표현이 있고 기관이 주어인 문장만 있는 경우를 제외한다.
-    ``외국환은행의 장에게 제출``처럼 기관이 목적어인 정상 문장은 제외되지 않는다.
-    """
-
-    compact = re.sub(r"\s+", " ", text or "")
-    if not _SUBMISSION_CUE_RE.search(compact):
-        return False
-
-    party = bool(_PARTY_ACTOR_RE.search(compact))
-    institution = bool(_INSTITUTION_SUBJECT_RE.search(compact))
-    if institution and not party:
-        return False
-    return True
-
-
 def _actor_before(value: str, position: int) -> str:
     """의무표현 앞에서 가장 가까운 주어가 당사자인지 기관인지 구분한다."""
 
@@ -872,28 +853,6 @@ def _extract_from_matches(
     )
 
 
-def extract_required_documents_from_regulations(
-    regulation_matches: list[RegulationMatch] | None,
-    *,
-    max_documents: int = 15,
-) -> tuple[list[str], list[str]]:
-    """RAG가 고른 핵심 법령 원문에서 거래 당사자 제출서류 후보를 추출한다.
-
-    특정 사유코드/조문 번호를 하드코딩하지 않는다. Retriever가 사유코드별로
-    관련 조문을 고르고 같은 Parent의 인접 Child를 확장한 뒤, 여기서는 법령의
-    제출 문장과 번호 목록을 체크리스트용 이름으로 변환한다.
-
-    서로 다른 조문의 서류를 합치면 초기 신고서와 사후관리 보고서가 한 체크리스트에
-    섞일 수 있으므로, RAG 순위상 가장 먼저 발견되는 '거래 당사자 제출' 핵심 조문
-    하나에서만 목록을 만든다. 결과는 외국환거래규정 원문에서 확인된 항목으로만
-    구성하며 사유코드의 예시 필요서류는 사용하지 않는다.
-    """
-
-    extraction = _extract_from_matches(regulation_matches, max_documents=max_documents)
-    articles = [extraction.article] if extraction.article else []
-    return [item.name for item in extraction.documents], articles
-
-
 def build_required_documents_result(
     reason_code: ReasonCode,
     regulation_matches: list[RegulationMatch] | None = None,
@@ -1034,21 +993,11 @@ def merge_required_documents_results(
         )
         source_note = specific.source_note or general.source_note
 
-    excluded: list[RequiredDocumentItem] = []
-    excluded_seen: set[str] = set()
-    for item in [*specific.excluded_items, *general.excluded_items]:
-        key = re.sub(r"\s+", "", item.name)
-        if not key or key in excluded_seen:
-            continue
-        excluded_seen.add(key)
-        excluded.append(item)
-
     return RequiredDocumentsResult(
         items=items,
         is_sample=specific.is_sample and general.is_sample,
         extraction_status=status,
         source_note=source_note,
-        excluded_items=excluded,
         judged_by=specific.judged_by or general.judged_by,
         judge_notice=specific.judge_notice or general.judge_notice,
     )

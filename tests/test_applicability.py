@@ -109,7 +109,6 @@ def test_not_applicable_judgement_is_only_a_suggestion(judge):
     judged = _judge(result)
 
     assert [item.name for item in judged.items] == [item.name for item in result.items]
-    assert judged.excluded_items == []
     school_item = judged.items[school]
     assert not school_item.is_conditional and school_item.applicability is None
     assert school_item.ai_suggestion == "not_applicable" and school_item.ai_verified
@@ -159,8 +158,7 @@ def test_generic_evidence_is_never_excluded(judge):
 
     judged = _judge(result)
 
-    assert [item.applicability for item in judged.items] == ["required"]
-    assert judged.excluded_items == []
+    assert [(item.name, item.applicability) for item in judged.items] == [("지급등의 사유와 금액을 입증하는 서류", "required")]
 
 
 @pytest.mark.parametrize("value", ["required", "conditional", "not_applicable"])
@@ -179,7 +177,6 @@ def test_checklist_is_the_same_whatever_the_ai_answers(judge, value, quote):
     assert [(item.name, item.is_conditional) for item in judged.items] == [
         (item.name, item.is_conditional) for item in result.items
     ]
-    assert judged.excluded_items == []
 
 
 def test_mock_mode_or_failure_keeps_every_candidate_with_notice(judge):
@@ -194,7 +191,6 @@ def test_mock_mode_or_failure_keeps_every_candidate_with_notice(judge):
 
     for judged in (in_mock, on_failure, on_bad_answer):
         assert [item.name for item in judged.items] == [item.name for item in result.items]
-        assert judged.excluded_items == []
         assert "AI 적용 판단을 하지 못해" in judged.judge_notice
 
 
@@ -219,7 +215,7 @@ def test_suggestion_without_verifiable_quote_is_marked_unverified(judge):
 
     judged = _judge(result)
 
-    assert judged.excluded_items == []
+    assert [item.name for item in judged.items] == [item.name for item in result.items]
     kept = next(item for item in judged.items if item.name.startswith("재학증명서"))
     assert kept.applicability is None and not kept.is_conditional
     assert kept.ai_suggestion == "not_applicable" and not kept.ai_verified
@@ -260,7 +256,7 @@ def test_requested_document_judged_conditional_needs_no_quote(judge):
     judge({"documents": [{"id": 1, "applicability": "not_applicable", "quote": "지어낸 문장", "reason": "해당 없음"}]})
     judged = _judge(result)
     kept = next(item for item in judged.items if item.name == requested)
-    assert judged.excluded_items == [] and kept.ai_suggestion == "not_applicable"
+    assert kept.ai_suggestion == "not_applicable"
 
 
 def test_wrong_article_number_is_replaced_by_the_article_containing_the_quote(judge):
@@ -367,7 +363,6 @@ def test_declaration_not_applicable_is_suggested_and_attachments_stay(judge):
         judge,
     )
 
-    assert judged.excluded_items == []
     assert [item.name for item in judged.items] == ["부동산취득신고(수리)서", "부동산매매계약서", "부동산감정서"]
     assert judged.items[0].ai_suggestion == "not_applicable" and judged.items[0].ai_verified
     assert [item.ai_suggestion for item in judged.items[1:]] == [None, None]
