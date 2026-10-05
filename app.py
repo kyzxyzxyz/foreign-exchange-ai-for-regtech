@@ -106,7 +106,6 @@ def _init_state() -> None:
         "payment_small_amount_exception": False,
         "swift_result": None,
         "swift_queried_code": None,
-        "db_customer_id": None,
         "db_transaction_id": None,
     }
     for key, value in defaults.items():

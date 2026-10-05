@@ -347,7 +347,7 @@ def render() -> None:
             )
 
             try:
-                customer_id, transaction_id = _persist_confirmed_transaction(
+                _, transaction_id = _persist_confirmed_transaction(
                     updated_customer, updated_transaction, corrections
                 )
             except Exception:
@@ -360,7 +360,6 @@ def render() -> None:
 
             st.session_state.customer_profile = updated_customer
             st.session_state.transaction_request = updated_transaction
-            st.session_state.db_customer_id = customer_id
             st.session_state.db_transaction_id = transaction_id
 
             # 거래정보가 (재)확정되었으므로, 이전 확정 내용을 기준으로 만들어진

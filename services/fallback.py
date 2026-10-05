@@ -21,9 +21,6 @@ logger = get_logger(__name__)
 T = TypeVar("T")
 R = TypeVar("R")
 
-TIER_ORDER = ("api", "local", "mock")
-TIER_NAMES = {"api": "API", "local": "로컬 Ollama", "mock": "Mock"}
-
 
 @dataclass(frozen=True)
 class Tier(Generic[T]):

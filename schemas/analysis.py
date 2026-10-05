@@ -94,8 +94,5 @@ class RequiredDocumentsResult(BaseModel):
     source_note: str | None = Field(
         default=None, description="근거가 된 법령/조문 등 참고 출처 설명"
     )
-    excluded_items: list[RequiredDocumentItem] = Field(
-        default_factory=list, description="원문에서 찾았지만 AI가 이 거래에는 해당하지 않는다고 판단한 서류"
-    )
     judged_by: str | None = Field(default=None, description="적용 판단에 쓴 모델(판단하지 못했으면 None)")
     judge_notice: str | None = Field(default=None, description="적용 판단을 못 했거나 대체했을 때 안내")
