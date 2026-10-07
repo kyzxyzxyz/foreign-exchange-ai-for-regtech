@@ -464,6 +464,7 @@ pytest
 | `test_fallback.py` | API → 로컬 Ollama → Mock 대체 순서(LLM·OCR·법령 원문), 예전 모드 값, 실행 환경 표시 |
 | `test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 은행원 수정 |
 | `test_vision_ocr.py` | 로컬 Vision OCR의 PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
+| `test_ocr_preview.py` | ② 원본 미리보기: PDF 첫 페이지 JPEG 이미지, 읽을 수 없는 PDF는 미리보기 없이 OCR 진행, 이미지 업로드는 미리보기 없음 |
 | `test_claude_ocr.py` | Claude OCR 키·주소·인증 헤더, 요청 형식, 이미지 축소, 오류 처리 |
 | `test_embedding_client.py` | 임베딩 대체 순서(Cloudflare → 로컬 Ollama → 해시) |
 | `test_cloudflare_embed_client.py` | Cloudflare 임베딩 배치·오류 처리 |
@@ -490,8 +491,8 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 317건이 모두 통과합니다. 로컬 기본 패키지
-(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 316건이 통과합니다.
+배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 320건이 모두 통과합니다. 로컬 기본 패키지
+(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 319건이 통과합니다.
 
 ---
 
@@ -826,9 +827,10 @@ tests/                      # pytest
   `pytest` 같은 실행 파일이 깨집니다(첫 줄에 절대경로가 들어 있음). `fixar/`를
   지우고 셋업 스크립트를 다시 실행하세요.
 - **콘솔 한글이 깨지면** 터미널 인코딩을 UTF-8로 바꾸세요(Windows `chcp 65001`).
-- **② 원본 미리보기에 PDF가 안 뜨면** 크롬의 "PDF 파일은 항상 다운로드" 설정
-  (`chrome://settings/content/pdfDocuments`)을 끄세요. 브라우저 설정이라 코드로
-  우회할 수 없습니다.
+- **② 원본 미리보기**: 배포 화면은 PDF 첫 페이지를 서버가 이미지로 바꿔 OCR 응답에 함께 보내고(`preview_image`),
+  그 이미지를 보여 줍니다. 그래서 크롬의 "PDF 파일은 항상 다운로드" 설정이나 브라우저 PDF 뷰어 상태와 관계없이
+  보입니다. 이미지를 만들지 못했을 때만 예전처럼 브라우저 PDF 뷰어로 보여 주며, 그때 안 뜨면 위 크롬 설정
+  (`chrome://settings/content/pdfDocuments`)을 끄세요.
 
 ---
 
