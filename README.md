@@ -225,7 +225,7 @@ AI 기능은 아래 순서로 처리합니다(`services/fallback.py`).
 
 | 설정 | 기본값 | 배포판 |
 |---|---|---|
-| `CLAUDE_OCR_API_KEY` | 비움 | SSAFY GMS 키 (제출 시 본인 Anthropic 키로 교체) |
+| `CLAUDE_OCR_API_KEY` | 비움 | SSAFY GMS 키 (유효기간이 끝나면 본인 Anthropic 키로 교체) |
 | `CLAUDE_OCR_BASE_URL` | 비움 (`https://api.anthropic.com`) | `https://gms.ssafy.io/gmsapi/api.anthropic.com` (Anthropic 키로 바꿀 때 비움) |
 | `CLAUDE_OCR_AUTH_HEADER` | `x-api-key` | `x-api-key` |
 | `CLAUDE_OCR_MODEL` | `claude-opus-4-8` | `claude-opus-4-8` |
@@ -871,9 +871,19 @@ API 서버와 DB는 AWS(EC2 + RDS, 서울 리전)에서 운영합니다. Render 
 | `PII_ENCRYPTION_KEY` | 개인정보 DB 암호화 키(자동 생성). 잃으면 암호화된 개인정보를 되살릴 수 없어 따로 보관합니다 |
 | `ENABLE_API_DOCS` | (선택) `true`면 `/docs` API 문서를 켭니다. 배포판에서는 넣지 않습니다 |
 
-### OCR 키 전환 (GMS → Anthropic)
+### OCR 키 교체
 
-테스트 기간에는 SSAFY GMS 키를 쓰고, 제출 시에는 본인 Anthropic 키로 바꿉니다.
+배포판은 SSAFY GMS 키를 씁니다(유효기간 동안).
+
+**다른 GMS 키로 바꿀 때**: 키 값만 바꿉니다. 접속 주소와 헤더는 그대로 둡니다.
+
+1. EC2 브라우저 터미널에서 `sudo nano /etc/fixar/fixar.env`를 열고 `CLAUDE_OCR_API_KEY`만 새 키로 바꿉니다.
+   `CLAUDE_OCR_BASE_URL`(GMS 주소)과 `CLAUDE_OCR_AUTH_HEADER`(`x-api-key`)는 그대로 둡니다.
+2. Ctrl+O → Enter로 저장하고 Ctrl+X로 나갑니다(Enter를 누르기 전에는 Ctrl+X가 먹지 않습니다).
+3. `sudo systemctl restart fixar-api`(성공하면 아무것도 출력하지 않음) 후 신청서 하나로 ② "인식:"이
+   `claude-opus-4-8 (Claude)`이고 빨간 Mock 경고가 없는지 확인합니다.
+
+**GMS 유효기간이 끝나 Anthropic 키로 바꿀 때**:
 
 1. [Claude Console](https://platform.claude.com)에서 API 키를 발급하고 크레딧을
    충전합니다. Claude 구독(Pro/Max)과 API는 결제가 따로입니다.
@@ -887,16 +897,30 @@ API 서버와 DB는 AWS(EC2 + RDS, 서울 리전)에서 운영합니다. Render 
 |---|---|---|
 | AWS | 결제 및 비용 관리 > 크레딧·청구서·예산 | 크레딧 $100(2027-10-01까지). EC2·탄력적 IP·RDS·저장 공간 합계 월 약 $35. 예산 $50 알림 |
 | Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘으면 그날 호출만 거절되고 해시 임베딩으로 대체(검색 정확도 저하) |
-| Anthropic (OCR) | platform.claude.com > Usage | 충전한 크레딧만큼 사용. 실패하면 Mock으로 대체되고 ②에 빨간 경고 |
+| SSAFY GMS (OCR, 배포판) | GMS 사이트 | 키 유효기간 동안 사용. 만료되거나 거절되면 Mock으로 대체되고 ②에 빨간 경고 |
+| Anthropic (OCR, GMS 만료 후) | platform.claude.com > Usage | 충전한 크레딧만큼 사용. 실패하면 Mock으로 대체되고 ②에 빨간 경고 |
 | Netlify | app.netlify.com > 팀 > Usage | Personal 플랜 월 1,000크레딧. 운영 배포 1회에 15크레딧, 전송량 1GB에 20크레딧(하나체 폰트 때문에 첫 방문 1명당 약 40MB) |
 | 국가법령정보 API | open.law.go.kr 마이페이지 | IP 화이트리스트(2.4절). 등록 IP가 어긋나면 PDF 원문으로 대체 |
 
 - Cloudflare 사용량은 대부분 법령 원문을 처음 색인할 때 나옵니다. EC2는 디스크가 유지되므로
   `data/law_api_cache/`, `data/chroma/`를 재시작마다 새로 만들지 않습니다.
 
-### DB 새로 만들기 (제출 전 초기화)
+### 거래 기록만 지우기
 
-테스트 중에 쌓인 거래 기록을 비우고 싶을 때 RDS를 새로 만듭니다. 사유코드·고객·SWIFT 마스터는
+테스트 거래만 비우려면 RDS를 다시 만들지 않고 EC2 브라우저 터미널에서 지웁니다. 사유코드·고객·SWIFT·지정목적코드
+마스터와 관리자가 고친 값은 그대로 두고, ⑦ 처리 로그의 거래 기록과 거래로 쌓인 연간 누계만 초기화합니다. 서버 재시작은
+필요 없습니다(2026-10-07 제출 전에 이 방법으로 비웠습니다).
+
+```bash
+# 건수 확인 (registered_customer_master가 100이면 맞는 DB)
+sudo systemd-run --quiet --wait --pipe --collect --uid=fixar --gid=fixar -p EnvironmentFile=/etc/fixar/fixar.env -p WorkingDirectory=/opt/fixar/app /opt/fixar/venv/bin/python -c 'from sqlalchemy import text; from database.connection import engine; c=engine.connect(); print({t: c.execute(text("SELECT COUNT(*) FROM "+t)).scalar() for t in ("transaction_request","customer_profile","registered_customer_master")}); c.close()'
+# 거래 기록 삭제 (되돌릴 수 없음)
+sudo systemd-run --quiet --wait --pipe --collect --uid=fixar --gid=fixar -p EnvironmentFile=/etc/fixar/fixar.env -p WorkingDirectory=/opt/fixar/app /opt/fixar/venv/bin/python -c 'from sqlalchemy import text; from database.connection import engine; c=engine.connect(); r={t: c.execute(text("DELETE FROM "+t)).rowcount for t in ("transaction_request","system_lookup_data","customer_profile")}; c.commit(); c.close(); print("삭제:", r)'
+```
+
+### DB 새로 만들기
+
+DB를 완전히 새로 만들고 싶을 때(관리자가 고친 마스터 값까지 되돌림) RDS를 새로 만듭니다. 사유코드·고객·SWIFT 마스터는
 `update.sh`의 `python -m database.seed`가 CSV에서 다시 채우고, 지정목적코드는 서버가 켜질 때
 채웁니다. ⑦ 처리 로그의 거래 기록, 거래로 쌓인 연간 누계, 관리자 화면에서 고친 마스터 데이터는
 사라집니다. 순서는 [`deploy/aws/README.md`](deploy/aws/README.md)의 "비용 관리와 정리"를 따릅니다.
@@ -934,7 +958,7 @@ ver04는 기존 계층형 Chroma 색인을 그대로 사용하고 선별 단계�
 
 | 증상 | 확인할 것 |
 |---|---|
-| ② "Mock(예시) 결과" 빨간 경고 | Claude OCR 실패. `CLAUDE_OCR_*` 값, GMS 토큰 잔량 또는 Anthropic 크레딧, `journalctl`의 "OCR … 실패" 로그 |
+| ② "Mock(예시) 결과" 빨간 경고 | Claude OCR 실패. `CLAUDE_OCR_*` 값, GMS 키 유효기간 또는 Anthropic 크레딧, `journalctl`의 "OCR … 실패" 로그 |
 | ③ "Mock 결과" 경고 | Ollama Cloud 실패. `OLLAMA_API_KEY`, `journalctl`의 "거래 문맥 분석 … 실패" 로그 |
 | 실행 환경의 RAG가 "PDF 원문"·"샘플 규정" | 국가법령정보 API IP 화이트리스트, `LAW_API_KEY`. API로 다시 색인은 한 시간 뒤 자동 시도 |
 | 필요서류에 서식 첨부서류가 안 붙음 | 법령을 API로 색인했는지, 로그의 `별표/서식=` 숫자, "서식 파일을 읽지 못했습니다" 경고 |
