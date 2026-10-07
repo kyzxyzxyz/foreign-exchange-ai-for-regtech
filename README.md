@@ -27,9 +27,7 @@
 미화 환산은 한국은행 ECOS를 씁니다(키가 없으면 은행원이 직접 입력).
 
 설계 명세와 개발 이력은 [`fx-trade-assistant-ai_prompt.md`](fx-trade-assistant-ai_prompt.md)를
-참고하세요. 모델 선정 근거와 실측 비교도 그 문서에 있습니다. 발표·심사 예상 질문과 답변은
-[`docs/presentation-qa.md`](docs/presentation-qa.md)에, 추천 시연 시나리오 4건의 화면 순서와 멘트는
-[`docs/demo-scenarios.md`](docs/demo-scenarios.md)에 모았습니다.
+참고하세요. 모델 선정 근거와 실측 비교도 그 문서에 있습니다.
 
 > 이 시스템은 은행원의 업무를 **지원**하는 도구입니다. AI가 법률적 최종
 > 판단이나 실제 송금 승인 여부를 자동으로 결정하지 않으며, 모든 최종 확인은
