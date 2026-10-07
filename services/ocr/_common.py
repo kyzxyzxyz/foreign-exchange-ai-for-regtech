@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 import tempfile
@@ -59,6 +61,37 @@ def rasterize_first_page(pdf_path: Path) -> tuple[Path, int]:
     tmp_path = Path(tempfile.gettempdir()) / f"fixar_vision_ocr_{uuid.uuid4().hex}.png"
     image.save(tmp_path)
     return tmp_path, page_count
+
+
+# ② 원본 미리보기 이미지의 긴 변(px)과 JPEG 품질. 화면에서 대조하기에 충분하고 응답이 너무 커지지 않는 값.
+_PREVIEW_MAX_PX = 1400
+_PREVIEW_JPEG_QUALITY = 82
+
+
+def pdf_preview_data_url(pdf_path: Path) -> str | None:
+    """PDF 첫 페이지를 ② 원본 미리보기용 JPEG data URL로 만든다. 실패하면 None.
+
+    배포 화면은 PDF를 브라우저 내장 PDF 뷰어(iframe)로 보여 줬는데, 크롬의 "PDF 파일은 항상 다운로드"
+    설정이나 뷰어 오류가 있으면 빈 칸이 된다. 이미지로 보내면 브라우저 설정과 관계없이 보인다.
+    미리보기는 OCR을 돕는 부가 기능이라 실패해도 OCR 결과는 그대로 돌려준다.
+    """
+
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        try:
+            page = pdf[0]
+            width_pt, height_pt = page.get_size()
+            image = page.render(scale=_PREVIEW_MAX_PX / max(width_pt, height_pt)).to_pil().convert("RGB")
+        finally:
+            pdf.close()
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=_PREVIEW_JPEG_QUALITY)
+    except Exception as exc:  # noqa: BLE001 - 미리보기 실패가 OCR을 막지 않게 한다.
+        logger.warning("PDF 미리보기 이미지를 만들지 못했습니다: %s", type(exc).__name__)
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 PROMPT = """\

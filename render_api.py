@@ -46,6 +46,7 @@ from schemas.reason_code import ReasonCode
 from schemas.transaction import TransactionRequest
 from services.designated_purpose_codes import all_purpose_code_entries
 from services.fx_rate import convert_to_usd
+from services.ocr._common import pdf_preview_data_url
 from services.llm import get_llm_service
 from services.runtime_status import mode_badges
 from services.payment_procedure import evaluate_payment_procedure
@@ -279,7 +280,9 @@ def ocr(file: UploadFile = File(...)):
         if not _magic_ok(path,suffix): raise HTTPException(415,"파일 내용과 확장자가 일치하지 않습니다.")
         result=get_ocr_service().extract(path)
         result.source_file_name=file.filename
-        return result
+        # PDF는 ② 원본 미리보기를 이미지로도 보낸다(브라우저 PDF 뷰어가 막혀도 보이도록). 거래 저장 요청에는 넣지 않는다.
+        preview=pdf_preview_data_url(path) if suffix==".pdf" else None
+        return {**jsonable_encoder(result),"preview_image":preview}
     except OCRError as exc: raise HTTPException(422,str(exc)) from exc
     finally:
         # 신청서에는 개인정보가 있어 OCR이 끝나면(성공·실패 모두) 서버에 남기지 않는다.
