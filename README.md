@@ -177,6 +177,10 @@ AI 기능은 아래 순서로 처리합니다(`services/fallback.py`).
 - 사이드바 "실행 환경 (AI 모델)": 기능마다 지금 쓰고 있는 순위 하나만 보여 줍니다.
   예: API 키가 있으면 `gpt-oss:120b-cloud (Ollama Cloud)`, 키가 없고 로컬 모델이 있으면
   `로컬 qwen2.5 (Ollama)`, 둘 다 없으면 `Mock 규칙 기반 (API·로컬 Ollama 없음)`.
+  키가 설정돼 있어도 만료·잔액 부족으로 호출이 실패할 수 있어, 가장 최근 요청에서 앞 순위가 실패해 대체됐으면
+  `Mock 예시 · 최근 요청에서 claude-opus-4-8 (Claude) 호출 실패로 대체`처럼 실제로 쓴 순위와 실패한 순위를
+  보여 줍니다. 다음 요청이 1순위로 성공하면 원래 표시로 돌아옵니다. 서버를 막 켠 뒤 아직 요청이 없으면 키 유무로만
+  표시합니다. 배포 화면은 처음 열 때와 ② OCR·③ 분석을 마칠 때마다 이 표시를 다시 받습니다.
 - ② OCR: "인식: …"으로 실제로 읽은 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
 - ③ 분석: "분석: …"으로 실제 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
 - 임베딩이 해시로 대체되면 사유코드·법령 검색 결과에 정확도가 낮을 수 있다는 안내가 붙습니다.
@@ -491,8 +495,8 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 320건이 모두 통과합니다. 로컬 기본 패키지
-(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 319건이 통과합니다.
+배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 322건이 모두 통과합니다. 로컬 기본 패키지
+(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 321건이 통과합니다.
 
 ---
 

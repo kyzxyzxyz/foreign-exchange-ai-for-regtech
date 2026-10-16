@@ -35,6 +35,7 @@ def use(monkeypatch):
         for module in (llm_module, ocr_module, runtime_status, retriever_module, embedding_client_module):
             monkeypatch.setattr(module, "get_settings", lambda s=s: s)
         monkeypatch.setattr(local_ollama, "has_model", lambda model: model in local_models)
+        monkeypatch.setattr(fallback, "_recent", {})
         return s
 
     return _use
@@ -187,6 +188,41 @@ def test_badges_show_only_the_tier_in_use(use):
 def test_badges_mock_only(use):
     use()
     assert dict(runtime_status.mode_badges())["LLM"] == "Mock 규칙 기반 (API·로컬 Ollama 없음)"
+
+
+def test_badges_show_fallback_when_key_is_set_but_call_fails(use, monkeypatch):
+    """키가 설정돼 있어도 만료 등으로 호출이 실패하면, 실행 환경에 실제로 쓴 순위와 실패한 순위를 보여 준다."""
+
+    use(claude_ocr_api_key="expired-key")
+    from services.ocr import claude_ocr, mock_ocr
+    from services.ocr.base import OCRError
+
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"  # 호출 전에는 키 유무만 안다
+
+    def claude_fail(self, path):
+        raise OCRError("401 키 만료")
+
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "__init__", lambda self: None)
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "extract", claude_fail)
+    assert ocr_module.get_ocr_service().extract("application.png").engine == "Mock 예시"
+    assert dict(runtime_status.mode_badges())["OCR"] == "Mock 예시 · 최근 요청에서 claude-opus-4-8 (Claude) 호출 실패로 대체"
+
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "extract", lambda self, path: mock_ocr.MockOCRService().extract(path))
+    ocr_module.get_ocr_service().extract("application.png")
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"  # 다시 성공하면 원래대로
+
+
+def test_llm_badge_uses_the_latest_call_of_any_llm_feature(use):
+    use(ollama_api_key="key")
+    from services.llm.ollama_service import OllamaLLMService
+
+    fallback._recent["필요서류 적용 판단"] = fallback.Recent(
+        fallback.Tier("mock", "Mock 규칙 기반", lambda: True, OllamaLLMService), ("gpt-oss:120b-cloud (Ollama Cloud)",), at=2.0
+    )
+    fallback._recent["거래 문맥 분석"] = fallback.Recent(None, (), at=1.0)
+    assert dict(runtime_status.mode_badges())["LLM"] == (
+        "Mock 규칙 기반 · 최근 요청에서 gpt-oss:120b-cloud (Ollama Cloud) 호출 실패로 대체"
+    )
 
 
 # --- RAG ---------------------------------------------------------------------------
