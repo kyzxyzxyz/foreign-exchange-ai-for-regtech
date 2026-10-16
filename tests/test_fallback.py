@@ -270,3 +270,65 @@ def test_rag_fallback_index_retries_api_after_an_hour(use, monkeypatch, tmp_path
 
     monkeypatch.setattr(retriever_module, "_API_RETRY_SECONDS", -1)
     assert RagRetriever()._collection.count() == 0  # 지나면 비워서 다음 검색 때 API로 다시 색인
+
+
+def test_badges_show_expired_key_before_any_call(use, monkeypatch):
+    """요청이 아직 없어도, 과금되지 않는 키 확인에서 인증이 거부되면 다음 순위를 보여 준다."""
+
+    from services import key_check
+
+    use(claude_ocr_api_key="expired-key", ollama_api_key="key")
+    monkeypatch.setattr(key_check, "claude_key", lambda: (False, 100.0))
+    monkeypatch.setattr(key_check, "ollama_cloud_key", lambda: (True, 100.0))
+    badges = dict(runtime_status.mode_badges())
+    assert badges["OCR"] == "Mock 예시 · claude-opus-4-8 (Claude) 키 인증 실패(만료 확인 필요)"
+    assert badges["LLM"] == "gpt-oss:120b-cloud (Ollama Cloud)"
+
+    # 키 확인 뒤에 1순위 호출이 성공했으면(키를 바꾸고 다시 켠 경우 등) 그 결과를 따른다.
+    fallback._recent["OCR"] = fallback.Recent(ocr_module.ocr_tiers()[0], (), at=200.0)
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"
+
+
+def test_unknown_key_check_keeps_the_key_based_label(use, monkeypatch):
+    from services import key_check
+
+    use(claude_ocr_api_key="key")
+    monkeypatch.setattr(key_check, "claude_key", lambda: (None, 100.0))
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"
+
+
+class _Resp:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+@pytest.mark.parametrize(("status", "expected"), [(200, True), (401, False), (403, False), (500, None)])
+def test_ollama_key_check_reads_only_auth_failures_as_invalid(use, monkeypatch, _no_real_key_check, status, expected):
+    from services import key_check
+
+    use(ollama_api_key="key")
+    monkeypatch.setattr(key_check, "get_settings", lambda: _settings(ollama_api_key="key"))
+    calls = []
+    monkeypatch.setattr(key_check.httpx, "post", lambda url, **kw: calls.append(url) or _Resp(status))
+    assert _no_real_key_check["ollama"]()[0] is expected
+    assert _no_real_key_check["ollama"]()[0] is expected  # 10분 안에는 다시 확인하지 않는다
+    assert calls == ["https://ollama.com/api/me"]
+
+
+def test_claude_key_check_uses_free_token_count(use, monkeypatch, _no_real_key_check):
+    import anthropic
+    import httpx2
+
+    from services import key_check
+
+    monkeypatch.setattr(key_check, "get_settings", lambda: _settings(claude_ocr_api_key="expired"))
+    response = httpx2.Response(401, request=httpx2.Request("POST", "https://example.com/v1/messages/count_tokens"))
+
+    def count_tokens(self, **kwargs):
+        assert kwargs["messages"][0]["content"] == "ping"
+        raise anthropic.AuthenticationError("Invalid or expired GMS key", response=response, body=None)
+
+    monkeypatch.setattr(anthropic.resources.Messages, "count_tokens", count_tokens)
+    assert _no_real_key_check["claude"]()[0] is False
+
+    assert key_check.claude_key is not _no_real_key_check["claude"]  # 다른 테스트는 확인을 부르지 않는다

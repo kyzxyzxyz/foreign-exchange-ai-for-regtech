@@ -179,8 +179,11 @@ AI 기능은 아래 순서로 처리합니다(`services/fallback.py`).
   `로컬 qwen2.5 (Ollama)`, 둘 다 없으면 `Mock 규칙 기반 (API·로컬 Ollama 없음)`.
   키가 설정돼 있어도 만료·잔액 부족으로 호출이 실패할 수 있어, 가장 최근 요청에서 앞 순위가 실패해 대체됐으면
   `Mock 예시 · 최근 요청에서 claude-opus-4-8 (Claude) 호출 실패로 대체`처럼 실제로 쓴 순위와 실패한 순위를
-  보여 줍니다. 다음 요청이 1순위로 성공하면 원래 표시로 돌아옵니다. 서버를 막 켠 뒤 아직 요청이 없으면 키 유무로만
-  표시합니다. 배포 화면은 처음 열 때와 ② OCR·③ 분석을 마칠 때마다 이 표시를 다시 받습니다.
+  보여 줍니다. 다음 요청이 1순위로 성공하면 원래 표시로 돌아옵니다. 아직 요청이 없을 때도 만료를 알 수 있게, 토큰을
+  쓰지 않는(과금되지 않는) 요청으로 1순위 키를 10분마다 확인합니다(Claude는 토큰 수 세기 `count_tokens`, Ollama
+  Cloud는 `/api/me`, `services/key_check.py`). 인증이 거부되면(401·403) `Mock 예시 · claude-opus-4-8 (Claude) 키 인증
+  실패(만료 확인 필요)`처럼 다음 순위를 보여 주고, 그 밖의 응답이나 네트워크 오류면 키 유무로 표시합니다. 이 확인은
+  표시에만 쓰고 처리 순서는 바꾸지 않습니다. 배포 화면은 처음 열 때와 ② OCR·③ 분석을 마칠 때마다 이 표시를 다시 받습니다.
 - ② OCR: "인식: …"으로 실제로 읽은 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
 - ③ 분석: "분석: …"으로 실제 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
 - 임베딩이 해시로 대체되면 사유코드·법령 검색 결과에 정확도가 낮을 수 있다는 안내가 붙습니다.
@@ -465,7 +468,7 @@ pytest
 | `test_customer_scope.py` | 사유코드 적용 고객과 고객유형이 어긋나면 확인 문구(맞거나 공통이면 없음), 개인 고객용 17건, 예전 DB의 빈 칸 채우기(관리자 값 유지), API가 마스터 값으로 판단 |
 | `test_reason_direct.py` | 직접 찾아 고른 사유코드를 "직접 선택"으로 저장·처리 로그에 표시, 사유코드 마스터 검색(코드·이름·키워드) |
 | `test_llm_prompt.py` | ③ 외부 LLM에 보내는 내용: 개인 수취인 이름은 빼고, 법인 이름과 분석 항목은 보냄 |
-| `test_fallback.py` | API → 로컬 Ollama → Mock 대체 순서(LLM·OCR·법령 원문), 예전 모드 값, 실행 환경 표시 |
+| `test_fallback.py` | API → 로컬 Ollama → Mock 대체 순서(LLM·OCR·법령 원문), 예전 모드 값, 실행 환경 표시(최근 호출 실패·키 인증 실패 반영) |
 | `test_ocr.py` | Mock OCR 정상/누락/오인식 필드, 은행원 수정 |
 | `test_vision_ocr.py` | 로컬 Vision OCR의 PDF 첫 페이지 변환, 렌더링 배율 제한, 스키마 정규화 |
 | `test_ocr_preview.py` | ② 원본 미리보기: PDF 첫 페이지 JPEG 이미지, 읽을 수 없는 PDF는 미리보기 없이 OCR 진행, 이미지 업로드는 미리보기 없음 |
@@ -495,8 +498,8 @@ pytest
 | `test_database_url.py` | PostgreSQL 주소 드라이버 지정 |
 | `test_integration_flow.py` | OCR → 확정 → 분석 → 사유코드 → RAG → SWIFT 전체 흐름 |
 
-배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 322건이 모두 통과합니다. 로컬 기본 패키지
-(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 321건이 통과합니다.
+배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 329건이 모두 통과합니다. 로컬 기본 패키지
+(`requirements.txt`)만 설치하면 `psycopg2`가 없어 `test_database_url.py`의 1건을 건너뛰고 328건이 통과합니다.
 
 ---
 
@@ -525,6 +528,7 @@ services/
   fallback.py               # API → 로컬 Ollama → Mock 대체 규칙
   local_ollama.py           # 로컬 Ollama 설치·모델 확인
   runtime_status.py         # 화면의 "실행 환경" 표시(배포 화면·Streamlit 공통)
+  key_check.py              # 실행 환경 표시용 1순위 API 키 확인(과금 없는 요청, 10분 기억)
   ocr/                      # OCR (Claude → 로컬 qwen2.5vl → Mock)
   llm/                      # 거래 문맥 분석 (Ollama Cloud → 로컬 qwen2.5 → 규칙표)
   reason_code/              # mapper: 사유코드 Vector Search, 법령 원문 기반 필요서류 추출

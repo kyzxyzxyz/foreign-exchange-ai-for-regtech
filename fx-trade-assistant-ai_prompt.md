@@ -1022,6 +1022,7 @@ foreign-exchange-ai-for-regtech/
 │   ├── fallback.py            # API → 로컬 Ollama → Mock 대체 규칙
 │   ├── local_ollama.py        # 로컬 Ollama 설치·모델 확인, 클라이언트
 │   ├── runtime_status.py      # 화면의 "실행 환경" 표시(배포 화면·Streamlit 공통)
+│   ├── key_check.py           # 실행 환경 표시용 1순위 API 키 확인(과금 없는 요청)
 │   ├── ollama_client.py       # Ollama Cloud 클라이언트 (LLM 1순위)
 │   ├── embedding_client.py    # 임베딩 (Cloudflare → 로컬 bge-m3 → 해시)
 │   ├── cloudflare_embed_client.py
@@ -1124,7 +1125,7 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 
 | 영역 | 파일 |
 |---|---|
-| 대체 순서 | `test_fallback.py` (LLM·OCR·법령 원문, 예전 모드 값, 실행 환경 표시) |
+| 대체 순서 | `test_fallback.py` (LLM·OCR·법령 원문, 예전 모드 값, 실행 환경 표시·키 확인) |
 | OCR | `test_ocr.py`, `test_vision_ocr.py`, `test_claude_ocr.py`, `test_ocr_preview.py` |
 | LLM | `test_llm.py`, `test_llm_prompt.py`(외부 LLM에 개인 수취인 이름을 보내지 않음) |
 | 임베딩 | `test_embedding_client.py`, `test_cloudflare_embed_client.py` |
@@ -1137,8 +1138,8 @@ API 키와 외부 시스템 없이도 전체 흐름을 실행할 수 있어야 �
 | 개인정보 암호화·가림 | `test_pii_encryption.py`, `test_masking.py` |
 | 기타 | `test_validation.py`, `test_kst.py`, `test_cumulative.py`, `test_database_url.py`, `test_local_app.py`, `test_integration_flow.py` |
 
-**현재 상태**: 배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 322건이 모두 통과합니다.
-로컬 기본 패키지(`requirements.txt`)만 설치하면 `psycopg2`가 없어 PostgreSQL 드라이버 테스트 1건을 건너뛰고 321건이 통과합니다.
+**현재 상태**: 배포용 패키지(`requirements-render.txt`)를 설치한 환경에서는 329건이 모두 통과합니다.
+로컬 기본 패키지(`requirements.txt`)만 설치하면 `psycopg2`가 없어 PostgreSQL 드라이버 테스트 1건을 건너뛰고 328건이 통과합니다.
 
 - 해외부동산 필요서류 테스트(`test_end_to_end_real_estate_scenario`,
   `test_required_documents_result_from_reason_code`)는 샘플 규정(3순위) 제9-39조로 돌아갑니다.
@@ -2683,10 +2684,17 @@ PC(1440px)·모바일(390px) 화면을 다시 점검했습니다.
   기억합니다(`recent`). 키가 없어 건너뛴 순위는 실패로 치지 않습니다.
 - `services/runtime_status.py`: 최근 요청에서 앞 순위가 실패해 대체됐으면 "Mock 예시 · 최근 요청에서 claude-opus-4-8
   (Claude) 호출 실패로 대체"처럼 보여 주고, 다음 요청이 1순위로 성공하면 원래 표시로 돌아옵니다. LLM 항목은 거래 문맥
-  분석·필요서류 적용 판단·신고서 서식 선택 중 가장 최근 호출을 봅니다. 서버를 막 켠 뒤 요청이 없으면 키 유무로만
-  표시합니다(키를 확인하려고 유료 호출을 따로 하지 않음).
+  분석·필요서류 적용 판단·신고서 서식 선택 중 가장 최근 호출을 봅니다.
+- `services/key_check.py`: 요청이 아직 없을 때도 만료를 알 수 있게, 과금되지 않는 요청으로 1순위 키를 10분마다 확인합니다.
+  Claude는 `messages.count_tokens`(토큰 수만 셈. SSAFY GMS는 모델 목록 경로를 넘기지 않아 500을 주지만 이 경로는 넘기며,
+  만료된 키에 401 "Invalid or expired GMS key"를 줌), Ollama Cloud는 `POST /api/me`(모델 목록 `/api/tags`는 키가 틀려도
+  200이라 쓸 수 없음)를 씁니다. 200이면 유효, 401·403이면 인증 실패, 그 밖은 모름으로 보고, 인증 실패면 "Mock 예시 ·
+  claude-opus-4-8 (Claude) 키 인증 실패(만료 확인 필요)"처럼 다음 순위를 보여 줍니다. 키 확인 뒤에 1순위 호출이 성공했으면
+  그 결과를 따릅니다. 두 확인은 함께 돌리고(최대 4초), 배포 화면은 이 표시를 기다리지 않고 나머지를 먼저 그립니다.
+  가짜 키로 GMS·Ollama Cloud에 실제로 보내 둘 다 인증 실패로 판정되는 것을 확인했습니다.
 - 배포 화면: 실행 환경 표시를 처음 열 때와 ② OCR·③ 거래 분석을 마칠 때마다 다시 받습니다. Streamlit은 화면을 다시 그릴
   때마다 받으므로 따로 바꾸지 않았습니다.
 - 처리 결과(대체 순서, 화면 경고)는 바뀌지 않고 표시만 바뀝니다.
-- 테스트 2건 추가(키가 있어도 호출이 실패하면 대체 표시, 다시 성공하면 원래대로 / LLM은 여러 기능 중 최근 호출 기준).
-  전체 322건 통과.
+- 테스트 9건 추가(키가 있어도 호출이 실패하면 대체 표시, 다시 성공하면 원래대로 / LLM은 여러 기능 중 최근 호출 기준 /
+  요청 전 키 인증 실패 표시와 이후 성공 시 복귀 / 확인 결과 모름이면 키 기준 / 응답 코드별 판정과 10분 기억 / Claude는
+  토큰 수 세기로 확인). 테스트 중에는 키 확인이 외부 API를 부르지 않게 했습니다(`conftest.py`). 전체 329건 통과.

@@ -107,7 +107,7 @@ const countryLabel=code=>code?(countryNames.has(code)?`${countryNames.get(code)}
 async function loadModeCard(){try{const config=await api.config();$("#modeCard").innerHTML=config.badges.map(x=>`<p class="mode-row"><span>${esc(x.label)}</span><strong>${esc(x.value)}</strong></p>`).join("")+`<p class="mode-warning">⚠ Mock/데모 데이터가 포함되어 있습니다 — 실무 적용 전 검증 필요</p>`;$("#ocrModeInfo").textContent=`현재 OCR 모드: ${config.badges.find(x=>x.label==="OCR")?.value||"-"} · 외화송금신청서만 업로드하세요.`}catch{$("#modeCard").innerHTML="<p>백엔드 연결을 확인해주세요.</p>"}}
 async function init(){
   renderNav();go(1);
-  await loadModeCard();
+  loadModeCard();  // 키 확인으로 몇 초 걸릴 수 있어 기다리지 않는다
   // 실행 환경 카드는 펼쳐도 사이드바가 화면 높이 안에 들어올 때만 펼쳐 둔다(낮은 화면에서는 접어 둠).
   const modeWrap=$("#modeCardWrap"),side=$("#sidebar");modeWrap.open=true;if(side.scrollHeight>side.clientHeight)modeWrap.open=false;
   try{const rows=await api.countries();rows.forEach(c=>countryNames.set(c.code,c.name));const option=c=>`<option value="${esc(c.code)}">${esc(c.name)} (${esc(c.code)})</option>`;$("#countrySelect").insertAdjacentHTML("beforeend",`<optgroup label="주요 국가">${rows.filter(c=>c.major).map(option).join("")}</optgroup><optgroup label="전체 국가 (가나다순)">${rows.filter(c=>!c.major).map(option).join("")}</optgroup>`)}catch{toast("국가 목록을 불러오지 못했습니다. 새로고침해 주세요.")}
