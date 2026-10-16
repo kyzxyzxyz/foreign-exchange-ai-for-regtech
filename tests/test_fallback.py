@@ -35,6 +35,7 @@ def use(monkeypatch):
         for module in (llm_module, ocr_module, runtime_status, retriever_module, embedding_client_module):
             monkeypatch.setattr(module, "get_settings", lambda s=s: s)
         monkeypatch.setattr(local_ollama, "has_model", lambda model: model in local_models)
+        monkeypatch.setattr(fallback, "_recent", {})
         return s
 
     return _use
@@ -189,6 +190,41 @@ def test_badges_mock_only(use):
     assert dict(runtime_status.mode_badges())["LLM"] == "Mock 규칙 기반 (API·로컬 Ollama 없음)"
 
 
+def test_badges_show_fallback_when_key_is_set_but_call_fails(use, monkeypatch):
+    """키가 설정돼 있어도 만료 등으로 호출이 실패하면, 실행 환경에 실제로 쓴 순위와 실패한 순위를 보여 준다."""
+
+    use(claude_ocr_api_key="expired-key")
+    from services.ocr import claude_ocr, mock_ocr
+    from services.ocr.base import OCRError
+
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"  # 호출 전에는 키 유무만 안다
+
+    def claude_fail(self, path):
+        raise OCRError("401 키 만료")
+
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "__init__", lambda self: None)
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "extract", claude_fail)
+    assert ocr_module.get_ocr_service().extract("application.png").engine == "Mock 예시"
+    assert dict(runtime_status.mode_badges())["OCR"] == "Mock 예시 · 최근 요청에서 claude-opus-4-8 (Claude) 호출 실패로 대체"
+
+    monkeypatch.setattr(claude_ocr.ClaudeOCRService, "extract", lambda self, path: mock_ocr.MockOCRService().extract(path))
+    ocr_module.get_ocr_service().extract("application.png")
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"  # 다시 성공하면 원래대로
+
+
+def test_llm_badge_uses_the_latest_call_of_any_llm_feature(use):
+    use(ollama_api_key="key")
+    from services.llm.ollama_service import OllamaLLMService
+
+    fallback._recent["필요서류 적용 판단"] = fallback.Recent(
+        fallback.Tier("mock", "Mock 규칙 기반", lambda: True, OllamaLLMService), ("gpt-oss:120b-cloud (Ollama Cloud)",), at=2.0
+    )
+    fallback._recent["거래 문맥 분석"] = fallback.Recent(None, (), at=1.0)
+    assert dict(runtime_status.mode_badges())["LLM"] == (
+        "Mock 규칙 기반 · 최근 요청에서 gpt-oss:120b-cloud (Ollama Cloud) 호출 실패로 대체"
+    )
+
+
 # --- RAG ---------------------------------------------------------------------------
 
 
@@ -234,3 +270,65 @@ def test_rag_fallback_index_retries_api_after_an_hour(use, monkeypatch, tmp_path
 
     monkeypatch.setattr(retriever_module, "_API_RETRY_SECONDS", -1)
     assert RagRetriever()._collection.count() == 0  # 지나면 비워서 다음 검색 때 API로 다시 색인
+
+
+def test_badges_show_expired_key_before_any_call(use, monkeypatch):
+    """요청이 아직 없어도, 과금되지 않는 키 확인에서 인증이 거부되면 다음 순위를 보여 준다."""
+
+    from services import key_check
+
+    use(claude_ocr_api_key="expired-key", ollama_api_key="key")
+    monkeypatch.setattr(key_check, "claude_key", lambda: (False, 100.0))
+    monkeypatch.setattr(key_check, "ollama_cloud_key", lambda: (True, 100.0))
+    badges = dict(runtime_status.mode_badges())
+    assert badges["OCR"] == "Mock 예시 · claude-opus-4-8 (Claude) 키 인증 실패(만료 확인 필요)"
+    assert badges["LLM"] == "gpt-oss:120b-cloud (Ollama Cloud)"
+
+    # 키 확인 뒤에 1순위 호출이 성공했으면(키를 바꾸고 다시 켠 경우 등) 그 결과를 따른다.
+    fallback._recent["OCR"] = fallback.Recent(ocr_module.ocr_tiers()[0], (), at=200.0)
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"
+
+
+def test_unknown_key_check_keeps_the_key_based_label(use, monkeypatch):
+    from services import key_check
+
+    use(claude_ocr_api_key="key")
+    monkeypatch.setattr(key_check, "claude_key", lambda: (None, 100.0))
+    assert dict(runtime_status.mode_badges())["OCR"] == "claude-opus-4-8 (Claude)"
+
+
+class _Resp:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+@pytest.mark.parametrize(("status", "expected"), [(200, True), (401, False), (403, False), (500, None)])
+def test_ollama_key_check_reads_only_auth_failures_as_invalid(use, monkeypatch, _no_real_key_check, status, expected):
+    from services import key_check
+
+    use(ollama_api_key="key")
+    monkeypatch.setattr(key_check, "get_settings", lambda: _settings(ollama_api_key="key"))
+    calls = []
+    monkeypatch.setattr(key_check.httpx, "post", lambda url, **kw: calls.append(url) or _Resp(status))
+    assert _no_real_key_check["ollama"]()[0] is expected
+    assert _no_real_key_check["ollama"]()[0] is expected  # 10분 안에는 다시 확인하지 않는다
+    assert calls == ["https://ollama.com/api/me"]
+
+
+def test_claude_key_check_uses_free_token_count(use, monkeypatch, _no_real_key_check):
+    import anthropic
+    import httpx2
+
+    from services import key_check
+
+    monkeypatch.setattr(key_check, "get_settings", lambda: _settings(claude_ocr_api_key="expired"))
+    response = httpx2.Response(401, request=httpx2.Request("POST", "https://example.com/v1/messages/count_tokens"))
+
+    def count_tokens(self, **kwargs):
+        assert kwargs["messages"][0]["content"] == "ping"
+        raise anthropic.AuthenticationError("Invalid or expired GMS key", response=response, body=None)
+
+    monkeypatch.setattr(anthropic.resources.Messages, "count_tokens", count_tokens)
+    assert _no_real_key_check["claude"]()[0] is False
+
+    assert key_check.claude_key is not _no_real_key_check["claude"]  # 다른 테스트는 확인을 부르지 않는다

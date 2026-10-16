@@ -43,6 +43,19 @@ def _fresh_embedding_probe():
     local_ollama.reset_cache()
 
 
+@pytest.fixture(autouse=True)
+def _no_real_key_check(monkeypatch):
+    """실행 환경 표시의 API 키 확인이 테스트 중 실제 외부 API를 부르지 않게 한다('모름'으로 둔다)."""
+
+    from services import key_check
+
+    monkeypatch.setattr(key_check, "_cache", {})
+    real = {"claude": key_check.claude_key, "ollama": key_check.ollama_cloud_key}
+    monkeypatch.setattr(key_check, "claude_key", lambda: (None, 0.0))
+    monkeypatch.setattr(key_check, "ollama_cloud_key", lambda: (None, 0.0))
+    return real
+
+
 def make_isolated_get_session(tmp_path):
     """테스트 전용 격리 SQLite DB에 바인딩된 ``get_session`` 대체 함수를 만든다.
 
