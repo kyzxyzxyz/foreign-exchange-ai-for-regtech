@@ -41,10 +41,10 @@
 
 | 구분 | 화면 | 서버 | DB |
 |---|---|---|---|
-| 배포판 | `netlify/` (HTML/CSS/Vanilla JS, Netlify 호스팅) | `render_api.py` (FastAPI, AWS EC2) | PostgreSQL (AWS RDS) |
+| 배포판 (2026-12-10 운영 종료) | `netlify/` (HTML/CSS/Vanilla JS, Netlify 호스팅) | `render_api.py` (FastAPI, AWS EC2) | PostgreSQL (AWS RDS) |
 | 로컬 | `netlify/` 그대로(`local_app.py`, `run_local`) 또는 `app.py` + `frontend/` (Streamlit) | 같은 PC | SQLite (`data/fx_remittance.db`) |
 
-배포판의 구성은 다음과 같습니다.
+배포판은 2026-12-10에 운영을 종료하고 서버를 삭제했습니다(41.141). 지금은 로컬로 실행합니다. 운영 당시 구성은 다음과 같습니다.
 
 ```text
 은행원 브라우저
@@ -2698,3 +2698,18 @@ PC(1440px)·모바일(390px) 화면을 다시 점검했습니다.
 - 테스트 9건 추가(키가 있어도 호출이 실패하면 대체 표시, 다시 성공하면 원래대로 / LLM은 여러 기능 중 최근 호출 기준 /
   요청 전 키 인증 실패 표시와 이후 성공 시 복귀 / 확인 결과 모름이면 키 기준 / 응답 코드별 판정과 10분 기억 / Claude는
   토큰 수 세기로 확인). 테스트 중에는 키 확인이 외부 API를 부르지 않게 했습니다(`conftest.py`). 전체 329건 통과.
+
+## 41.141 배포판 운영 종료와 기술 스택 정리
+
+- 배경: 공모전이 끝나 배포 서버를 정리했습니다. AWS EC2(`fixar-api`)·RDS(`fixar-db`)·탄력적 IP, DuckDNS 주소
+  `fixar-api.duckdns.org`, 예비로 남겨 둔 Render 서비스·DB·Blueprint를 모두 삭제했습니다. Netlify 화면은 남아 있지만
+  부를 API 서버가 없어 기능은 동작하지 않습니다.
+- README: 첫 부분에 운영 종료 안내를 넣고 로컬 실행(1절)으로 안내합니다. 10절을 "배포 이력 (운영 종료)"으로 바꿔 구성별
+  상태(삭제 여부)와 운영 기간(Render 2026-08-30 ~ 10-01, AWS 10-01 ~ 12-10)을 적고, 서버 환경변수부터 문제 해결까지는
+  다시 배포할 때 참고하는 운영 당시 절차로 남겼습니다. EC2·탄력적 IP를 언급한 곳은 과거형으로 고쳤습니다.
+- README에 "기술 스택" 절을 새로 넣어, 흩어져 있거나 빠져 있던 기술을 한곳에 모았습니다(uvicorn, pypdfium2·Pillow,
+  olefile, cryptography, EC2 `t3.micro`·Amazon Linux 2023, RDS `db.t4g.micro`, 탄력적 IP, DuckDNS, Caddy·Let's Encrypt,
+  systemd, GitHub 배포 키, 이전 Render 등).
+- `deploy/aws/README.md`: 맨 위에 운영 종료 안내를 넣고 재배포용 문서로 남겼습니다.
+- 코드는 바꾸지 않았습니다. 테스트 수는 그대로입니다(329건).
+
