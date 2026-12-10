@@ -9,8 +9,12 @@
 
 | 구분 | 화면 | 서버 | DB |
 |---|---|---|---|
-| **배포판** | Netlify (`netlify/`, HTML/CSS/JS) | AWS EC2 (`render_api.py`, FastAPI) | PostgreSQL (AWS RDS) |
+| **배포판** (운영 종료) | Netlify (`netlify/`, HTML/CSS/JS) | AWS EC2 (`render_api.py`, FastAPI) | PostgreSQL (AWS RDS) |
 | **로컬** | 배포 화면 그대로(`run_local`) 또는 Streamlit(`app.py`, `frontend/`) | 같은 PC | SQLite |
+
+> **배포판 운영 종료 (2026-12-10)**: AWS EC2·RDS·탄력적 IP, DuckDNS 주소, 예비 Render 서버를 모두 삭제했습니다.
+> Netlify 화면은 남아 있지만 부를 API 서버가 없어 동작하지 않습니다. 지금은 [1절](#1-빠른-시작-api-키ollama-없이도-동작)대로
+> 로컬에서 실행합니다. API 키가 없어도 전체 업무 흐름을 Mock으로 처음부터 끝까지 시연할 수 있습니다.
 
 모든 화면이 `services/`, `rag/`, `schemas/`, `database/`를 그대로 공유하므로 기능과
 업무 흐름이 같습니다. AI 기능은 **1순위 API → 2순위 로컬 Ollama → 3순위 Mock** 순서로
@@ -34,6 +38,21 @@
 > 은행원이 수행합니다. 실행마다 달라질 수 있는 AI 판단(필요서류 해당 여부)은 법령 근거를 붙인
 > 제안으로만 보여 주고, 체크리스트·지급절차 판정·거래외국환은행 지정 대상 판단은 법령 원문과
 > 규정 기준으로 정해 같은 입력이면 같은 결과가 나옵니다.
+
+## 기술 스택
+
+| 영역 | 기술 |
+|---|---|
+| 언어·서버 | Python 3.11(서버)·3.13(로컬), FastAPI, uvicorn, Pydantic·pydantic-settings, python-multipart |
+| 화면 | HTML·CSS·Vanilla JS(빌드 도구 없음, 하나체 폰트), Streamlit(로컬) |
+| DB | SQLAlchemy ORM, PostgreSQL(배포, AWS RDS·psycopg2), SQLite(로컬) |
+| AI 모델 | Claude Vision `claude-opus-4-8`(Anthropic SDK, SSAFY GMS 경유), Ollama Cloud `gpt-oss:120b-cloud`, 로컬 Ollama `qwen2.5`·`qwen2.5vl`·`bge-m3`, Cloudflare Workers AI `@cf/baai/bge-m3` |
+| 검색(RAG) | ChromaDB(파일 저장형 `PersistentClient`) |
+| 문서 처리 | pypdf(PDF 텍스트), pypdfium2·Pillow(PDF를 이미지로 바꿔 OCR·미리보기), olefile(법령 별지 서식 HWP 읽기) |
+| 외부 API | 국가법령정보 공동활용 API(법령 원문·별표·서식), 한국은행 ECOS(매매기준율) |
+| 보안 | cryptography(개인정보 AES-256-GCM 암호화, HKDF), HMAC(관리자 로그인 서명, 고객 검색 색인), CSP·HSTS 보안 헤더 |
+| 배포 (운영 종료) | Netlify(정적 화면), AWS EC2(`t3.micro`, Amazon Linux 2023, 서울 리전, 스왑 2GB), 탄력적 IP(고정 IP. 법령 API에 등록), AWS RDS PostgreSQL(`db.t4g.micro`, 저장 데이터 암호화, EC2에서만 접속), DuckDNS(무료 도메인 `fixar-api.duckdns.org`를 탄력적 IP에 연결), Caddy(리버스 프록시, Let's Encrypt HTTPS 인증서 자동 발급·갱신), systemd(서비스 실행·자동 재시작), GitHub 읽기 전용 배포 키. AWS로 옮기기 전(2026-08-30 ~ 10-01)에는 Render 무료 웹 서비스와 PostgreSQL을 썼습니다 |
+| 테스트 | pytest, httpx(FastAPI TestClient) |
 
 ---
 
@@ -188,8 +207,8 @@ AI 기능은 아래 순서로 처리합니다(`services/fallback.py`).
 - ③ 분석: "분석: …"으로 실제 모델을 보여 주고, 대체됐으면 안내를, Mock이면 빨간 경고를 띄웁니다.
 - 임베딩이 해시로 대체되면 사유코드·법령 검색 결과에 정확도가 낮을 수 있다는 안내가 붙습니다.
 
-**배포 서버(EC2)**: 메모리가 1GB라 로컬 Ollama를 돌리지 않습니다. 그래서 API가 실패하면
-바로 Mock으로 대체되고(법령은 PDF), 화면에 표시가 붙습니다.
+**배포 서버(EC2, 운영 종료)**: 메모리가 1GB라 로컬 Ollama를 돌리지 않았습니다. 그래서 API가 실패하면
+바로 Mock으로 대체되고(법령은 PDF), 화면에 표시가 붙었습니다.
 
 > **주의**: `.env`에 `KEY=값  # 설명`처럼 값과 같은 줄에 주석을 달지 마세요.
 > `python-dotenv`가 주석까지 값으로 읽어서, 그 값이 HTTP 헤더에 들어가면
@@ -286,7 +305,7 @@ LAW_API_KEY=발급받은_OC_값
 > 오류가 나고 PDF로 대체됩니다. CIDR 표기(`/24`)는 지원하지 않아 IP를 하나씩 등록합니다.
 >
 > - **로컬**: 개발 PC의 공인 IP(`curl ifconfig.me`) 하나를 등록합니다.
-> - **배포 서버(AWS)**: EC2의 탄력적 IP 하나를 등록합니다.
+> - **배포 서버(AWS, 운영 종료)**: EC2의 탄력적 IP 하나를 등록했습니다.
 
 - 외국환거래법·시행령·외국환거래규정과 각 법령의 별표·별지 서식을 동기화합니다.
   `data/law_api_cache/`의 스냅샷(24시간마다 갱신)을 색인해 검색하고, API 장애 시에는
@@ -507,13 +526,13 @@ pytest
 
 ```text
 render_api.py               # 배포판 FastAPI 서버 (services/rag/schemas/database 재사용)
-deploy/aws/                 # 배포 서버(AWS EC2 + RDS) 설치·갱신 스크립트와 가이드
-render.yaml                 # (예비) Render Blueprint
+deploy/aws/                 # 배포 서버(AWS EC2 + RDS) 설치·갱신 스크립트와 가이드 (운영 종료, 재배포용)
+render.yaml                 # (이전) Render Blueprint
 requirements-render.txt     # 배포판 의존성
 netlify/                    # 배포판 화면 (빌드 도구 없는 HTML/CSS/JS)
   index.html, js/app.js     # ①~⑥ 업무 흐름, ⑦~⑩ 조회 화면
   js/admin.js               # 관리자 수정 화면
-  config.js                 # 배포 API 주소(AWS)
+  config.js                 # 배포 API 주소(AWS, 운영 종료)
   _headers                  # 보안 헤더, js/css 캐시 정책(no-cache)
 local_app.py                # 로컬에서 배포 화면 + API를 한 주소로 실행 (run_local.ps1 / run_local.sh)
 app.py                      # 로컬 Streamlit 진입점
@@ -842,24 +861,26 @@ tests/                      # pytest
 
 ---
 
-## 10. 배포 운영 메모
+## 10. 배포 이력 (운영 종료)
 
-API 서버와 DB는 AWS(EC2 + RDS, 서울 리전)에서 운영합니다. Render 무료 플랜의 콜드 스타트,
-무료 DB 30일 만료, 고정 IP 없음 문제 때문에 옮겼습니다. 설치·갱신 방법은
-[`deploy/aws/README.md`](deploy/aws/README.md)에 있습니다.
+2026-12-10에 배포판 운영을 종료하고 서버를 모두 삭제했습니다. 처음에는 Render 무료 플랜에 올렸다가, 콜드 스타트·
+무료 DB 30일 만료·고정 IP 없음 문제 때문에 AWS(EC2 + RDS, 서울 리전)로 옮겨 운영했습니다. 다시 배포하려면
+[`deploy/aws/README.md`](deploy/aws/README.md)대로 새로 설치합니다. 아래 "서버 환경변수"부터 "문제 해결"까지는 운영 당시의
+절차이며, 다시 배포할 때 참고합니다.
 
 ### 구성과 주소
 
-| 구성 | 주소 | 배포 |
+| 구성 | 주소 | 상태 |
 |---|---|---|
-| 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | 크레딧을 아끼려고 자동 빌드를 멈춰 두었습니다. 수정이 모이면 Netlify 대시보드에서 수동 배포합니다 |
-| API (AWS EC2 `fixar-api`) | https://fixar-api.duckdns.org | master 머지 후 서버에서 `bash /opt/fixar/app/deploy/aws/update.sh` |
-| DB (AWS RDS `fixar-db`) | EC2에서만 접속 | PostgreSQL, 저장 데이터 암호화 |
-| (예비) API·DB (Render) | https://fixar-api-pg9a.onrender.com | 일시 중지. 되돌릴 때만 다시 켜고 `netlify/config.js`를 되돌립니다(`render.yaml`) |
+| 화면 (Netlify) | https://fixar-fx-regtech.netlify.app | 남아 있음. API 서버가 없어 기능은 동작하지 않음 |
+| API (AWS EC2 `fixar-api`, 2026-10-01 ~ 12-10) | https://fixar-api.duckdns.org (탄력적 IP를 DuckDNS 주소에 연결) | EC2·탄력적 IP·DuckDNS 주소 삭제 |
+| DB (AWS RDS `fixar-db`) | EC2에서만 접속 | 삭제 |
+| 이전 API·DB (Render, 2026-08-30 ~ 10-01) | https://fixar-api-pg9a.onrender.com (`render.yaml`) | 서비스·DB·Blueprint 삭제 |
 
 - 화면이 부르는 API 주소는 `netlify/config.js`, 허용하는 API 주소는 `netlify/_headers`의
-  CSP `connect-src`에 있습니다.
-- HTTPS는 EC2의 Caddy가 Let's Encrypt 인증서를 자동으로 받고 갱신합니다. 상태 확인은 `/api/health`입니다.
+  CSP `connect-src`에 있습니다. 다시 배포하면 두 곳을 새 주소로 바꿉니다.
+- HTTPS는 EC2의 Caddy가 Let's Encrypt 인증서를 자동으로 받고 갱신했습니다. 인증서는 도메인에만 발급되므로,
+  탄력적 IP에 무료 DuckDNS 주소를 연결해 썼습니다. 상태 확인은 `/api/health`입니다.
 
 ### 서버 환경변수
 
@@ -905,7 +926,7 @@ API 서버와 DB는 AWS(EC2 + RDS, 서울 리전)에서 운영합니다. Render 
 
 | 서비스 | 확인 위치 | 한도·주의 |
 |---|---|---|
-| AWS | 결제 및 비용 관리 > 크레딧·청구서·예산 | 크레딧 $100(2027-10-01까지). EC2·탄력적 IP·RDS·저장 공간 합계 월 약 $35. 예산 $50 알림 |
+| AWS (운영 종료) | 결제 및 비용 관리 > 크레딧·청구서·예산 | 무료 플랜 크레딧 $100. 운영 당시 EC2·탄력적 IP·RDS·저장 공간 합계 월 약 $35. 탄력적 IP는 서버 없이 잡아 두기만 해도 시간당 요금이 나갑니다 |
 | Cloudflare Workers AI | dash.cloudflare.com > AI > Workers AI | Free 플랜은 하루 10,000 Neurons, 매일 09:00(KST)에 초기화. 넘으면 그날 호출만 거절되고 해시 임베딩으로 대체(검색 정확도 저하) |
 | SSAFY GMS (OCR, 배포판) | GMS 사이트 | 키 유효기간 동안 사용. 만료되거나 거절되면 Mock으로 대체되고 ②에 빨간 경고 |
 | Anthropic (OCR, GMS 만료 후) | platform.claude.com > Usage | 충전한 크레딧만큼 사용. 실패하면 Mock으로 대체되고 ②에 빨간 경고 |
